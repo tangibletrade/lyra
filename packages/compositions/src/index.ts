@@ -1,24 +1,28 @@
 /**
- * @lyra/compositions — Remotion composition that interprets timeline JSON.
- *
- * Placeholder for Wave 1+. The real work (TimelineComposition.tsx, per-item
- * components, effect filters) lands with the editor + export phases. For now
- * we re-export timeline types so downstream imports resolve, and expose the
- * intended Remotion composition id/dimensions contract.
+ * @lyra/compositions — the Remotion composition that interprets a Project JSON
+ * document. Isomorphic: powers the in-browser @remotion/player preview and the
+ * server-side @remotion/renderer export identically.
  */
 
 import type { Project } from "@lyra/timeline";
 import { projectDuration } from "@lyra/timeline";
 
+export { TimelineComposition } from "./TimelineComposition.js";
+export { RenderItem } from "./render-item.js";
+export { RemotionRoot } from "./Root.js";
+export { MOTION_PRESETS, PRESET_NAMES } from "./items/motion-presets.js";
+export { applyEffects } from "./effects/apply.js";
+export * from "./items/index.js";
+export type { AssetRef, TimelineCompositionProps } from "./types.js";
+
 export const TIMELINE_COMPOSITION_ID = "Timeline";
 
-export interface TimelineCompositionProps {
-  project: Project;
-}
-
-/** Duration in frames Remotion should render for a given project. */
+/** Duration in frames Remotion should render for a given project (min 1s). */
 export function durationInFrames(project: Project): number {
-  return Math.max(1, Math.ceil(projectDuration(project) * project.fps));
+  return Math.max(
+    Math.round(project.fps),
+    Math.round(projectDuration(project) * project.fps),
+  );
 }
 
 export type { Project };

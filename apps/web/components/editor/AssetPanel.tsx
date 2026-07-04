@@ -1,0 +1,209 @@
+"use client";
+import * as React from "react";
+import {
+  Upload,
+  Loader2,
+  Film,
+  Music,
+  Image as ImageIcon,
+  Plus,
+  Trash2,
+  Type,
+} from "lucide-react";
+import { toast } from "sonner";
+import { engine, type EngineAsset } from "@/lib/engine-client";
+import { absoluteUrl } from "@/lib/config";
+import { formatDuration } from "@/lib/format";
+import { itemFromAsset, newTextItem } from "@/lib/item-factory";
+import { useEditorStore } from "@/state/editor-store";
+import { Button } from "@/components/ui/button";
+
+export function AssetPanel() {
+  const projectId = useEditorStore((s) => s.projectId);
+  const assets = useEditorStore((s) => s.assets);
+  const setAssets = useEditorStore((s) => s.setAssets);
+  const runOp = useEditorStore((s) => s.runOp);
+  const playhead = useEditorStore((s) => s.playhead);
+
+  const [dragOver, setDragOver] = React.useState(false);
+  const [uploading, setUploading] = React.useState(false);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  const upload = async (files: File[]) => {
+    if (!projectId || files.length === 0) return;
+    setUploading(true);
+    try {
+      const created = await engine.uploadAssets(projectId, files);
+      // Merge (WS will flip them to ready).
+      const map = new Map(assets.map((a) => [a.id, a]));
+      for (const a of created) map.set(a.id, a);
+      setAssets([...map.values()]);
+      toast.success(`Uploaded ${created.length} file${created.length > 1 ? "s" : ""}`);
+    } catch (e) {
+      toast.error("Upload failed — is the engine running?");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const addToTimeline = async (asset: EngineAsset) => {
+    if (asset.status !== "ready") {
+      toast.message("Still processing…");
+      return;
+    }
+    try {
+      await runOp("addItem", itemFromAsset(asset, playhead));
+      toast.success(`Added ${asset.filename}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not add clip");
+    }
+  };
+
+  const addText = async () => {
+    try {
+      await runOp("addItem", newTextItem(playhead));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not add text");
+    }
+  };
+
+  const removeAsset = async (asset: EngineAsset) => {
+    if (!projectId) return;
+    try {
+      await engine.deleteAsset(projectId, asset.id);
+      setAssets(assets.filter((a) => a.id !== asset.id));
+    } catch {
+      toast.error("Delete failed");
+    }
+  };
+
+  return (
+    <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-800 bg-zinc-900">
+      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+          Assets
+        </span>
+        <Button size="sm" variant="ghost" onClick={addText} title="Add text">
+          <Type className="h-3.5 w-3.5" /> Text
+        </Button>
+      </div>
+
+      <div
+        className={`m-3 flex flex-col items-center gap-2 rounded-lg border border-dashed p-4 text-center transition-colors ${
+          dragOver ? "border-violet-500 bg-violet-500/10" : "border-zinc-700"
+        }`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          upload(Array.from(e.dataTransfer.files));
+        }}
+      >
+        {uploading ? (
+          <Loader2 className="h-5 w-5 animate-spin text-zinc-400" />
+        ) : (
+          <Upload className="h-5 w-5 text-zinc-500" />
+        )}
+        <p className="text-xs text-zinc-500">Drop media here</p>
+        <Button size="sm" variant="outline" onClick={() => inputRef.current?.click()}>
+          <Plus className="h-3.5 w-3.5" /> Upload
+        </Button>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept="video/*,audio/*,image/*"
+          className="hidden"
+          onChange={(e) => {
+            upload(Array.from(e.target.files ?? []));
+            e.target.value = "";
+          }}
+        />
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        {assets.length === 0 && (
+          <p className="mt-6 text-center text-xs text-zinc-600">
+            No assets yet
+          </p>
+        )}
+        <div className="flex flex-col gap-2">
+          {assets.map((a) => (
+            <AssetCard
+              key={a.id}
+              asset={a}
+              onAdd={() => addToTimeline(a)}
+              onRemove={() => removeAsset(a)}
+            />
+          ))}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function KindIcon({ kind }: { kind: EngineAsset["kind"] }) {
+  if (kind === "audio") return <Music className="h-4 w-4 text-zinc-400" />;
+  if (kind === "image") return <ImageIcon className="h-4 w-4 text-zinc-400" />;
+  return <Film className="h-4 w-4 text-zinc-400" />;
+}
+
+function AssetCard({
+  asset,
+  onAdd,
+  onRemove,
+}: {
+  asset: EngineAsset;
+  onAdd: () => void;
+  onRemove: () => void;
+}) {
+  const thumb = absoluteUrl(asset.thumbUrl);
+  const processing = asset.status !== "ready";
+  return (
+    <div
+      className="group relative flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-800/40 p-2 hover:border-zinc-700"
+      onClick={onAdd}
+      title={processing ? "Processing…" : "Click to add at playhead"}
+    >
+      <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded bg-zinc-900">
+        {thumb ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={thumb} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <KindIcon kind={asset.kind} />
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-xs font-medium text-zinc-200">
+          {asset.filename}
+        </div>
+        <div className="text-[11px] text-zinc-500">
+          {processing ? (
+            <span className="flex items-center gap-1 text-amber-400">
+              <Loader2 className="h-3 w-3 animate-spin" /> processing
+            </span>
+          ) : (
+            <>
+              {asset.kind}
+              {asset.duration ? ` · ${formatDuration(asset.duration)}` : ""}
+            </>
+          )}
+        </div>
+      </div>
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onRemove();
+        }}
+        className="rounded p-1 text-zinc-500 opacity-0 hover:bg-red-600/20 hover:text-red-400 group-hover:opacity-100"
+        aria-label="Remove asset"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}

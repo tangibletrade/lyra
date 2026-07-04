@@ -1,0 +1,73 @@
+"use client";
+import * as React from "react";
+import type { Project } from "@lyra/timeline";
+import { toast } from "sonner";
+import { useEditorStore } from "@/state/editor-store";
+import { EngineWs } from "@/lib/engine-ws";
+import type { EngineAsset } from "@/lib/engine-client";
+import { TopBar } from "./TopBar";
+import { AssetPanel } from "./AssetPanel";
+import { PreviewPanel } from "./PreviewPanel";
+import { Inspector } from "./Inspector";
+import { Timeline } from "./Timeline";
+import { useEditorKeyboard } from "./useEditorKeyboard";
+
+export function Editor({
+  projectId,
+  initialProject,
+  initialVersion,
+  initialAssets,
+}: {
+  projectId: string;
+  initialProject: Project;
+  initialVersion: number;
+  initialAssets: EngineAsset[];
+}) {
+  const init = useEditorStore((s) => s.init);
+  const reset = useEditorStore((s) => s.reset);
+  const applyRemoteProject = useEditorStore((s) => s.applyRemoteProject);
+  const applyAssetUpdate = useEditorStore((s) => s.applyAssetUpdate);
+  const setWsStatus = useEditorStore((s) => s.setWsStatus);
+
+  // Seed the store once on mount.
+  React.useEffect(() => {
+    init(projectId, initialProject, initialVersion, initialAssets);
+    return () => reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  // WebSocket lifecycle.
+  React.useEffect(() => {
+    const ws = new EngineWs(projectId, {
+      onProjectUpdate: ({ version, project }) =>
+        applyRemoteProject(version, project),
+      onAssetUpdate: ({ asset }) => {
+        applyAssetUpdate(asset);
+        if (asset.status === "ready") toast.success(`${asset.filename} ready`);
+      },
+      onStatus: (s) => setWsStatus(s),
+    });
+    ws.connect();
+    return () => ws.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  useEditorKeyboard();
+
+  const project = useEditorStore((s) => s.project);
+  if (!project) return null;
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950">
+      <TopBar />
+      <div className="flex min-h-0 flex-1">
+        <AssetPanel />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <PreviewPanel />
+          <Timeline />
+        </div>
+        <Inspector />
+      </div>
+    </div>
+  );
+}
