@@ -19,6 +19,9 @@ import {
 import { broadcast } from "../ws.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { nanoid } from "nanoid";
+import { rm } from "node:fs/promises";
+import { resolve } from "node:path";
+import { MEDIA_DIR } from "../paths.js";
 
 /**
  * Project CRUD + the single mutation entry point (`/ops`, `/ops/batch`).
@@ -73,6 +76,11 @@ projectsRoute.delete("/:id", async (c) => {
   if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
   await deleteProject(id);
   clearHistory(id);
+  // Also remove the project's on-disk media (originals/proxies/thumbs/etc.)
+  // so deleting a project doesn't leak files under data/media/<projectId>/.
+  await rm(resolve(MEDIA_DIR, id), { recursive: true, force: true }).catch(
+    () => {},
+  );
   return c.json({ ok: true });
 });
 

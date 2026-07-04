@@ -53,9 +53,12 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
         width: "100%",
         height: "100%",
         display: "flex",
-        alignItems: "center",
+        // Captions sit in the lower third by default (subtitle convention;
+        // matches the clean-bottom/subtle-lower template names). An explicit
+        // item transform.y still shifts the whole block from here.
+        alignItems: "flex-end",
         justifyContent: justify,
-        padding: "0 6%",
+        padding: "0 6% 8%",
       }}
     >
       <div

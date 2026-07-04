@@ -212,6 +212,35 @@ function defaultTrackKindFor(type: ItemType): TrackKind {
   return "overlay";
 }
 
+/**
+ * Visual stacking priority by track kind (lower = higher visual priority =
+ * lower track index, painted on top). Overlays (text/captions/motion graphics)
+ * sit ABOVE video, which sits above audio. Used when auto-creating a track so a
+ * newly-added overlay lands on top of existing video instead of underneath it
+ * (per ARCHITECTURE.md: lower index renders above).
+ */
+function trackKindPriority(kind: TrackKind): number {
+  if (kind === "overlay") return 0;
+  if (kind === "video") return 1;
+  return 2; // audio
+}
+
+/**
+ * Choose the 1-based index at which to insert a newly auto-created track of
+ * `kind` so kinds stay grouped by stacking priority (overlay < video < audio).
+ * Returns an index that `addTrack` will honor (shifting occupied tracks down).
+ */
+function autoTrackIndexForKind(project: Project, kind: TrackKind): number {
+  const prio = trackKindPriority(kind);
+  // Insert just below the last existing track whose priority is <= ours, so
+  // same/higher-priority tracks stay above and lower-priority stay below.
+  const above = project.tracks.filter(
+    (t) => trackKindPriority(t.kind) <= prio,
+  );
+  if (above.length === 0) return 1; // nothing above → go to the very top
+  return Math.max(...above.map((t) => t.index)) + 1;
+}
+
 /** Default id base/prefix for an item type. */
 function idPrefixFor(type: ItemType): string {
   switch (type) {
@@ -244,11 +273,13 @@ export function addItem(project: Project, args: AddItemArgs): Project {
     if (existing) {
       trackId = existing.id;
     } else {
-      const withTrack = addTrack(p, { kind });
-      const created = withTrack.tracks
-        .filter((t) => t.kind === kind)
-        .sort((a, b) => b.index - a.index)[0]!;
-      trackId = created.id;
+      // Insert the new track at a kind-appropriate index so overlays land on
+      // top of video (lower index = higher visual priority) instead of being
+      // appended at the bottom and hidden behind full-frame video.
+      const index = autoTrackIndexForKind(p, kind);
+      const newId = nextTrackId(p);
+      const withTrack = addTrack(p, { kind, index, id: newId });
+      trackId = newId;
       // Continue mutating the new project.
       p.tracks = clone(withTrack.tracks);
     }
