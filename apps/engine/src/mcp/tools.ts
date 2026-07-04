@@ -57,6 +57,7 @@ import {
   getActiveProject,
   loadProject,
 } from "./helpers.js";
+import { currentMutationSourceKind } from "./mutation-context.js";
 
 /**
  * All Lyra MCP tools, registered on a fresh `McpServer` via `registerTools`.
@@ -113,7 +114,10 @@ async function mutate(
   const before = await loadProject(projectId);
   const { project, version } = await applyOps(projectId, ops, {
     source: {
-      kind: "mcp",
+      // "mcp" by default; the in-app chat loop runs handlers inside
+      // withMutationSourceKind("chat", …) so its edits light up the editor's
+      // "Follow Claude" presence with source kind "chat".
+      kind: currentMutationSourceKind(),
       label: ops.length === 1 ? ops[0]?.op : `${ops.length} ops`,
     },
   });
@@ -158,8 +162,111 @@ async function defaultLoadRenderer(): Promise<RenderModule | null> {
   }
 }
 
-export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
+/* -------------------------------------------------------------------------- */
+/* Data-driven tool registry                                                  */
+/* -------------------------------------------------------------------------- */
+
+/** The raw shape passed to `server.registerTool` as `inputSchema`. */
+export type ToolInputSchema = Record<string, z.ZodTypeAny>;
+
+/**
+ * A single tool definition, decoupled from the MCP server. The MCP transports
+ * register these on an `McpServer`; the in-app chat loop converts each schema
+ * to JSON schema for the Anthropic tools param and invokes `handler` directly.
+ * Both consume the exact same array, so a chat edit is byte-identical to an MCP
+ * edit (same handler, same `applyOps` path, same WS broadcast).
+ */
+export interface ToolDef {
+  name: string;
+  config: { description: string; inputSchema: ToolInputSchema };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  handler: (args: any) => Promise<{ content: any[]; isError?: boolean }>;
+}
+
+/**
+ * The flat `register` shape Agent F's `registerCheckpointTools` expects:
+ * (name, description, inputSchema, handler). We adapt it to push `ToolDef`s so
+ * checkpoint tools land on BOTH the MCP surface and the chat loop.
+ */
+export type RegisterCheckpointFn = (
+  name: string,
+  description: string,
+  inputSchema: ToolInputSchema,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  handler: (args: any) => Promise<{ content: any[]; isError?: boolean }>,
+) => void;
+
+/** Additional tool registrars (e.g. Agent F's checkpoint tools). */
+const extraRegistrars: Array<
+  (register: RegisterCheckpointFn, deps: ToolDeps) => void
+> = [];
+
+/**
+ * Register an extra tool group. Called once at boot after dynamically importing
+ * an optional module (see `loadOptionalToolModules`). We simply append.
+ */
+export function registerExtraTools(
+  fn: (register: RegisterCheckpointFn, deps: ToolDeps) => void,
+): void {
+  extraRegistrars.push(fn);
+}
+
+/**
+ * Best-effort dynamic load of optional tool modules that concurrent agents may
+ * add. Currently: Agent F's `mcp/tools-checkpoints.ts`, exporting
+ * `registerCheckpointTools(register, deps)` with a flat
+ * (name, description, inputSchema, handler) register signature. If the module
+ * is absent (F hasn't landed), this is a no-op. Call once during engine boot.
+ */
+export async function loadOptionalToolModules(): Promise<void> {
+  try {
+    const mod = (await import("./tools-checkpoints.js")) as {
+      registerCheckpointTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerCheckpointTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerCheckpointTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-checkpoints.ts not present — fine.
+  }
+}
+
+/**
+ * Build the full ordered list of Lyra tool definitions. This is the single
+ * source of truth for the tool surface. `registerTools` registers them on an
+ * MCP server; the chat loop consumes them directly.
+ */
+export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
   const loadRenderer = deps.loadRenderer ?? defaultLoadRenderer;
+  const defs: ToolDef[] = [];
+
+  /**
+   * Local shim so the body below can keep its `server.registerTool(name, cfg,
+   * handler)` shape verbatim (MCP behavior byte-identical) while we actually
+   * capture each def into `defs`.
+   */
+  const server = {
+    registerTool<S extends ToolInputSchema>(
+      name: string,
+      config: { description: string; inputSchema: S },
+      handler: (
+        args: { [K in keyof S]: z.infer<S[K]> },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ) => Promise<{ content: any[]; isError?: boolean }>,
+    ) {
+      defs.push({
+        name,
+        config,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        handler: handler as (args: any) => Promise<{ content: any[]; isError?: boolean }>,
+      });
+    },
+  };
 
   /* ======================= Orientation / read ======================= */
 
@@ -1883,6 +1990,36 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
         });
       }),
   );
+
+  // Replay any extra tool registrars (e.g. Agent F's checkpoint tools). F's
+  // register callback is flat (name, description, inputSchema, handler); adapt
+  // it to the `server` shim so those tools land on both the MCP surface and the
+  // chat loop.
+  const registerFlat: RegisterCheckpointFn = (
+    name,
+    description,
+    inputSchema,
+    handler,
+  ) => {
+    server.registerTool(name, { description, inputSchema }, handler);
+  };
+  for (const fn of extraRegistrars) {
+    fn(registerFlat, deps);
+  }
+
+  return defs;
+}
+
+/**
+ * Register the full Lyra tool suite on an MCP server. Delegates to
+ * `buildToolDefs` so the MCP surface and the in-app chat loop share one
+ * definition list — MCP behavior is byte-identical to the pre-refactor code
+ * (same names, configs, and handlers, registered in the same order).
+ */
+export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
+  for (const def of buildToolDefs(deps)) {
+    server.registerTool(def.name, def.config, def.handler);
+  }
 }
 
 /* -------------------------------------------------------------------------- */

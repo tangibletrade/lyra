@@ -13,6 +13,7 @@ import { Timeline } from "./Timeline";
 import { RightRail } from "./RightRail";
 import { PresetBrowser } from "./PresetBrowser";
 import { VoiceOverDrawer } from "./VoiceOverDrawer";
+import { ChatDrawer } from "../chat/ChatDrawer";
 import { useEditorKeyboard } from "./useEditorKeyboard";
 
 export function Editor({
@@ -74,6 +75,7 @@ export function Editor({
         {railDrawer === "presets" && <PresetBrowser />}
         {railDrawer === "voiceover" && <VoiceOverDrawer />}
         <RightRail />
+        <ChatDrawer />
       </div>
     </div>
   );

@@ -1,0 +1,166 @@
+import { ENGINE_URL } from "./config";
+
+/**
+ * Wave 7 chat client. Kept separate from engine-client.ts to avoid clobbering
+ * Agent F's concurrent edits there. Covers chat settings, persisted history,
+ * and the SSE agent-loop stream reader.
+ */
+
+export interface ChatSettingsResponse {
+  hasApiKey: boolean;
+  apiKeyMasked?: string;
+  hasEnvKey?: boolean;
+  model: string;
+  defaultModel?: string;
+  budgetModel?: string;
+  ollamaBaseUrl?: string;
+  ollamaModel?: string;
+  configured: boolean;
+}
+
+/** A content block in a persisted assistant message. */
+export type ContentBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; tool_use_id: string; is_error?: boolean; content: unknown }
+  // Anthropic image block (base64) — rendered as a thumbnail if persisted.
+  | { type: "image"; source: { type: "base64"; media_type: string; data: string } };
+
+export interface PersistedMessage {
+  role: "user" | "assistant";
+  content: unknown; // string | ContentBlock[]
+  createdAt: number;
+}
+
+/** SSE event payloads emitted by POST /api/projects/:id/chat. */
+export type ChatStreamEvent =
+  | { type: "text"; text: string }
+  | { type: "tool"; id: string; name: string; input: unknown }
+  | {
+      type: "toolResult";
+      id: string;
+      name: string;
+      summary: string;
+      isError: boolean;
+      images: string[];
+    }
+  | { type: "done"; reason: string }
+  | { type: "error"; message: string };
+
+async function jreq<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${ENGINE_URL}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+  });
+  const text = await res.text();
+  const body = text ? JSON.parse(text) : {};
+  if (!res.ok) {
+    const code = body?.error?.code ?? "ERROR";
+    const message = body?.error?.message ?? res.statusText;
+    throw new ChatError(res.status, message, code);
+  }
+  return body as T;
+}
+
+export class ChatError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, message: string, code = "ERROR") {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.name = "ChatError";
+  }
+}
+
+export const chatApi = {
+  getSettings: () => jreq<ChatSettingsResponse>(`/api/settings/chat`),
+
+  saveSettings: (body: {
+    apiKey?: string;
+    model?: string;
+    ollamaBaseUrl?: string;
+    ollamaModel?: string;
+  }) =>
+    jreq<ChatSettingsResponse & { ok: boolean }>(`/api/settings/chat`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  getHistory: (id: string) =>
+    jreq<{ messages: PersistedMessage[] }>(
+      `/api/projects/${encodeURIComponent(id)}/chat/history`,
+    ),
+
+  clearHistory: (id: string) =>
+    jreq<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(id)}/chat/history`,
+      { method: "DELETE" },
+    ),
+};
+
+/**
+ * Open the SSE chat stream. Calls `onEvent` for each parsed event; resolves
+ * when the stream ends. Abort via the passed `signal`. On a non-OK response
+ * (e.g. NOT_CONFIGURED 400) throws a ChatError before streaming.
+ */
+export async function streamChat(
+  projectId: string,
+  messages: Array<{ role: string; content: unknown }>,
+  onEvent: (ev: ChatStreamEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const res = await fetch(
+    `${ENGINE_URL}/api/projects/${encodeURIComponent(projectId)}/chat`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages }),
+      signal,
+    },
+  );
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let code = "ERROR";
+    let message = res.statusText;
+    try {
+      const body = JSON.parse(text);
+      code = body?.error?.code ?? code;
+      message = body?.error?.message ?? message;
+    } catch {
+      /* non-JSON */
+    }
+    throw new ChatError(res.status, message, code);
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) return;
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  // Parse the SSE frame stream: events are separated by a blank line; each
+  // frame has `event:` and `data:` lines.
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buffer.indexOf("\n\n")) !== -1) {
+      const frame = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const dataLine = frame
+        .split("\n")
+        .find((l) => l.startsWith("data:"));
+      if (!dataLine) continue;
+      const json = dataLine.slice(5).trim();
+      if (!json) continue;
+      try {
+        onEvent(JSON.parse(json) as ChatStreamEvent);
+      } catch {
+        /* ignore malformed frame */
+      }
+    }
+  }
+}

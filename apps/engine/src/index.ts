@@ -12,6 +12,8 @@ import { exportsRoute } from "./routes/exports.js";
 import { assetsRoute } from "./media/assets.js";
 import { mediaRoute } from "./media/static.js";
 import { mcpRoute } from "./mcp/index.js";
+import { chatRoute } from "./chat/routes.js";
+import { loadOptionalToolModules } from "./mcp/tools.js";
 
 /**
  * Lyra engine — Node (Hono) on :3333. Single source of truth for the timeline
@@ -51,10 +53,13 @@ app.route("/api", exportsRoute); // export + frame stubs
 app.route("/api/projects", assetsRoute); // asset upload/list/delete
 app.route("/media", mediaRoute); // static media with Range
 app.route("/mcp", mcpRoute); // Wave 2a placeholder
+app.route("/api", chatRoute); // Wave 7: in-app chat + settings
 
 async function main(): Promise<void> {
   ensureDataDirs();
   await initDb();
+  // Wire optional tool modules (e.g. Agent F's checkpoint tools) if present.
+  await loadOptionalToolModules();
 
   const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
     // eslint-disable-next-line no-console

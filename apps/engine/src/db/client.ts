@@ -62,6 +62,20 @@ export async function initDb(): Promise<void> {
         error TEXT,
         created_at INTEGER NOT NULL
       )`,
+      // Wave 7 (Agent E): global key/value settings (chat API key, model…).
+      `CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`,
+      // Wave 7 (Agent E): per-project chat history (user/assistant turns).
+      `CREATE TABLE IF NOT EXISTS chats (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`,
     ],
     "write",
   );

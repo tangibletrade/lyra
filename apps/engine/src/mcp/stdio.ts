@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { initDb } from "../db/client.js";
 import { createMcpServer } from "./server.js";
+import { loadOptionalToolModules } from "./tools.js";
 
 /**
  * Stdio entry point for Claude Desktop (and any stdio MCP client). Shares the
@@ -14,6 +15,7 @@ import { createMcpServer } from "./server.js";
  */
 async function main(): Promise<void> {
   await initDb();
+  await loadOptionalToolModules();
   const server = createMcpServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
