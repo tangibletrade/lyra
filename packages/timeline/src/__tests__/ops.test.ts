@@ -1,0 +1,397 @@
+import { describe, it, expect } from "vitest";
+import {
+  addItem,
+  addTrack,
+  cloneItem,
+  consolidateTracks,
+  deleteItems,
+  editItemProperties,
+  emptyProject,
+  interpolateKeyframes,
+  moveItem,
+  OpError,
+  resizeCanvas,
+  setTransform,
+  splitItem,
+  writeEffects,
+  writeKeyframes,
+  getContext,
+  projectDuration,
+  type Project,
+} from "../index.js";
+
+/* -------------------------------------------------------------------------- */
+/* Fixtures                                                                    */
+/* -------------------------------------------------------------------------- */
+
+function projectWithVideoTrack(): Project {
+  let p = emptyProject("proj_1", "Test");
+  p = addTrack(p, { kind: "video", id: "track_v", index: 1 });
+  return p;
+}
+
+function addVideo(
+  p: Project,
+  opts: { start: number; end: number; trimStart?: number; trimEnd?: number },
+): Project {
+  return addItem(p, {
+    trackId: "track_v",
+    item: {
+      type: "video",
+      assetId: "video_1",
+      start: opts.start,
+      end: opts.end,
+      trackId: "track_v",
+      trimStart: opts.trimStart ?? 0,
+      trimEnd: opts.trimEnd ?? opts.end - opts.start,
+    },
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* addItem ID assignment                                                      */
+/* -------------------------------------------------------------------------- */
+
+describe("addItem — id assignment", () => {
+  it("assigns {assetId}_{n} instance ids for asset-backed items", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = addVideo(p, { start: 5, end: 10 });
+    const ids = p.tracks[0]!.items.map((i) => i.id);
+    expect(ids).toEqual(["video_1_1", "video_1_2"]);
+  });
+
+  it("assigns standalone prefixes for text/shape/caption/motion", () => {
+    let p = emptyProject("p");
+    p = addItem(p, {
+      item: { type: "text", text: "Hello", start: 0, end: 3 } as never,
+    });
+    p = addItem(p, {
+      item: { type: "text", text: "World", start: 3, end: 6 } as never,
+    });
+    p = addItem(p, {
+      item: { type: "shape", shape: "rect", start: 0, end: 2 } as never,
+    });
+    const all = p.tracks.flatMap((t) => t.items).map((i) => i.id);
+    expect(all).toContain("text_1");
+    expect(all).toContain("text_2");
+    expect(all).toContain("shape_1");
+  });
+
+  it("auto-creates a track when none is specified", () => {
+    let p = emptyProject("p");
+    p = addItem(p, {
+      item: { type: "audio", assetId: "audio_1", start: 0, end: 4, trimEnd: 4 } as never,
+    });
+    expect(p.tracks.length).toBe(1);
+    expect(p.tracks[0]!.kind).toBe("audio");
+    expect(p.tracks[0]!.items[0]!.id).toBe("audio_1_1");
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* splitItem trim math                                                        */
+/* -------------------------------------------------------------------------- */
+
+describe("splitItem — trim math", () => {
+  it("splits a video into two with correct trims and a new right id", () => {
+    let p = projectWithVideoTrack();
+    // Item spans timeline 2..12, source trim 5..15 (10s of source).
+    p = addVideo(p, { start: 2, end: 12, trimStart: 5, trimEnd: 15 });
+    p = splitItem(p, { itemId: "video_1_1", time: 7 }); // cut 5s in
+
+    const items = p.tracks[0]!.items;
+    expect(items).toHaveLength(2);
+    const [left, right] = items as [any, any];
+
+    expect(left.id).toBe("video_1_1");
+    expect(left.start).toBe(2);
+    expect(left.end).toBe(7);
+    expect(left.trimStart).toBe(5);
+    expect(left.trimEnd).toBe(10); // 5 source-seconds consumed
+
+    expect(right.id).toBe("video_1_2");
+    expect(right.start).toBe(7);
+    expect(right.end).toBe(12);
+    expect(right.trimStart).toBe(10);
+    expect(right.trimEnd).toBe(15);
+  });
+
+  it("respects timeRemap speed when computing the cut trim", () => {
+    let p = projectWithVideoTrack();
+    p = addItem(p, {
+      trackId: "track_v",
+      item: {
+        type: "video",
+        assetId: "video_1",
+        start: 0,
+        end: 10,
+        trackId: "track_v",
+        trimStart: 0,
+        trimEnd: 20,
+        timeRemap: { speed: 2, reverse: false },
+      } as never,
+    });
+    p = splitItem(p, { itemId: "video_1_1", time: 4 }); // 4 timeline-s * 2 = 8 source-s
+    const [left, right] = p.tracks[0]!.items as [any, any];
+    expect(left.trimEnd).toBe(8);
+    expect(right.trimStart).toBe(8);
+  });
+
+  it("throws SPLIT_OUT_OF_BOUNDS when time is outside the item", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 2, end: 8 });
+    expect(() => splitItem(p, { itemId: "video_1_1", time: 2 })).toThrowError(
+      OpError,
+    );
+    try {
+      splitItem(p, { itemId: "video_1_1", time: 20 });
+    } catch (e) {
+      expect((e as OpError).code).toBe("SPLIT_OUT_OF_BOUNDS");
+    }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* keyframe bounds validation                                                 */
+/* -------------------------------------------------------------------------- */
+
+describe("writeKeyframes — bounds validation", () => {
+  it("accepts keyframes within [0, duration]", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = writeKeyframes(p, {
+      itemId: "video_1_1",
+      keyframes: [
+        { property: "transform.x", time: 0, value: 0 },
+        { property: "transform.x", time: 5, value: 100 },
+      ],
+    });
+    expect(p.tracks[0]!.items[0]!.keyframes).toHaveLength(2);
+  });
+
+  it("rejects a keyframe beyond the item duration", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    let code: string | undefined;
+    try {
+      writeKeyframes(p, {
+        itemId: "video_1_1",
+        keyframes: [{ property: "transform.x", time: 6, value: 1 }],
+      });
+    } catch (e) {
+      code = (e as OpError).code;
+    }
+    expect(code).toBe("TIME_OUT_OF_BOUNDS");
+  });
+
+  it("merge mode replaces only the touched property", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 10 });
+    p = writeKeyframes(p, {
+      itemId: "video_1_1",
+      keyframes: [
+        { property: "transform.x", time: 0, value: 0 },
+        { property: "opacity", time: 0, value: 1 },
+      ],
+    });
+    p = writeKeyframes(p, {
+      itemId: "video_1_1",
+      keyframes: [{ property: "transform.x", time: 5, value: 50 }],
+      mode: "merge",
+    });
+    const kfs = p.tracks[0]!.items[0]!.keyframes;
+    const xs = kfs.filter((k) => k.property === "transform.x");
+    const ops = kfs.filter((k) => k.property === "opacity");
+    expect(xs).toHaveLength(1);
+    expect(xs[0]!.value).toBe(50);
+    expect(ops).toHaveLength(1); // untouched
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* interpolation correctness                                                  */
+/* -------------------------------------------------------------------------- */
+
+describe("interpolateKeyframes", () => {
+  const kfs = [
+    { property: "x", time: 0, value: 0, easing: "linear" as const },
+    { property: "x", time: 10, value: 100, easing: "linear" as const },
+  ];
+
+  it("interpolates linearly at the midpoint", () => {
+    expect(interpolateKeyframes(kfs, "x", 5)).toBeCloseTo(50, 5);
+  });
+
+  it("holds before first and after last keyframe", () => {
+    expect(interpolateKeyframes(kfs, "x", -3)).toBe(0);
+    expect(interpolateKeyframes(kfs, "x", 99)).toBe(100);
+  });
+
+  it("returns undefined for an unknown property", () => {
+    expect(interpolateKeyframes(kfs, "y", 5)).toBeUndefined();
+  });
+
+  it("applies easeInOut bezier (symmetric around midpoint)", () => {
+    const bez = [
+      { property: "x", time: 0, value: 0, easing: "easeInOut" as const },
+      { property: "x", time: 10, value: 100, easing: "easeInOut" as const },
+    ];
+    const mid = interpolateKeyframes(bez, "x", 5)!;
+    // easeInOut is symmetric: midpoint stays at 50.
+    expect(mid).toBeCloseTo(50, 1);
+    // Early in the curve, easeIn keeps values low.
+    const early = interpolateKeyframes(bez, "x", 2)!;
+    expect(early).toBeLessThan(20);
+    // Late in the curve, symmetric high.
+    const late = interpolateKeyframes(bez, "x", 8)!;
+    expect(late).toBeGreaterThan(80);
+  });
+
+  it("honors custom cubic-bezier control points", () => {
+    const custom = [
+      { property: "x", time: 0, value: 0, easing: [0.25, 0.1, 0.25, 1] as [number, number, number, number] },
+      { property: "x", time: 10, value: 100, easing: [0.25, 0.1, 0.25, 1] as [number, number, number, number] },
+    ];
+    const v = interpolateKeyframes(custom, "x", 5)!;
+    expect(v).toBeGreaterThan(0);
+    expect(v).toBeLessThan(100);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* consolidateTracks                                                          */
+/* -------------------------------------------------------------------------- */
+
+describe("consolidateTracks", () => {
+  it("removes empty tracks and reindexes 1..n", () => {
+    let p = emptyProject("p");
+    p = addTrack(p, { kind: "video", id: "a", index: 1 });
+    p = addTrack(p, { kind: "video", id: "b", index: 2 });
+    p = addTrack(p, { kind: "overlay", id: "c", index: 3 });
+    // Put an item only on track b and c.
+    p = addItem(p, {
+      trackId: "b",
+      item: { type: "video", assetId: "video_1", start: 0, end: 2, trackId: "b", trimEnd: 2 } as never,
+    });
+    p = addItem(p, {
+      trackId: "c",
+      item: { type: "text", text: "hi", start: 0, end: 2, trackId: "c" } as never,
+    });
+    p = consolidateTracks(p);
+    expect(p.tracks.map((t) => t.id)).toEqual(["b", "c"]);
+    expect(p.tracks.map((t) => t.index)).toEqual([1, 2]);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* immutability                                                               */
+/* -------------------------------------------------------------------------- */
+
+describe("immutability", () => {
+  it("does not mutate the original project on addItem", () => {
+    const p0 = projectWithVideoTrack();
+    const snapshot = JSON.stringify(p0);
+    const p1 = addVideo(p0, { start: 0, end: 5 });
+    expect(JSON.stringify(p0)).toBe(snapshot);
+    expect(p1).not.toBe(p0);
+    expect(p1.tracks[0]!.items).toHaveLength(1);
+    expect(p0.tracks[0]!.items).toHaveLength(0);
+  });
+
+  it("does not mutate the original on moveItem", () => {
+    let p0 = projectWithVideoTrack();
+    p0 = addVideo(p0, { start: 0, end: 5 });
+    const before = p0.tracks[0]!.items[0]!.start;
+    const p1 = moveItem(p0, { itemId: "video_1_1", start: 10 });
+    expect(p0.tracks[0]!.items[0]!.start).toBe(before);
+    expect(p1.tracks[0]!.items[0]!.start).toBe(10);
+    expect(p1.tracks[0]!.items[0]!.end).toBe(15);
+  });
+
+  it("does not mutate the original on setTransform / editItemProperties", () => {
+    let p0 = projectWithVideoTrack();
+    p0 = addVideo(p0, { start: 0, end: 5 });
+    const p1 = setTransform(p0, { itemId: "video_1_1", transform: { x: 42 } });
+    expect((p0.tracks[0]!.items[0]! as any).transform.x).toBe(0);
+    expect((p1.tracks[0]!.items[0]! as any).transform.x).toBe(42);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* misc ops sanity                                                            */
+/* -------------------------------------------------------------------------- */
+
+describe("misc ops", () => {
+  it("writeEffects adds a registry effect with defaults and rejects unknowns", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = writeEffects(p, { itemId: "video_1_1", add: [{ name: "blur" }] });
+    const eff = p.tracks[0]!.items[0]!.effects;
+    expect(eff).toHaveLength(1);
+    expect(eff[0]!.name).toBe("blur");
+    expect(eff[0]!.params.radius).toBe(0);
+
+    expect(() =>
+      writeEffects(p, { itemId: "video_1_1", add: [{ name: "nope" }] }),
+    ).toThrowError(OpError);
+  });
+
+  it("deleteItems removes items and validates existence", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = deleteItems(p, { itemIds: ["video_1_1"] });
+    expect(p.tracks[0]!.items).toHaveLength(0);
+    expect(() => deleteItems(p, { itemIds: ["ghost"] })).toThrowError(OpError);
+  });
+
+  it("cloneItem duplicates with a fresh id after the original", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = cloneItem(p, { itemId: "video_1_1" });
+    const items = p.tracks[0]!.items;
+    expect(items).toHaveLength(2);
+    expect(items[1]!.id).toBe("video_1_2");
+    expect(items[1]!.start).toBe(5);
+  });
+
+  it("editItemProperties deep-merges and protects id/type/trackId", () => {
+    let p = emptyProject("p");
+    p = addItem(p, {
+      item: { type: "text", text: "hi", start: 0, end: 3, transform: { x: 1, y: 2 } } as never,
+    });
+    p = editItemProperties(p, {
+      itemId: "text_1",
+      patch: { text: "bye", transform: { x: 99 }, id: "hacked", type: "shape" },
+    });
+    const it = p.tracks[0]!.items[0]! as any;
+    expect(it.id).toBe("text_1");
+    expect(it.type).toBe("text");
+    expect(it.text).toBe("bye");
+    expect(it.transform.x).toBe(99);
+    expect(it.transform.y).toBe(2); // deep-merge preserved
+  });
+
+  it("resizeCanvas updates dimensions and projectDuration reflects items", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 7 });
+    p = resizeCanvas(p, { width: 1080, height: 1920, fps: 60 });
+    expect(p.width).toBe(1080);
+    expect(p.height).toBe(1920);
+    expect(p.fps).toBe(60);
+    expect(projectDuration(p)).toBe(7);
+  });
+
+  it("getContext produces a lightweight overview and scoped detail", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = writeEffects(p, { itemId: "video_1_1", add: [{ name: "blur", params: { radius: 4 } }] });
+    const light = getContext(p);
+    expect(light.tracks[0]!.items[0]!.hasEffects).toBe(true);
+    expect(light.detail).toBeUndefined();
+
+    const detailed = getContext(p, { include: ["effects", "content"] });
+    expect(detailed.detail).toBeDefined();
+    expect((detailed.detail!.effects as any[])[0]!.itemId).toBe("video_1_1");
+  });
+});

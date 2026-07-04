@@ -1,0 +1,24 @@
+{
+  "name": "lyra",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n web,engine -c blue,green \"npm run dev -w web\" \"npm run dev -w engine\"",
+    "build": "npm run build -w @lyra/timeline && npm run build -w web",
+    "test": "npm run test -w @lyra/timeline"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "overrides": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

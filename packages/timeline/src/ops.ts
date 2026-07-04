@@ -1,0 +1,900 @@
+import {
+  Effect,
+  Item,
+  Keyframe,
+  Mask,
+  Project,
+  Track,
+  Transform,
+  type Easing,
+  type ItemType,
+  type TimeRemap,
+  type TrackKind,
+} from "./schema.js";
+import { EFFECT_REGISTRY, defaultEffectParams } from "./effects-registry.js";
+
+/* -------------------------------------------------------------------------- */
+/* Errors                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type OpErrorCode =
+  | "PROJECT_INVALID"
+  | "TRACK_NOT_FOUND"
+  | "TRACK_INDEX_TAKEN"
+  | "ITEM_NOT_FOUND"
+  | "ITEM_LOCKED"
+  | "ASSET_NOT_FOUND"
+  | "TIME_OUT_OF_BOUNDS"
+  | "INVALID_ARGS"
+  | "UNKNOWN_EFFECT"
+  | "UNSUPPORTED_ITEM_TYPE"
+  | "SPLIT_OUT_OF_BOUNDS"
+  | "MASK_NOT_FOUND"
+  | "VALIDATION_FAILED";
+
+export class OpError extends Error {
+  code: OpErrorCode;
+  details?: unknown;
+  constructor(code: OpErrorCode, message: string, details?: unknown) {
+    super(message);
+    this.name = "OpError";
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Internal helpers                                                           */
+/* -------------------------------------------------------------------------- */
+
+/** Structured clone with a fallback for older runtimes. */
+function clone<T>(v: T): T {
+  if (typeof structuredClone === "function") return structuredClone(v);
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+/** Validate & normalize a project through Zod, throwing a typed OpError. */
+function finalize(project: Project): Project {
+  const parsed = Project.safeParse(project);
+  if (!parsed.success) {
+    throw new OpError("VALIDATION_FAILED", "Project failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+/** Validate a single item, throwing a typed OpError. */
+function validateItem(item: unknown): Item {
+  const parsed = Item.safeParse(item);
+  if (!parsed.success) {
+    throw new OpError("VALIDATION_FAILED", "Item failed validation", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+function findTrack(project: Project, trackId: string): Track {
+  const t = project.tracks.find((tr) => tr.id === trackId);
+  if (!t) throw new OpError("TRACK_NOT_FOUND", `Track not found: ${trackId}`);
+  return t;
+}
+
+/** Locate an item across all tracks. */
+function locateItem(
+  project: Project,
+  itemId: string,
+): { track: Track; item: Item } {
+  for (const track of project.tracks) {
+    const item = track.items.find((i) => i.id === itemId);
+    if (item) return { track, item };
+  }
+  throw new OpError("ITEM_NOT_FOUND", `Item not found: ${itemId}`);
+}
+
+function assertNotLocked(item: Item): void {
+  if (item.locked) {
+    throw new OpError("ITEM_LOCKED", `Item is locked: ${item.id}`);
+  }
+}
+
+/** Next agent-style item instance id: `{assetId}_{n}` or `{prefix}_{n}`. */
+function nextInstanceId(project: Project, base: string): string {
+  const existing = new Set<string>();
+  for (const t of project.tracks) for (const i of t.items) existing.add(i.id);
+  let n = 1;
+  while (existing.has(`${base}_${n}`)) n++;
+  return `${base}_${n}`;
+}
+
+/** Next standalone id like `text_1`, `shape_2`, `caption_1`, `motion_1`. */
+function nextStandaloneId(project: Project, prefix: string): string {
+  const existing = new Set<string>();
+  for (const t of project.tracks) for (const i of t.items) existing.add(i.id);
+  let n = 1;
+  while (existing.has(`${prefix}_${n}`)) n++;
+  return `${prefix}_${n}`;
+}
+
+function nextTrackId(project: Project): string {
+  const existing = new Set(project.tracks.map((t) => t.id));
+  let n = 1;
+  while (existing.has(`track_${n}`)) n++;
+  return `track_${n}`;
+}
+
+function nextEffectId(item: Item): string {
+  const existing = new Set(item.effects.map((e) => e.id));
+  let n = 1;
+  while (existing.has(`effect_${n}`)) n++;
+  return `effect_${n}`;
+}
+
+/** Replace a track in the project (returns a new project). */
+function replaceTrack(project: Project, track: Track): Project {
+  return {
+    ...project,
+    tracks: project.tracks.map((t) => (t.id === track.id ? track : t)),
+  };
+}
+
+/** Replace an item wherever it lives (same track). */
+function replaceItem(project: Project, item: Item): Project {
+  return {
+    ...project,
+    tracks: project.tracks.map((t) => ({
+      ...t,
+      items: t.items.map((i) => (i.id === item.id ? item : i)),
+    })),
+  };
+}
+
+/** Item duration on the timeline. */
+function itemDuration(item: Item): number {
+  return item.end - item.start;
+}
+
+const TRIMMABLE = new Set<ItemType>(["video", "audio"]);
+function hasTrim(item: Item): item is Item & { trimStart: number; trimEnd: number } {
+  return TRIMMABLE.has(item.type);
+}
+function hasTransform(item: Item): item is Item & { transform: Transform } {
+  return "transform" in item;
+}
+function hasVolume(item: Item): item is Item & { volume: number } {
+  return item.type === "video" || item.type === "audio";
+}
+
+/* -------------------------------------------------------------------------- */
+/* Track ops                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface AddTrackArgs {
+  kind: TrackKind;
+  /** 1-based; defaults to append at the bottom (max index + 1). */
+  index?: number;
+  id?: string;
+}
+
+export function addTrack(project: Project, args: AddTrackArgs): Project {
+  const p = clone(project);
+  const id = args.id ?? nextTrackId(p);
+  if (p.tracks.some((t) => t.id === id)) {
+    throw new OpError("INVALID_ARGS", `Track id already exists: ${id}`);
+  }
+  const maxIndex = p.tracks.reduce((m, t) => Math.max(m, t.index), 0);
+  const index = args.index ?? maxIndex + 1;
+
+  // Shift existing tracks down if inserting at an occupied index.
+  if (p.tracks.some((t) => t.index === index)) {
+    for (const t of p.tracks) if (t.index >= index) t.index += 1;
+  }
+
+  const track: Track = { id, index, kind: args.kind, items: [] };
+  p.tracks.push(track);
+  p.tracks.sort((a, b) => a.index - b.index);
+  return finalize(p);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Add item                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface AddItemArgs {
+  /** The item to add. `id` and `trackId` may be omitted and auto-assigned. */
+  item: Record<string, unknown> & { type: ItemType };
+  /** Target track id. If omitted, auto-creates/selects a track by kind. */
+  trackId?: string;
+  /** For auto-id: asset-backed items pass assetId; standalone use prefix. */
+}
+
+/** Pick a default track kind for an item type. */
+function defaultTrackKindFor(type: ItemType): TrackKind {
+  if (type === "audio") return "audio";
+  if (type === "video" || type === "image") return "video";
+  return "overlay";
+}
+
+/** Default id base/prefix for an item type. */
+function idPrefixFor(type: ItemType): string {
+  switch (type) {
+    case "text":
+      return "text";
+    case "shape":
+      return "shape";
+    case "caption":
+      return "caption";
+    case "motionGraphic":
+      return "motion";
+    default:
+      return type;
+  }
+}
+
+export function addItem(project: Project, args: AddItemArgs): Project {
+  const p = clone(project);
+  const raw = { ...args.item };
+  const type = raw.type as ItemType;
+
+  // Resolve or create the target track.
+  let trackId = args.trackId ?? (raw.trackId as string | undefined);
+  if (!trackId) {
+    const kind = defaultTrackKindFor(type);
+    // Reuse the topmost existing track of the right kind, else create one.
+    const existing = [...p.tracks]
+      .filter((t) => t.kind === kind)
+      .sort((a, b) => a.index - b.index)[0];
+    if (existing) {
+      trackId = existing.id;
+    } else {
+      const withTrack = addTrack(p, { kind });
+      const created = withTrack.tracks
+        .filter((t) => t.kind === kind)
+        .sort((a, b) => b.index - a.index)[0]!;
+      trackId = created.id;
+      // Continue mutating the new project.
+      p.tracks = clone(withTrack.tracks);
+    }
+  } else if (!p.tracks.some((t) => t.id === trackId)) {
+    throw new OpError("TRACK_NOT_FOUND", `Track not found: ${trackId}`);
+  }
+  raw.trackId = trackId;
+
+  // Assign an id if missing.
+  if (!raw.id) {
+    const assetId = raw.assetId as string | undefined;
+    if (assetId) {
+      raw.id = nextInstanceId(p, assetId);
+    } else {
+      raw.id = nextStandaloneId(p, idPrefixFor(type));
+    }
+  } else if ([...p.tracks].some((t) => t.items.some((i) => i.id === raw.id))) {
+    throw new OpError("INVALID_ARGS", `Item id already exists: ${String(raw.id)}`);
+  }
+
+  const item = validateItem(raw);
+  const track = findTrack(p, trackId);
+  track.items = [...track.items, item].sort((a, b) => a.start - b.start);
+  return finalize(replaceTrack(p, track));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Move item                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface MoveItemArgs {
+  itemId: string;
+  /** New timeline start (seconds). Duration is preserved. */
+  start?: number;
+  /** Move to a different track. */
+  trackId?: string;
+}
+
+export function moveItem(project: Project, args: MoveItemArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+
+  const dur = itemDuration(item);
+  const newStart = args.start ?? item.start;
+  if (newStart < 0) {
+    throw new OpError("TIME_OUT_OF_BOUNDS", `start must be >= 0, got ${newStart}`);
+  }
+
+  const targetTrackId = args.trackId ?? item.trackId;
+  if (!p.tracks.some((t) => t.id === targetTrackId)) {
+    throw new OpError("TRACK_NOT_FOUND", `Track not found: ${targetTrackId}`);
+  }
+
+  const moved = {
+    ...item,
+    start: newStart,
+    end: newStart + dur,
+    trackId: targetTrackId,
+  } as Item;
+  validateItem(moved);
+
+  // Remove from old track, add to target.
+  let tracks = p.tracks.map((t) => ({
+    ...t,
+    items: t.items.filter((i) => i.id !== item.id),
+  }));
+  tracks = tracks.map((t) =>
+    t.id === targetTrackId
+      ? { ...t, items: [...t.items, moved].sort((a, b) => a.start - b.start) }
+      : t,
+  );
+  return finalize({ ...p, tracks });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Split item                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface SplitItemArgs {
+  itemId: string;
+  /** Timeline time (seconds) at which to cut; must be strictly inside. */
+  time: number;
+}
+
+export function splitItem(project: Project, args: SplitItemArgs): Project {
+  const p = clone(project);
+  const { track, item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+
+  const { time } = args;
+  if (time <= item.start || time >= item.end) {
+    throw new OpError(
+      "SPLIT_OUT_OF_BOUNDS",
+      `Split time ${time} must be strictly within (${item.start}, ${item.end})`,
+    );
+  }
+
+  const offsetIntoItem = time - item.start;
+
+  const left = clone(item);
+  const right = clone(item);
+  left.end = time;
+  right.start = time;
+
+  // Adjust source trims for trimmable media, respecting timeRemap speed.
+  if (hasTrim(item) && hasTrim(left) && hasTrim(right)) {
+    const speed =
+      "timeRemap" in item && (item as { timeRemap?: TimeRemap }).timeRemap
+        ? (item as { timeRemap: TimeRemap }).timeRemap.speed
+        : 1;
+    // Source seconds consumed for the left segment.
+    const srcConsumed = offsetIntoItem * speed;
+    const cutTrim = item.trimStart + srcConsumed;
+    left.trimEnd = cutTrim;
+    right.trimStart = cutTrim;
+  }
+
+  // New id for the right half; keep original id on the left.
+  const base =
+    "assetId" in item && item.assetId
+      ? (item.assetId as string)
+      : idPrefixFor(item.type);
+  right.id = "assetId" in item && item.assetId
+    ? nextInstanceId(p, base)
+    : nextStandaloneId(p, base);
+
+  const leftItem = validateItem(left);
+  const rightItem = validateItem(right);
+
+  const newTrack: Track = {
+    ...track,
+    items: track.items
+      .flatMap((i) => (i.id === item.id ? [leftItem, rightItem] : [i]))
+      .sort((a, b) => a.start - b.start),
+  };
+  return finalize(replaceTrack(p, newTrack));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Slip item                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface SlipItemArgs {
+  itemId: string;
+  /**
+   * Shift the source window by this many seconds without moving the item on
+   * the timeline (both trimStart and trimEnd move together).
+   */
+  delta: number;
+}
+
+export function slipItem(project: Project, args: SlipItemArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (!hasTrim(item)) {
+    throw new OpError("UNSUPPORTED_ITEM_TYPE", `Cannot slip a ${item.type} item`);
+  }
+  const next = clone(item) as Item & { trimStart: number; trimEnd: number };
+  next.trimStart = item.trimStart + args.delta;
+  next.trimEnd = item.trimEnd + args.delta;
+  if (next.trimStart < 0) {
+    throw new OpError("TIME_OUT_OF_BOUNDS", `trimStart would be negative (${next.trimStart})`);
+  }
+  return finalize(replaceItem(p, validateItem(next)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Trim item                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface TrimItemArgs {
+  itemId: string;
+  /** New timeline start (moves the head; adjusts trimStart for media). */
+  start?: number;
+  /** New timeline end (moves the tail; adjusts trimEnd for media). */
+  end?: number;
+}
+
+export function trimItem(project: Project, args: TrimItemArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+
+  const next = clone(item);
+  const speed =
+    "timeRemap" in item && (item as { timeRemap?: TimeRemap }).timeRemap
+      ? (item as { timeRemap: TimeRemap }).timeRemap.speed
+      : 1;
+
+  if (args.start !== undefined) {
+    if (args.start < 0) {
+      throw new OpError("TIME_OUT_OF_BOUNDS", `start must be >= 0`);
+    }
+    const deltaStart = args.start - item.start;
+    if (hasTrim(item) && hasTrim(next)) {
+      next.trimStart = item.trimStart + deltaStart * speed;
+      if (next.trimStart < 0) {
+        throw new OpError("TIME_OUT_OF_BOUNDS", `trimStart would be negative`);
+      }
+    }
+    next.start = args.start;
+  }
+
+  if (args.end !== undefined) {
+    const deltaEnd = args.end - item.end;
+    if (hasTrim(item) && hasTrim(next)) {
+      next.trimEnd = item.trimEnd + deltaEnd * speed;
+    }
+    next.end = args.end;
+  }
+
+  if (next.end <= next.start) {
+    throw new OpError("TIME_OUT_OF_BOUNDS", `end must be greater than start`);
+  }
+
+  return finalize(replaceItem(p, validateItem(next)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Delete items                                                               */
+/* -------------------------------------------------------------------------- */
+
+export interface DeleteItemsArgs {
+  itemIds: string[];
+}
+
+export function deleteItems(project: Project, args: DeleteItemsArgs): Project {
+  const p = clone(project);
+  const toDelete = new Set(args.itemIds);
+  // Validate existence & lock state.
+  for (const id of toDelete) {
+    const { item } = locateItem(p, id);
+    assertNotLocked(item);
+  }
+  const tracks = p.tracks.map((t) => ({
+    ...t,
+    items: t.items.filter((i) => !toDelete.has(i.id)),
+  }));
+  return finalize({ ...p, tracks });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Clone item                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface CloneItemArgs {
+  itemId: string;
+  /** Optional new start; defaults to placing right after the original. */
+  start?: number;
+  /** Optional target track; defaults to the same track. */
+  trackId?: string;
+}
+
+export function cloneItem(project: Project, args: CloneItemArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+
+  const dur = itemDuration(item);
+  const newStart = args.start ?? item.end;
+  const targetTrackId = args.trackId ?? item.trackId;
+  if (!p.tracks.some((t) => t.id === targetTrackId)) {
+    throw new OpError("TRACK_NOT_FOUND", `Track not found: ${targetTrackId}`);
+  }
+
+  const copy = clone(item);
+  const base =
+    "assetId" in item && item.assetId
+      ? (item.assetId as string)
+      : idPrefixFor(item.type);
+  copy.id =
+    "assetId" in item && item.assetId
+      ? nextInstanceId(p, base)
+      : nextStandaloneId(p, base);
+  copy.start = newStart;
+  copy.end = newStart + dur;
+  copy.trackId = targetTrackId;
+  copy.locked = false;
+
+  const cloned = validateItem(copy);
+  const tracks = p.tracks.map((t) =>
+    t.id === targetTrackId
+      ? { ...t, items: [...t.items, cloned].sort((a, b) => a.start - b.start) }
+      : t,
+  );
+  return finalize({ ...p, tracks });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Edit item properties (deep partial merge)                                  */
+/* -------------------------------------------------------------------------- */
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Recursive deep merge; arrays and primitives are replaced wholesale. */
+function deepMerge<T>(base: T, patch: unknown): T {
+  if (!isPlainObject(base) || !isPlainObject(patch)) {
+    return (patch as T) ?? base;
+  }
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    if (isPlainObject(v) && isPlainObject(out[k])) {
+      out[k] = deepMerge(out[k], v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out as T;
+}
+
+export interface EditItemPropertiesArgs {
+  itemId: string;
+  /** Deep-partial patch of item fields (id/type/trackId cannot change here). */
+  patch: Record<string, unknown>;
+}
+
+export function editItemProperties(
+  project: Project,
+  args: EditItemPropertiesArgs,
+): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+
+  const patch = { ...args.patch };
+  // Protect identity/structure fields.
+  delete patch.id;
+  delete patch.type;
+  delete patch.trackId;
+
+  const merged = deepMerge(item, patch) as Item;
+  return finalize(replaceItem(p, validateItem(merged)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Set transform                                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface SetTransformArgs {
+  itemId: string;
+  transform: Partial<Transform>;
+}
+
+export function setTransform(project: Project, args: SetTransformArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (!hasTransform(item)) {
+    throw new OpError("UNSUPPORTED_ITEM_TYPE", `${item.type} has no transform`);
+  }
+  const merged = {
+    ...item,
+    transform: Transform.parse({ ...item.transform, ...args.transform }),
+  } as Item;
+  return finalize(replaceItem(p, validateItem(merged)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Write keyframes                                                            */
+/* -------------------------------------------------------------------------- */
+
+export interface WriteKeyframesArgs {
+  itemId: string;
+  /** Keyframes to write. Times are relative to the timeline item's local 0. */
+  keyframes: Array<{
+    property: string;
+    time: number;
+    value: number;
+    easing?: Easing;
+  }>;
+  /**
+   * "merge" (default): keep existing keyframes for other properties, replace
+   * only the properties present in this call.
+   * "replace": drop all existing keyframes on the item first.
+   */
+  mode?: "merge" | "replace";
+}
+
+export function writeKeyframes(
+  project: Project,
+  args: WriteKeyframesArgs,
+): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+
+  const dur = itemDuration(item);
+  // Validate each keyframe time is within [0, duration].
+  for (const kf of args.keyframes) {
+    if (kf.time < 0 || kf.time > dur + 1e-9) {
+      throw new OpError(
+        "TIME_OUT_OF_BOUNDS",
+        `Keyframe time ${kf.time} out of item bounds [0, ${dur}]`,
+        { property: kf.property, time: kf.time },
+      );
+    }
+  }
+
+  const incoming = args.keyframes.map((k) =>
+    Keyframe.parse({ easing: "linear", ...k }),
+  );
+  const touchedProps = new Set(incoming.map((k) => k.property));
+
+  let base: Keyframe[];
+  if (args.mode === "replace") {
+    base = [];
+  } else {
+    // Drop existing keyframes for the properties we're rewriting.
+    base = item.keyframes.filter((k) => !touchedProps.has(k.property));
+  }
+
+  const nextKfs = [...base, ...incoming].sort(
+    (a, b) => a.time - b.time || a.property.localeCompare(b.property),
+  );
+  const next = { ...item, keyframes: nextKfs } as Item;
+  return finalize(replaceItem(p, validateItem(next)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Write effects                                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface WriteEffectsArgs {
+  itemId: string;
+  add?: Array<{
+    name: string;
+    params?: Record<string, number | string | boolean>;
+    enabled?: boolean;
+    id?: string;
+  }>;
+  update?: Array<{
+    id: string;
+    params?: Record<string, number | string | boolean>;
+    enabled?: boolean;
+  }>;
+  remove?: string[];
+}
+
+export function writeEffects(project: Project, args: WriteEffectsArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+
+  let effects = [...item.effects];
+
+  // Removals first.
+  if (args.remove?.length) {
+    const rm = new Set(args.remove);
+    effects = effects.filter((e) => !rm.has(e.id));
+  }
+
+  // Updates.
+  if (args.update?.length) {
+    for (const u of args.update) {
+      const idx = effects.findIndex((e) => e.id === u.id);
+      if (idx === -1) {
+        throw new OpError("INVALID_ARGS", `Effect not found for update: ${u.id}`);
+      }
+      const current = effects[idx]!;
+      effects[idx] = Effect.parse({
+        ...current,
+        params: u.params ? { ...current.params, ...u.params } : current.params,
+        enabled: u.enabled ?? current.enabled,
+      });
+    }
+  }
+
+  // Adds.
+  if (args.add?.length) {
+    for (const a of args.add) {
+      const def = EFFECT_REGISTRY[a.name];
+      if (!def) throw new OpError("UNKNOWN_EFFECT", `Unknown effect: ${a.name}`);
+      if (!def.supportedTypes.includes(item.type)) {
+        throw new OpError(
+          "UNSUPPORTED_ITEM_TYPE",
+          `Effect ${a.name} does not support ${item.type}`,
+        );
+      }
+      const id = a.id ?? nextEffectId({ ...item, effects } as Item);
+      if (effects.some((e) => e.id === id)) {
+        throw new OpError("INVALID_ARGS", `Effect id already exists: ${id}`);
+      }
+      effects.push(
+        Effect.parse({
+          id,
+          name: a.name,
+          params: { ...defaultEffectParams(a.name), ...(a.params ?? {}) },
+          enabled: a.enabled ?? true,
+        }),
+      );
+    }
+  }
+
+  const next = { ...item, effects } as Item;
+  return finalize(replaceItem(p, validateItem(next)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Masks                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export interface SetMaskArgs {
+  itemId: string;
+  mask: unknown;
+}
+
+export function setMask(project: Project, args: SetMaskArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  const mask = Mask.parse(args.mask);
+  const next = { ...item, mask } as Item;
+  return finalize(replaceItem(p, validateItem(next)));
+}
+
+export interface RemoveMaskArgs {
+  itemId: string;
+}
+
+export function removeMask(project: Project, args: RemoveMaskArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (!item.mask) {
+    throw new OpError("MASK_NOT_FOUND", `Item has no mask: ${item.id}`);
+  }
+  const next = { ...item };
+  delete (next as { mask?: Mask }).mask;
+  return finalize(replaceItem(p, validateItem(next)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Time remap                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface SetTimeRemapArgs {
+  itemId: string;
+  /** null removes the remap. */
+  timeRemap: Partial<TimeRemap> | null;
+}
+
+export function setTimeRemap(project: Project, args: SetTimeRemapArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (item.type !== "video" && item.type !== "audio") {
+    throw new OpError("UNSUPPORTED_ITEM_TYPE", `${item.type} cannot be time-remapped`);
+  }
+  const next = { ...item } as Item & { timeRemap?: TimeRemap };
+  if (args.timeRemap === null) {
+    delete next.timeRemap;
+  } else {
+    const current = next.timeRemap ?? { speed: 1, reverse: false };
+    next.timeRemap = { ...current, ...args.timeRemap } as TimeRemap;
+  }
+  return finalize(replaceItem(p, validateItem(next)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Volume                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export interface SetVolumeArgs {
+  itemId: string;
+  volume: number;
+}
+
+export function setVolume(project: Project, args: SetVolumeArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (!hasVolume(item)) {
+    throw new OpError("UNSUPPORTED_ITEM_TYPE", `${item.type} has no volume`);
+  }
+  const next = { ...item, volume: args.volume } as Item;
+  return finalize(replaceItem(p, validateItem(next)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Consolidate tracks                                                         */
+/* -------------------------------------------------------------------------- */
+
+/** Remove empty tracks and reindex remaining tracks 1..n by current order. */
+export function consolidateTracks(project: Project): Project {
+  const p = clone(project);
+  const nonEmpty = p.tracks
+    .filter((t) => t.items.length > 0)
+    .sort((a, b) => a.index - b.index);
+  nonEmpty.forEach((t, i) => {
+    t.index = i + 1;
+  });
+  return finalize({ ...p, tracks: nonEmpty });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Resize canvas                                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface ResizeCanvasArgs {
+  width: number;
+  height: number;
+  fps?: number;
+}
+
+export function resizeCanvas(project: Project, args: ResizeCanvasArgs): Project {
+  if (args.width <= 0 || args.height <= 0) {
+    throw new OpError("INVALID_ARGS", `width/height must be positive`);
+  }
+  const p = clone(project);
+  p.width = Math.round(args.width);
+  p.height = Math.round(args.height);
+  if (args.fps !== undefined) {
+    if (args.fps <= 0) throw new OpError("INVALID_ARGS", `fps must be positive`);
+    p.fps = args.fps;
+  }
+  return finalize(p);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Set caption items (words)                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface SetCaptionItemsArgs {
+  itemId: string;
+  words: Array<{ text: string; start: number; end: number }>;
+  style?: Record<string, unknown>;
+}
+
+export function setCaptionItems(
+  project: Project,
+  args: SetCaptionItemsArgs,
+): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (item.type !== "caption") {
+    throw new OpError("UNSUPPORTED_ITEM_TYPE", `${item.type} is not a caption item`);
+  }
+  const next = {
+    ...item,
+    words: args.words,
+    style: args.style ? deepMerge(item.style, args.style) : item.style,
+  } as Item;
+  return finalize(replaceItem(p, validateItem(next)));
+}

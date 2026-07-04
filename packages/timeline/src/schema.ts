@@ -1,0 +1,443 @@
+import { z } from "zod";
+
+/**
+ * Lyra timeline document model.
+ *
+ * Everything here mirrors ARCHITECTURE.md "Timeline document model". These Zod
+ * schemas are the single source of truth: types are inferred from them, and
+ * every op / boundary (REST, WS, MCP) validates against them.
+ *
+ * ID conventions (Vyra-style):
+ *   - assets:          `video_1`, `image_3`, `audio_2`
+ *   - timeline items:  `{assetId}_{instance}` -> `video_1_2`
+ *   - standalone items: `text_1`, `shape_2`, `caption_1`, `motion_1`
+ * Track index 1 renders ABOVE track 2 (lower index = higher visual priority).
+ */
+
+/* -------------------------------------------------------------------------- */
+/* Primitives                                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** A time value in seconds along the timeline (or within a clip). */
+export const TimeSeconds = z.number().finite();
+
+/** Non-negative time value. */
+export const NonNegativeTime = z.number().finite().nonnegative();
+
+export const Transform = z.object({
+  x: z.number().default(0),
+  y: z.number().default(0),
+  scale: z.number().positive().default(1),
+  rotation: z.number().default(0),
+  opacity: z.number().min(0).max(1).default(1),
+});
+export type Transform = z.infer<typeof Transform>;
+
+export const DEFAULT_TRANSFORM: Transform = {
+  x: 0,
+  y: 0,
+  scale: 1,
+  rotation: 0,
+  opacity: 1,
+};
+
+/* -------------------------------------------------------------------------- */
+/* Easing / Keyframes                                                         */
+/* -------------------------------------------------------------------------- */
+
+/** Named easing presets, or a custom cubic-bezier [x1,y1,x2,y2]. */
+export const NamedEasing = z.enum(["linear", "easeIn", "easeOut", "easeInOut"]);
+export type NamedEasing = z.infer<typeof NamedEasing>;
+
+export const CubicBezierEasing = z.tuple([
+  z.number(),
+  z.number(),
+  z.number(),
+  z.number(),
+]);
+export type CubicBezierEasing = z.infer<typeof CubicBezierEasing>;
+
+export const Easing = z.union([NamedEasing, CubicBezierEasing]);
+export type Easing = z.infer<typeof Easing>;
+
+/**
+ * Animatable property path. Examples:
+ *   "transform.x", "transform.y", "transform.scale", "transform.rotation",
+ *   "transform.opacity", "opacity", "volume",
+ *   "effect:blur.radius", "mask.feather"
+ */
+export const KeyframeProperty = z.string().min(1);
+
+export const Keyframe = z.object({
+  property: KeyframeProperty,
+  time: NonNegativeTime,
+  value: z.number(),
+  easing: Easing.default("linear"),
+});
+export type Keyframe = z.infer<typeof Keyframe>;
+
+/* -------------------------------------------------------------------------- */
+/* Effects                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export const EffectParamValue = z.union([
+  z.number(),
+  z.string(),
+  z.boolean(),
+]);
+export type EffectParamValue = z.infer<typeof EffectParamValue>;
+
+export const Effect = z.object({
+  /** Stable per-item effect instance id, e.g. `effect_1`. */
+  id: z.string().min(1),
+  /** Registry key, e.g. "brightness", "blur", "vignette". */
+  name: z.string().min(1),
+  params: z.record(EffectParamValue).default({}),
+  enabled: z.boolean().default(true),
+});
+export type Effect = z.infer<typeof Effect>;
+
+/* -------------------------------------------------------------------------- */
+/* Masks                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export const MaskShape = z.enum(["rect", "ellipse", "path"]);
+export type MaskShape = z.infer<typeof MaskShape>;
+
+/** A single point in normalized-or-pixel space; interpretation is downstream. */
+export const Point = z.object({ x: z.number(), y: z.number() });
+export type Point = z.infer<typeof Point>;
+
+export const Mask = z.object({
+  shape: MaskShape,
+  /** Required for "path"; optional bounding hint for rect/ellipse. */
+  points: z.array(Point).optional(),
+  feather: z.number().nonnegative().default(0),
+  inverted: z.boolean().default(false),
+  keyframes: z.array(Keyframe).default([]),
+});
+export type Mask = z.infer<typeof Mask>;
+
+/* -------------------------------------------------------------------------- */
+/* Time remapping                                                             */
+/* -------------------------------------------------------------------------- */
+
+export const TimeRemap = z.object({
+  /** Playback speed multiplier (1 = realtime, 0.5 = slow-mo, 2 = fast). */
+  speed: z.number().positive().default(1),
+  /** Play the source in reverse. */
+  reverse: z.boolean().default(false),
+});
+export type TimeRemap = z.infer<typeof TimeRemap>;
+
+/* -------------------------------------------------------------------------- */
+/* Item base                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export const ItemType = z.enum([
+  "video",
+  "audio",
+  "image",
+  "text",
+  "shape",
+  "caption",
+  "motionGraphic",
+]);
+export type ItemType = z.infer<typeof ItemType>;
+
+const itemBaseShape = {
+  id: z.string().min(1),
+  type: ItemType,
+  /** Timeline start (seconds). */
+  start: NonNegativeTime,
+  /** Timeline end (seconds), exclusive. Must be > start (enforced per item). */
+  end: NonNegativeTime,
+  trackId: z.string().min(1),
+  locked: z.boolean().default(false),
+  effects: z.array(Effect).default([]),
+  keyframes: z.array(Keyframe).default([]),
+  mask: Mask.optional(),
+};
+
+/* -------------------------------------------------------------------------- */
+/* Concrete item types                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * NOTE: The per-type schemas below are raw `z.object(...)` (no `.refine`), which
+ * is a hard requirement for `z.discriminatedUnion`. Cross-field invariants
+ * (`end > start`, `trimEnd > trimStart`) are enforced once on the `Item` union
+ * via `.superRefine` (see below), so parsing any item still validates them.
+ */
+
+export const VideoItem = z.object({
+  ...itemBaseShape,
+  type: z.literal("video"),
+  assetId: z.string().min(1),
+  /** Seconds into the source asset where playback begins. */
+  trimStart: NonNegativeTime.default(0),
+  /** Seconds into the source asset where playback ends. */
+  trimEnd: NonNegativeTime,
+  transform: Transform.default(DEFAULT_TRANSFORM),
+  volume: z.number().min(0).max(2).default(1),
+  timeRemap: TimeRemap.optional(),
+});
+export type VideoItem = z.infer<typeof VideoItem>;
+
+export const AudioItem = z.object({
+  ...itemBaseShape,
+  type: z.literal("audio"),
+  assetId: z.string().min(1),
+  trimStart: NonNegativeTime.default(0),
+  trimEnd: NonNegativeTime,
+  volume: z.number().min(0).max(2).default(1),
+  fadeIn: NonNegativeTime.optional(),
+  fadeOut: NonNegativeTime.optional(),
+  timeRemap: TimeRemap.optional(),
+});
+export type AudioItem = z.infer<typeof AudioItem>;
+
+export const ImageItem = z.object({
+  ...itemBaseShape,
+  type: z.literal("image"),
+  assetId: z.string().min(1),
+  transform: Transform.default(DEFAULT_TRANSFORM),
+});
+export type ImageItem = z.infer<typeof ImageItem>;
+
+export const TextAlign = z.enum(["left", "center", "right"]);
+export type TextAlign = z.infer<typeof TextAlign>;
+
+export const TextItem = z.object({
+  ...itemBaseShape,
+  type: z.literal("text"),
+  text: z.string(),
+  fontFamily: z.string().default("Inter"),
+  fontSize: z.number().positive().default(64),
+  fill: z.string().default("#ffffff"),
+  stroke: z
+    .object({ color: z.string(), width: z.number().nonnegative() })
+    .optional(),
+  align: TextAlign.default("center"),
+  transform: Transform.default(DEFAULT_TRANSFORM),
+  background: z
+    .object({
+      color: z.string(),
+      padding: z.number().nonnegative().default(0),
+      radius: z.number().nonnegative().default(0),
+    })
+    .optional(),
+});
+export type TextItem = z.infer<typeof TextItem>;
+
+export const ShapeKind = z.enum(["rect", "ellipse", "arrow", "line"]);
+export type ShapeKind = z.infer<typeof ShapeKind>;
+
+export const ShapeItem = z.object({
+  ...itemBaseShape,
+  type: z.literal("shape"),
+  shape: ShapeKind,
+  fill: z.string().default("#ffffff"),
+  stroke: z
+    .object({ color: z.string(), width: z.number().nonnegative() })
+    .optional(),
+  /** Optional explicit vertices for line/arrow/custom shapes. */
+  points: z.array(Point).optional(),
+  transform: Transform.default(DEFAULT_TRANSFORM),
+});
+export type ShapeItem = z.infer<typeof ShapeItem>;
+
+export const CaptionWord = z.object({
+  text: z.string(),
+  start: NonNegativeTime,
+  end: NonNegativeTime,
+});
+export type CaptionWord = z.infer<typeof CaptionWord>;
+
+export const CaptionStyle = z.object({
+  fontFamily: z.string().default("Inter"),
+  fontSize: z.number().positive().default(48),
+  fill: z.string().default("#ffffff"),
+  activeFill: z.string().default("#ffe600"),
+  stroke: z
+    .object({ color: z.string(), width: z.number().nonnegative() })
+    .optional(),
+  background: z.string().optional(),
+  align: TextAlign.default("center"),
+  /** Words shown at once (karaoke windowing); 0 = all. */
+  maxWords: z.number().int().nonnegative().default(0),
+  uppercase: z.boolean().default(false),
+});
+export type CaptionStyle = z.infer<typeof CaptionStyle>;
+
+export const CaptionItem = z.object({
+  ...itemBaseShape,
+  type: z.literal("caption"),
+  words: z.array(CaptionWord).default([]),
+  style: CaptionStyle.default({}),
+  transform: Transform.default(DEFAULT_TRANSFORM),
+});
+export type CaptionItem = z.infer<typeof CaptionItem>;
+
+export const MotionGraphicItem = z.object({
+  ...itemBaseShape,
+  type: z.literal("motionGraphic"),
+  /** TSX component source rendered live on canvas + at export. */
+  code: z.string(),
+  props: z.record(z.unknown()).default({}),
+  /** Asset ids the component references (for dependency tracking). */
+  assetRefs: z.array(z.string()).default([]),
+  transform: Transform.default(DEFAULT_TRANSFORM),
+});
+export type MotionGraphicItem = z.infer<typeof MotionGraphicItem>;
+
+/** Enforce cross-field time invariants shared by every item type. */
+function refineItemTimes(
+  i: {
+    start: number;
+    end: number;
+    trimStart?: number;
+    trimEnd?: number;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (i.end <= i.start) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "end must be greater than start",
+      path: ["end"],
+    });
+  }
+  if (
+    i.trimStart !== undefined &&
+    i.trimEnd !== undefined &&
+    i.trimEnd <= i.trimStart
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "trimEnd must be greater than trimStart",
+      path: ["trimEnd"],
+    });
+  }
+}
+
+export const Item = z
+  .discriminatedUnion("type", [
+    VideoItem,
+    AudioItem,
+    ImageItem,
+    TextItem,
+    ShapeItem,
+    CaptionItem,
+    MotionGraphicItem,
+  ])
+  .superRefine(refineItemTimes);
+export type Item = z.infer<typeof Item>;
+
+/* -------------------------------------------------------------------------- */
+/* Track                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export const TrackKind = z.enum(["video", "audio", "overlay"]);
+export type TrackKind = z.infer<typeof TrackKind>;
+
+export const Track = z.object({
+  id: z.string().min(1),
+  /** 1-based. index 1 renders ABOVE index 2. */
+  index: z.number().int().positive(),
+  kind: TrackKind,
+  items: z.array(Item).default([]),
+});
+export type Track = z.infer<typeof Track>;
+
+/* -------------------------------------------------------------------------- */
+/* Asset                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export const AssetKind = z.enum(["video", "audio", "image"]);
+export type AssetKind = z.infer<typeof AssetKind>;
+
+export const AssetStatus = z.enum(["processing", "ready"]);
+export type AssetStatus = z.infer<typeof AssetStatus>;
+
+export const Asset = z.object({
+  id: z.string().min(1), // `video_1` style
+  kind: AssetKind,
+  filename: z.string(),
+  duration: z.number().nonnegative().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  fps: z.number().positive().optional(),
+  proxyPath: z.string().optional(),
+  thumbPath: z.string().optional(),
+  waveformPath: z.string().optional(),
+  transcript: z.unknown().optional(),
+  tags: z.array(z.string()).optional(),
+  sceneCuts: z.array(z.number()).optional(),
+  clipEmbeddings: z.unknown().optional(),
+  status: AssetStatus.default("processing"),
+});
+export type Asset = z.infer<typeof Asset>;
+
+/* -------------------------------------------------------------------------- */
+/* Project                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export const Project = z.object({
+  id: z.string().min(1),
+  name: z.string().default("Untitled"),
+  fps: z.number().positive().default(30),
+  width: z.number().int().positive().default(1920),
+  height: z.number().int().positive().default(1080),
+  /** Force a duration; otherwise derived from item ends. */
+  durationOverride: z.number().nonnegative().optional(),
+  tracks: z.array(Track).default([]),
+  assets: z.array(Asset).default([]),
+  /** Monotonic version, bumped by the engine on each op. */
+  version: z.number().int().nonnegative().default(0),
+});
+export type Project = z.infer<typeof Project>;
+
+/* -------------------------------------------------------------------------- */
+/* Effect registry types                                                      */
+/* -------------------------------------------------------------------------- */
+
+export const EffectParamType = z.enum(["number", "boolean", "enum", "color"]);
+export type EffectParamType = z.infer<typeof EffectParamType>;
+
+export const EffectParamDef = z.object({
+  key: z.string(),
+  label: z.string(),
+  type: EffectParamType,
+  default: EffectParamValue,
+  min: z.number().optional(),
+  max: z.number().optional(),
+  step: z.number().optional(),
+  /** For enum params. */
+  options: z.array(z.string()).optional(),
+  /** Whether this param can be keyframed. */
+  animatable: z.boolean().default(false),
+});
+export type EffectParamDef = z.infer<typeof EffectParamDef>;
+
+export const EffectDef = z.object({
+  name: z.string(),
+  label: z.string(),
+  category: z.string(),
+  description: z.string().optional(),
+  params: z.array(EffectParamDef),
+  /** Item types this effect applies to. */
+  supportedTypes: z.array(ItemType),
+});
+export type EffectDef = z.infer<typeof EffectDef>;
+
+export const EffectRegistry = z.record(EffectDef);
+export type EffectRegistry = z.infer<typeof EffectRegistry>;
+
+/* -------------------------------------------------------------------------- */
+/* Helpers to construct empty documents                                       */
+/* -------------------------------------------------------------------------- */
+
+export function emptyProject(id: string, name = "Untitled"): Project {
+  return Project.parse({ id, name, tracks: [], assets: [], version: 0 });
+}
