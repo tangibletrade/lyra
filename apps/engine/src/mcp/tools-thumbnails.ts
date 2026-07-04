@@ -20,18 +20,9 @@ import { THUMBNAIL_PRESETS, CANVAS_SIZES } from "../services/thumbnail-presets.j
  * saves it as a project image asset, and returns the rendered image so the agent
  * SEES the thumbnail it produced.
  *
- * WIRING (TODO for the tools.ts owner — this file intentionally does NOT edit
- * tools.ts). To expose these on the MCP + chat surface, append this block to
- * `loadOptionalToolModules()` in tools.ts, mirroring the trends/article blocks:
- *
- *   try {
- *     const mod = (await import("./tools-thumbnails.js")) as {
- *       registerThumbnailTools?: (register: RegisterCheckpointFn, deps?: ToolDeps) => void;
- *     };
- *     if (typeof mod.registerThumbnailTools === "function") {
- *       registerExtraTools((register, deps) => mod.registerThumbnailTools!(register, deps));
- *     }
- *   } catch {}
+ * WIRING: exposed on the MCP + chat surface via `loadOptionalToolModules()` in
+ * tools.ts, which dynamically imports this module and calls
+ * `registerThumbnailTools` (mirroring the trends/article blocks).
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

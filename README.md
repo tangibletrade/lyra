@@ -8,17 +8,36 @@ and pixel-exact MP4 export via Remotion.
 ## What you get
 
 - **Browser editor** — multi-track timeline (drag, trim, split, snap), live
-  preview, inspector with effects & keyframes, asset library with proxies,
-  thumbnails and waveforms. Dark, CapCut-style UI.
-- **MCP server (38 tools)** — connect Claude Code / Claude Desktop / any MCP
-  client and say "add captions", "cut this to the beat", "make a title card".
-  Edits appear in the open browser tab in real time via WebSocket.
+  preview, inspector with effects, keyframes & masks, asset library with
+  proxies/thumbnails/waveforms, voice-over recording, undo/redo. Dark,
+  CapCut-style UI with a Vyra-style tool rail.
+- **MCP server (55+ tools)** — connect Claude Code / Claude Desktop / any MCP
+  client and say "add captions", "put together a rough cut", "make a title
+  card". Edits appear in the open browser tab in real time — with a live
+  "Follow Claude" presence layer (ghost cursor, item spotlights, activity feed).
+- **In-app chat copilot** — the same agent, built into the editor (bring your
+  own Anthropic key, or point it at local Ollama). It can capture frames to
+  see its own work.
+- **Project setup** — templates (Vlog/YouTube/Square/Cinematic…), 8 style
+  presets applied across text/captions/graphics, reference videos that guide
+  the AI's style.
+- **Motion graphics** — 26 designed presets in a live-thumbnail browser, plus
+  a sandboxed dynamic runtime: Claude writes custom animated TSX components
+  that can embed your own footage. A weekly **trend scout** auto-authors
+  currently-viral formats as new validated presets ("Trending" tab).
 - **Local AI, no API keys** — Whisper (transformers.js) transcription and
-  word-timed captions; CLIP tagging + natural-language footage search. All
-  models run on CPU and cache locally.
+  word-timed captions; CLIP tagging + natural-language footage search;
+  background removal (RMBG). All models run on CPU and cache locally.
+- **Creator tooling** — platform preview overlays (TikTok / IG Reels / Shorts /
+  YouTube / LinkedIn chrome with safe zones + "your title is under the like
+  button" collision warnings), an influencer-grade thumbnail studio (frame
+  grab, subject cutout, 6 pro presets), and a LinkedIn article writer fed by
+  your video's transcript.
+- **Checkpoints & history** — every edit persists live; auto-checkpoints,
+  Ctrl+S named saves, and a history drawer with safe restore.
 - **Real export** — the same React composition that powers the preview renders
-  your MP4 (H.264, up to source resolution) server-side. Frame capture for
-  agent visual verification.
+  your MP4 (H.264 + AAC, up to source resolution) server-side. Frame capture
+  for agent visual verification.
 - **No cloud dependencies** — SQLite (libsql) + your disk. ffmpeg is bundled
   via npm; nothing to install besides Node.
 

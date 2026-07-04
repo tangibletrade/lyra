@@ -12,10 +12,8 @@ import { ScoutNotConfiguredError } from "../trends/scout.js";
  * - refreshTrendingPresets: run a manual scout (returns a summary).
  * - browseTrendingPresets: list the active "Trending" community presets.
  *
- * NOTE for the orchestrator: the spec also wants the built-in `browsePresets`
- * tool to gain the trending category (community presets merged into its
- * response with `source:"trending"`). `browsePresets` lives in tools.ts (not
- * this agent's file); the merge is a ~3-line TODO documented in the wave report.
+ * The built-in `browsePresets` tool in tools.ts also merges these community
+ * presets into its response with `source:"trending"` (wired at integration).
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

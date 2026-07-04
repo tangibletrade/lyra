@@ -1,4 +1,5 @@
 import React from "react";
+import type { ProjectStyle } from "@lyra/timeline";
 import type { AssetRef } from "./types.js";
 
 /**
@@ -7,26 +8,10 @@ import type { AssetRef } from "./types.js";
  *   - dynamic motion graphics get a `Lyra` scope object ({assets, project, style,
  *     AssetVideo, AssetImg}),
  *   - text / caption / preset views can fall back to project.style fonts/colors.
- *
- * TODO(wave5): once Agent A exports `ProjectStyle` / `Project.style` from
- * @lyra/timeline, replace the local structural `LyraProjectStyle` type below
- * with the timeline export. The shapes are identical (see WAVE5-SPEC.md shared
- * schema block).
  */
 
-/** Structural mirror of the timeline `ProjectStyle` (see WAVE5-SPEC.md). */
-export interface LyraProjectStyle {
-  name: string;
-  headingFont: string;
-  bodyFont: string;
-  colors: {
-    background: string;
-    text: string;
-    accent: string;
-    captionHighlight: string;
-  };
-  captionTemplate?: string;
-}
+/** The timeline `ProjectStyle` (see WAVE5-SPEC.md shared schema block). */
+export type LyraProjectStyle = ProjectStyle;
 
 /** Minimal project shape the runtime needs (avoids a hard timeline dep here). */
 export interface LyraProjectInfo {

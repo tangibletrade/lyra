@@ -213,23 +213,28 @@ function subjectImage(
   return items;
 }
 
-/** 8-direction drop-shadow stack that reads as a solid sticker outline. */
+/**
+ * Cardinal-direction drop-shadow stack that reads as a solid sticker outline.
+ *
+ * Each `drop-shadow` becomes a chained CSS `filter` convolution over the whole
+ * (large) subject image. Under the software GL renderer (swiftshader) used for
+ * stills/export, chaining many of these over a full-height cutout is
+ * pathologically slow and blows the render timeout, so we use 4 cardinal
+ * offsets (not 8) with a slightly larger blur to keep the ring visually solid
+ * while staying an order of magnitude cheaper to rasterize.
+ */
 function outlineEffects(color: string) {
-  const R = 10;
+  const R = 9;
   const dirs = [
     [R, 0],
     [-R, 0],
     [0, R],
     [0, -R],
-    [R, R],
-    [-R, -R],
-    [R, -R],
-    [-R, R],
   ];
   return dirs.map((d, i) => ({
     id: `effect_${i + 1}`,
     name: "drop-shadow" as const,
-    params: { offsetX: d[0]!, offsetY: d[1]!, blur: 2, color, opacity: 1 },
+    params: { offsetX: d[0]!, offsetY: d[1]!, blur: 3, color, opacity: 1 },
     enabled: true,
   }));
 }

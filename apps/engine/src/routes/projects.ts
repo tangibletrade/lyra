@@ -32,6 +32,7 @@ import {
   getHistory,
   CheckpointError,
 } from "../services/checkpoints.js";
+import { deleteProjectThumbnails } from "../services/thumbnails.js";
 import { broadcast } from "../ws.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { nanoid } from "nanoid";
@@ -156,6 +157,7 @@ projectsRoute.delete("/:id", async (c) => {
   await deleteProject(id);
   clearHistory(id);
   await deleteProjectCheckpoints(id).catch(() => {});
+  await deleteProjectThumbnails(id).catch(() => {});
   // Also remove the project's on-disk media (originals/proxies/thumbs/etc.)
   // so deleting a project doesn't leak files under data/media/<projectId>/.
   await rm(resolve(MEDIA_DIR, id), { recursive: true, force: true }).catch(
