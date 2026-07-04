@@ -26,7 +26,7 @@ const VIDEO_EXT = new Set(["mp4", "mov", "webm", "mkv", "avi", "m4v"]);
 const AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg", "flac"]);
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
 
-function detectKind(filename: string, mime: string): AssetKind | null {
+export function detectKind(filename: string, mime: string): AssetKind | null {
   const ext = extname(filename).slice(1).toLowerCase();
   if (VIDEO_EXT.has(ext)) return "video";
   if (AUDIO_EXT.has(ext)) return "audio";
@@ -35,6 +35,44 @@ function detectKind(filename: string, mime: string): AssetKind | null {
   if (mime.startsWith("audio/")) return "audio";
   if (mime.startsWith("image/")) return "image";
   return null;
+}
+
+/**
+ * Ingest a single media file's bytes into a project as a new asset: allocate an
+ * id, write the original under data/media/, insert a `processing` row, and
+ * enqueue the same async processing pipeline uploads use. Returns the created
+ * asset meta. Shared by the HTTP upload route and MCP `importFromDir`.
+ */
+export async function ingestAssetBytes(
+  projectId: string,
+  filename: string,
+  buf: Buffer,
+  mime = "",
+): Promise<AssetMeta> {
+  const kind = detectKind(filename, mime);
+  if (!kind) {
+    throw new Error(`UNSUPPORTED_FILE_TYPE: ${filename}`);
+  }
+  const assetId = await nextAssetId(projectId, kind);
+  const ext = extname(filename).slice(1).toLowerCase() || "bin";
+  const dir = resolve(MEDIA_DIR, projectId, assetId);
+  await mkdir(dir, { recursive: true });
+  const originalName = `original.${ext}`;
+  const originalPath = resolve(dir, originalName);
+  await writeFile(originalPath, buf);
+
+  const asset: AssetMeta = {
+    id: assetId,
+    projectId,
+    kind,
+    filename,
+    status: "processing",
+    originalUrl: `/media/${projectId}/${assetId}/${originalName}`,
+    createdAt: Date.now(),
+  };
+  await insertAsset(asset);
+  enqueueProcessing(projectId, assetId, originalPath);
+  return asset;
 }
 
 /* --------------------------------- list ---------------------------------- */
@@ -71,36 +109,18 @@ assetsRoute.post("/:id/assets", async (c) => {
   const created: AssetMeta[] = [];
   for (const file of files) {
     const filename = file.name || "upload";
-    const kind = detectKind(filename, file.type || "");
-    if (!kind) {
-      // Skip unsupported file type; continue with the rest.
-      continue;
-    }
-
-    const assetId = await nextAssetId(projectId, kind);
-    const ext = extname(filename).slice(1).toLowerCase() || "bin";
-    const dir = resolve(MEDIA_DIR, projectId, assetId);
-    await mkdir(dir, { recursive: true });
-    const originalName = `original.${ext}`;
-    const originalPath = resolve(dir, originalName);
-
     const buf = Buffer.from(await file.arrayBuffer());
-    await writeFile(originalPath, buf);
-
-    const asset: AssetMeta = {
-      id: assetId,
-      projectId,
-      kind,
-      filename,
-      status: "processing",
-      originalUrl: `/media/${projectId}/${assetId}/${originalName}`,
-      createdAt: Date.now(),
-    };
-    await insertAsset(asset);
-    created.push(asset);
-
-    // Fire async processing (does not block the response).
-    enqueueProcessing(projectId, assetId, originalPath);
+    try {
+      const asset = await ingestAssetBytes(
+        projectId,
+        filename,
+        buf,
+        file.type || "",
+      );
+      created.push(asset);
+    } catch {
+      // Skip unsupported file type; continue with the rest.
+    }
   }
 
   if (created.length === 0) {

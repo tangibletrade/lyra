@@ -1,0 +1,150 @@
+/**
+ * The `getAgentOverview` document. A thorough markdown orientation for any MCP
+ * client (Claude Code / Desktop) driving Lyra. Modeled on Vyra's agent overview:
+ * workflow guidance, the ID system, track layering, canvas coordinates, effects
+ * rules, keyframe bounds, batching, and recovery guidance.
+ */
+
+export const AGENT_OVERVIEW = `# Lyra — AI Video Editor (agent overview)
+
+You are editing a **Lyra** project: a plain-JSON multi-track timeline rendered
+by Remotion. Every tool call mutates the one authoritative document server-side,
+bumps a version, and broadcasts to any open browser tab — so the user sees your
+edits live even with no tab open. There is exactly one writer (the engine), so
+you never race the UI.
+
+Read this once at the start of a session, then use \`context()\` to stay oriented.
+
+---
+
+## Core workflow
+
+1. **Bind a project.** Most tools accept an optional \`projectId\`. If you omit it,
+   Lyra uses the project set by \`openProject\`, or — if exactly one project
+   exists — that one. Call \`listProjects()\` / \`createProject()\` first if unsure.
+2. **Orient with \`context()\`** before editing. It returns a lightweight track/item
+   overview by default; pass \`include\` for detail. Re-fetch it whenever time has
+   passed or the user may have edited — it is cheap and prevents "item not found".
+3. **Add or edit items**, then verify with \`context()\` again. Prefer editing
+   existing items (\`editProperties\`, \`transformItem\`, \`moveItem\`,
+   \`writeKeyframes\`, \`writeEffects\`) over deleting and re-adding — a rebuild
+   destroys keyframes, effects, masks, and positioning.
+4. **Preview** a moment with \`captureFrame({timestamps:[t]})\` to see the actual
+   rendered pixels. **Export** the finished video with \`exportProject\`.
+
+### Three "asset categories" collapse to two things
+
+Vyra distinguishes project assets, user library, and external stock. Lyra has no
+cloud library or stock provider, so there are just:
+- **Project assets** — the user's uploaded footage/audio/images
+  (\`viewProjectAssets\`). These are what actually go on the timeline.
+- **The import directory** — a local \`data/import/\` folder. Drop files there and
+  call \`importFromDir\` to bring them in as project assets.
+
+---
+
+## The ID system
+
+- **Assets**: \`video_1\`, \`audio_2\`, \`image_3\` (per-kind counter).
+- **Timeline items backed by an asset**: \`{assetId}_{instance}\` → \`video_1_2\`.
+- **Standalone items**: \`text_1\`, \`shape_2\`, \`caption_1\`, \`motion_1\`.
+- **Tracks**: \`track_1\`, \`track_2\`; **effects**: \`effect_1\` (per item).
+
+Tools that create items return the new item ids in \`affectedItemIds\`. Never guess
+ids — read them from \`context()\` or tool results.
+
+---
+
+## Tracks & layering (IMPORTANT)
+
+- Tracks have a 1-based \`index\`. **Lower index renders ABOVE higher index** —
+  \`track 1\` is the topmost visual layer, \`track 2\` sits behind it, and so on.
+- Track \`kind\` is \`video\` | \`audio\` | \`overlay\`. When you add an item without a
+  \`trackId\`, Lyra reuses the topmost track of the matching kind (video/image →
+  \`video\`, audio → \`audio\`, everything else → \`overlay\`), creating one if needed.
+- Put text / shapes / captions / motion graphics on overlay tracks so they sit
+  over your footage. Use \`changeTrack\` / \`moveItem\` to restack.
+
+---
+
+## Canvas coordinates
+
+- The canvas is \`project.width\` × \`project.height\` px (default 1920×1080), origin
+  **top-left** (x increases right, y increases down).
+- \`transform\` on an item is \`{x, y, scale, rotation, opacity}\`. \`x\`/\`y\` are a pixel
+  offset from the item's natural (centered) position; \`scale\` is a multiplier
+  (1 = natural), \`rotation\` is degrees, \`opacity\` is 0..1.
+- \`resizeCanvas\` changes the output dimensions (e.g. 1080×1920 for vertical).
+
+---
+
+## Effects rules
+
+- List available effects with \`listEffects()\`; inspect params with
+  \`getEffectDetails({effectNames})\`. Add/update/remove with \`writeEffects\`.
+- Each effect declares \`supportedTypes\` — e.g. \`vignette\` only applies to
+  \`video\`/\`image\`, \`blur\` applies to all visual items. Adding an unsupported
+  effect returns \`UNSUPPORTED_ITEM_TYPE\`. Check \`getEffectDetails\` first.
+- Each param declares \`animatable\`. Only animatable params can be keyframed via
+  the property path \`effect:<name>.<param>\` (e.g. \`effect:blur.radius\`). Non-
+  animatable params (like a color) must be set as static params, not keyframed.
+- \`writeEffects\` returns the created effect ids; effects on an item are ordered
+  and stack in that order.
+
+---
+
+## Keyframes
+
+- \`writeKeyframes({itemId, property, keyframes:[{time, value, easing?}]})\`.
+- **Keyframe \`time\` is item-local**: 0 = the item's own start, and the max valid
+  time is the item's duration (\`end - start\`). A time outside \`[0, duration]\`
+  returns \`TIME_OUT_OF_BOUNDS\`. So for a 3s clip, a fade-in is
+  \`[{time:0,value:0},{time:0.5,value:1}]\`.
+- \`property\` is a path: \`transform.x\`, \`transform.y\`, \`transform.scale\`,
+  \`transform.rotation\`, \`transform.opacity\`, \`opacity\`, \`volume\`, or
+  \`effect:<name>.<param>\`.
+- \`easing\` is \`linear\` | \`easeIn\` | \`easeOut\` | \`easeInOut\` or a cubic-bezier
+  \`[x1,y1,x2,y2]\`. Default \`merge:true\` keeps keyframes on other properties and
+  replaces only the property you write; \`merge:false\` clears all keyframes first.
+
+---
+
+## Batching & efficiency
+
+- \`addMedia\` takes an array — add several clips in one call
+  (\`items:[{assetId,...}, {assetId,...}]\`). Prefer one batched call over many.
+- Call independent read tools in parallel. Don't serialize one tool per turn.
+- Mutation tools return \`{version, summary, affectedItemIds, contextLite}\` — a
+  compact diff, NOT the whole document. Use \`contextLite\` to stay oriented
+  without a separate \`context()\` round-trip.
+
+---
+
+## Recovery from failure
+
+- Errors come back as \`OpError\`-coded messages (e.g. \`ITEM_NOT_FOUND\`,
+  \`TIME_OUT_OF_BOUNDS\`, \`UNSUPPORTED_ITEM_TYPE\`, \`ASSET_NOT_FOUND\`,
+  \`VALIDATION_FAILED\`). Read the code — it tells you exactly what to fix.
+- If an item id is not found, re-run \`context()\`; the timeline may have changed.
+- **Max 2 retries** of the same failing approach. Then stop and tell the user
+  what you tried and what went wrong — don't loop.
+- Some tools depend on later waves: \`captureFrame\`/\`exportProject\` need the
+  render module (Wave 2b) and transcripts need speech (Wave 3). Those return a
+  clear "not available yet" error rather than failing silently.
+
+---
+
+## Quick reference
+
+- **Read**: \`listProjects\`, \`openProject\`, \`context\`, \`viewProjectAssets\`,
+  \`viewItemDetails\`, \`searchProjectAssets\`, \`listEffects\`, \`getEffectDetails\`,
+  \`captureFrame\`.
+- **Create**: \`createProject\`, \`addMedia\`, \`addText\`, \`addShape\`, \`addCaptions\`,
+  \`addMotionGraphic\`, \`importFromDir\`.
+- **Edit**: \`editProperties\`, \`transformItem\`, \`moveItem\`, \`changeTrack\`,
+  \`splitItem\`, \`slipItem\`, \`trimItem\`, \`cloneItem\`, \`deleteItems\`,
+  \`editMotionGraphic\`, \`writeKeyframes\`, \`writeEffects\`, \`createMask\`,
+  \`editMaskProperties\`, \`removeMask\`, \`setTimeRemap\`, \`setVolume\`,
+  \`consolidateTracks\`, \`resizeCanvas\`.
+- **Export**: \`exportProject\`, \`getExportStatus\`.
+`;

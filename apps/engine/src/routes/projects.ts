@@ -1,17 +1,14 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { emptyProject, Project, OpError } from "@lyra/timeline";
+import { emptyProject, Project } from "@lyra/timeline";
 import {
   createProject,
   getProject,
-  saveProject,
   deleteProject,
   listProjects,
   listAssets,
-  appendOpLog,
 } from "../db/repo.js";
-import { applyOp, isKnownOp } from "../ops-registry.js";
-import { broadcast } from "../ws.js";
+import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { nanoid } from "nanoid";
 
@@ -72,61 +69,23 @@ projectsRoute.delete("/:id", async (c) => {
 
 /* --------------------------------- ops ------------------------------------ */
 
-interface OpSpec {
-  op: string;
-  args?: unknown;
-}
-
-/** Apply a list of ops atomically to the stored doc, bumping version once. */
+/**
+ * Apply a list of ops atomically via the shared `applyOps` service (the same
+ * path MCP tools use), mapping `ApplyOpsError` to the HTTP status it carries.
+ */
 async function runOps(c: Context, id: string, specs: OpSpec[]) {
-  const row = await getProject(id);
-  if (!row) {
-    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
-  }
-
-  // Validate op names first (400 for any unknown op).
-  for (const spec of specs) {
-    if (!spec || typeof spec.op !== "string" || !isKnownOp(spec.op)) {
-      return c.json(
-        {
-          error: {
-            code: "UNKNOWN_OP",
-            message: `Unknown op: ${spec?.op ?? "(missing)"}`,
-          },
-        },
-        400,
-      );
-    }
-  }
-
-  let project = row.project;
   try {
-    for (const spec of specs) {
-      project = applyOp(project, spec.op, spec.args);
-    }
+    const { project, version } = await applyOps(id, specs);
+    return c.json({ project, version });
   } catch (err) {
-    if (err instanceof OpError) {
-      return c.json({ error: { code: err.code, message: err.message } }, 422);
+    if (err instanceof ApplyOpsError) {
+      return c.json(
+        { error: { code: err.code, message: err.message } },
+        err.httpStatus as 400 | 404 | 422,
+      );
     }
     throw err;
   }
-
-  // Bump version and persist.
-  const nextVersion = row.version + 1;
-  project = { ...project, version: nextVersion };
-  await saveProject(project);
-  for (const spec of specs) {
-    await appendOpLog(id, nextVersion, spec.op, spec.args);
-  }
-
-  broadcast(id, {
-    type: "project:update",
-    projectId: id,
-    version: nextVersion,
-    project,
-  });
-
-  return c.json({ project, version: nextVersion });
 }
 
 projectsRoute.post("/:id/ops", async (c) => {
