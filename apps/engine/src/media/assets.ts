@@ -26,17 +26,27 @@ import { MEDIA_DIR } from "../paths.js";
 export const assetsRoute = new Hono();
 
 const VIDEO_EXT = new Set(["mp4", "mov", "webm", "mkv", "avi", "m4v"]);
-const AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg", "flac"]);
+const AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac"]);
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+
+/**
+ * Containers whose extension is ambiguous between audio and video (webm/ogg can
+ * hold either). MediaRecorder voice-overs come through as `.webm`/`.ogg` with an
+ * `audio/*` mime — so for these we trust the mime type over the extension.
+ */
+const AMBIGUOUS_EXT = new Set(["webm", "ogg"]);
 
 export function detectKind(filename: string, mime: string): AssetKind | null {
   const ext = extname(filename).slice(1).toLowerCase();
+  const m = mime.toLowerCase();
+  // Ambiguous containers: an audio/* mime means audio-only (e.g. VO recordings).
+  if (AMBIGUOUS_EXT.has(ext) && m.startsWith("audio/")) return "audio";
   if (VIDEO_EXT.has(ext)) return "video";
   if (AUDIO_EXT.has(ext)) return "audio";
   if (IMAGE_EXT.has(ext)) return "image";
-  if (mime.startsWith("video/")) return "video";
-  if (mime.startsWith("audio/")) return "audio";
-  if (mime.startsWith("image/")) return "image";
+  if (m.startsWith("video/")) return "video";
+  if (m.startsWith("audio/")) return "audio";
+  if (m.startsWith("image/")) return "image";
   return null;
 }
 

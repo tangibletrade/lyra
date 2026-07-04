@@ -1,11 +1,15 @@
 "use client";
 import * as React from "react";
-import { useEditorStore } from "@/state/editor-store";
+import { useEditorStore, MIN_ZOOM, MAX_ZOOM } from "@/state/editor-store";
+import { projectDuration } from "@lyra/timeline";
 import { useTimelineActions } from "./timeline-actions";
 
 /**
  * Global keyboard map for the editor:
  *   space         play/pause (handled by PreviewPanel via a shared event)
+ *   J / K / L     shuttle: rewind step / pause / play (handled by PreviewPanel)
+ *   Home / End    seek to start / end
+ *   + / -         zoom the timeline in / out
  *   S             split at playhead
  *   Del/Backspace delete selected
  *   ctrl+D        duplicate selected
@@ -37,6 +41,52 @@ export function useEditorKeyboard() {
       if (e.code === "Space") {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent("lyra:toggle-play"));
+        return;
+      }
+
+      // J/K/L shuttle — PreviewPanel owns the player ref.
+      if (!meta && (e.key === "j" || e.key === "J")) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("lyra:shuttle", { detail: "j" }));
+        return;
+      }
+      if (!meta && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("lyra:shuttle", { detail: "k" }));
+        return;
+      }
+      if (!meta && (e.key === "l" || e.key === "L")) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("lyra:shuttle", { detail: "l" }));
+        return;
+      }
+
+      // Home / End — seek to start / end of the project.
+      if (e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        const { project, setPlayhead } = useEditorStore.getState();
+        if (!project) return;
+        setPlayhead(e.key === "Home" ? 0 : Math.max(0, projectDuration(project)));
+        return;
+      }
+
+      // +/- zoom the timeline (also NumpadAdd/Subtract).
+      if (
+        !meta &&
+        (e.key === "+" || e.key === "=" || e.code === "NumpadAdd")
+      ) {
+        e.preventDefault();
+        const { zoom, setZoom } = useEditorStore.getState();
+        setZoom(Math.min(MAX_ZOOM, zoom * 1.2));
+        return;
+      }
+      if (
+        !meta &&
+        (e.key === "-" || e.key === "_" || e.code === "NumpadSubtract")
+      ) {
+        e.preventDefault();
+        const { zoom, setZoom } = useEditorStore.getState();
+        setZoom(Math.max(MIN_ZOOM, zoom * 0.83));
         return;
       }
 

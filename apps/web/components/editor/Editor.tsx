@@ -10,6 +10,9 @@ import { LeftPanel } from "./LeftPanel";
 import { PreviewPanel } from "./PreviewPanel";
 import { Inspector } from "./Inspector";
 import { Timeline } from "./Timeline";
+import { RightRail } from "./RightRail";
+import { PresetBrowser } from "./PresetBrowser";
+import { VoiceOverDrawer } from "./VoiceOverDrawer";
 import { useEditorKeyboard } from "./useEditorKeyboard";
 
 export function Editor({
@@ -55,10 +58,11 @@ export function Editor({
   useEditorKeyboard();
 
   const project = useEditorStore((s) => s.project);
+  const railDrawer = useEditorStore((s) => s.railDrawer);
   if (!project) return null;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950">
+    <div className="editor-root flex h-screen w-screen flex-col overflow-hidden bg-zinc-950">
       <TopBar />
       <div className="flex min-h-0 flex-1">
         <LeftPanel />
@@ -67,6 +71,9 @@ export function Editor({
           <Timeline />
         </div>
         <Inspector />
+        {railDrawer === "presets" && <PresetBrowser />}
+        {railDrawer === "voiceover" && <VoiceOverDrawer />}
+        <RightRail />
       </div>
     </div>
   );

@@ -30,6 +30,13 @@ interface EditorState {
   agentItemIds: string[];
   agentFeed: AgentFeedRow[];
 
+  // right-rail UI
+  railDrawer: RailDrawer;
+  leftTab: string | null; // requested left-panel tab (rail → left panel)
+  setRailDrawer: (d: RailDrawer) => void;
+  requestLeftTab: (tab: string) => void;
+  clearLeftTabRequest: () => void;
+
   // lifecycle
   init: (projectId: string, project: Project, version: number, assets: EngineAsset[]) => void;
   reset: () => void;
@@ -68,6 +75,9 @@ export const MIN_ZOOM = 10;
 export const MAX_ZOOM = 200;
 const FOLLOW_KEY = "lyra.followClaude";
 
+/** Right-rail drawers / left-panel focus targets driven by the icon rail. */
+export type RailDrawer = "presets" | "voiceover" | null;
+
 export interface AgentFeedRow {
   id: string;
   at: number;
@@ -96,6 +106,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   agentOps: [],
   agentItemIds: [],
   agentFeed: [],
+  railDrawer: null,
+  leftTab: null,
+
+  setRailDrawer: (railDrawer) => set({ railDrawer }),
+  requestLeftTab: (leftTab) => set({ leftTab, railDrawer: null }),
+  clearLeftTabRequest: () => set({ leftTab: null }),
 
   init: (projectId, project, version, assets) =>
     set({

@@ -57,3 +57,81 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* ---- Wave 6 editor polish -------------------------------------------------- */
+
+/* Custom slim scrollbars for editor panels (opt-in via .lyra-scroll). */
+.lyra-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(63 63 70) transparent;
+}
+.lyra-scroll::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+.lyra-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lyra-scroll::-webkit-scrollbar-thumb {
+  background-color: rgb(63 63 70);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.lyra-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(82 82 91);
+}
+
+/* Editor-wide: keep scrollable regions slim without opting in each one. */
+.editor-root ::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+.editor-root ::-webkit-scrollbar-thumb {
+  background-color: rgb(63 63 70);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.editor-root ::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(82 82 91);
+}
+.editor-root ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Flash a section (e.g. Inspector effects) when the rail focuses it. */
+@keyframes lyra-flash-kf {
+  0% {
+    background-color: rgba(139, 92, 246, 0.22);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+.lyra-flash {
+  animation: lyra-flash-kf 800ms ease-out;
+}
+
+/* Snap-guide vertical line flash on the timeline. */
+@keyframes lyra-snap-kf {
+  0% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.lyra-snap-guide {
+  animation: lyra-snap-kf 320ms ease-out forwards;
+}
+
+/* Selection glow pulse for freshly-selected clips. */
+@keyframes lyra-selglow-kf {
+  0% {
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 16px rgba(139, 92, 246, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 0 rgba(139, 92, 246, 0);
+  }
+}

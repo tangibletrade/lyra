@@ -30,7 +30,12 @@ import { ingestAssetBytes } from "../media/assets.js";
 import { applyOps } from "../services/apply-ops.js";
 import { DATA_DIR } from "../paths.js";
 import { AGENT_OVERVIEW } from "./overview.js";
-import { MOTION_PRESETS, PRESET_NAMES, isKnownPreset } from "./presets.js";
+import {
+  MOTION_PRESETS,
+  PRESET_NAMES,
+  isKnownPreset,
+  presetsByCategory,
+} from "./presets.js";
 import {
   timelineUtterances,
   timelineWords,
@@ -760,7 +765,7 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
     {
       description:
         `Add a motion-graphic overlay. Provide EXACTLY ONE of:
-- preset — a built-in preset (one of: ${PRESET_NAMES.join(", ")}); props are preset-specific (title/subtitle/accentColor, value/label…). Prefer presets for common lower-thirds/titles/counters.
+- preset — a built-in DESIGNED preset. There are ${PRESET_NAMES.length} across categories (text, lower-thirds, info-cards, panels, collages, misc) — call \`browsePresets\` to see them all with descriptions, durationHint, and which ones embed user media. Props are preset-specific (title/subtitle/accentColor, value/label, items[]…). **usesAssets presets** (panels/collages: sidePanel, framedMedia, pipCircle, photoGrid, filmstripRow, splitDuo) embed the user's footage — pass \`props.assetId\` (single) or \`props.assetIds\` (array, e.g. photoGrid takes 4) AND list those ids in \`assetRefs\` for dependency tracking. Prefer presets for common lower-thirds/titles/counters/cards. Full name list: ${PRESET_NAMES.join(", ")}.
 - code — a TSX source string rendered as a LIVE React/Remotion component (custom motion graphics beyond the presets).
 
 Dynamic-code contract (when passing \`code\`):
@@ -828,6 +833,40 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
             affectedItemIds: newItemIds(before, after),
           }),
         );
+      }),
+  );
+
+  server.registerTool(
+    "browsePresets",
+    {
+      description:
+        `List the built-in designed motion-graphic presets, grouped by category (text, lower-thirds, info-cards, panels, collages, misc). Each entry gives its name (pass to addMotionGraphic's \`preset\`), title, one-line description, durationHint (seconds — a good clip length), and usesAssets (true = embeds the user's footage via props.assetId/assetIds; also list those ids in addMotionGraphic's assetRefs). Optionally filter to one category.`,
+      inputSchema: {
+        category: z
+          .enum(["text", "lower-thirds", "info-cards", "panels", "collages", "misc"])
+          .optional()
+          .describe("Only return presets in this category."),
+      },
+    },
+    async ({ category }) =>
+      guard(async () => {
+        const byCat = presetsByCategory();
+        const cats = category ? [category] : (Object.keys(byCat) as Array<keyof typeof byCat>);
+        const categories = cats.map((cat) => ({
+          category: cat,
+          presets: byCat[cat].map((p) => ({
+            name: p.name,
+            title: p.title,
+            description: p.description,
+            durationHint: p.durationHint,
+            usesAssets: p.usesAssets ?? false,
+            props: p.props,
+          })),
+        }));
+        return jsonContent({
+          total: MOTION_PRESETS.length,
+          categories,
+        });
       }),
   );
 

@@ -70,6 +70,22 @@ export function Inspector() {
   const selection = useEditorStore((s) => s.selection);
   const patchLocal = useEditorStore((s) => s.patchLocal);
   const debounced = useDebouncedOp();
+  const asideRef = React.useRef<HTMLElement>(null);
+
+  // Rail "Effects" button → scroll the effects section into view + flash it.
+  React.useEffect(() => {
+    const onFocus = () => {
+      const el = asideRef.current?.querySelector("[data-effects-section]");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.classList.add("lyra-flash");
+        window.setTimeout(() => el.classList.remove("lyra-flash"), 800);
+      }
+    };
+    window.addEventListener("lyra:focus-effects", onFocus as EventListener);
+    return () =>
+      window.removeEventListener("lyra:focus-effects", onFocus as EventListener);
+  }, []);
 
   const item =
     project && selection.length === 1
@@ -80,7 +96,10 @@ export function Inspector() {
 
   if (!item) {
     return (
-      <aside className="flex w-72 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900">
+      <aside
+        ref={asideRef}
+        className="flex w-72 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900"
+      >
         <Header>Inspector</Header>
         <div className="p-4 text-center text-xs text-zinc-600">
           {selection.length > 1
@@ -117,7 +136,10 @@ export function Inspector() {
   };
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-900">
+    <aside
+      ref={asideRef}
+      className="lyra-scroll flex w-72 shrink-0 flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-900"
+    >
       <Header>
         <span className="capitalize">{item.type}</span>
         <span className="ml-2 font-mono text-[11px] text-zinc-500">{item.id}</span>
@@ -508,20 +530,63 @@ function PositionPreset({ item, project }: { item: Item; project: Project }) {
 /* Motion graphic props                                                       */
 /* -------------------------------------------------------------------------- */
 
-type MgFieldType = "text" | "number" | "color";
-const MG_FIELDS: Record<
-  string,
-  Array<{ key: string; label: string; type: MgFieldType }>
-> = {
-  lowerThird: [
+type MgFieldType = "text" | "textarea" | "number" | "color" | "list";
+type MgField = { key: string; label: string; type: MgFieldType };
+const MG_FIELDS: Record<string, MgField[]> = {
+  /* text */
+  boldStatement: [
+    { key: "kicker", label: "Kicker", type: "text" },
+    { key: "text", label: "Word", type: "text" },
+    { key: "subtitle", label: "Subtitle", type: "text" },
+  ],
+  titleDuo: [
+    { key: "title", label: "Line 1", type: "text" },
+    { key: "subtitle", label: "Line 2", type: "text" },
+  ],
+  boldItalicDuo: [
+    { key: "title", label: "Line 1", type: "text" },
+    { key: "subtitle", label: "Line 2", type: "text" },
+  ],
+  elegantTitleSplit: [
     { key: "title", label: "Title", type: "text" },
     { key: "subtitle", label: "Subtitle", type: "text" },
-    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  kineticWords: [
+    { key: "text", label: "Words", type: "text" },
+    { key: "highlight", label: "Highlight #", type: "number" },
+  ],
+  quoteBlock: [
+    { key: "quote", label: "Quote", type: "textarea" },
+    { key: "author", label: "Author", type: "text" },
   ],
   titleCard: [
     { key: "title", label: "Title", type: "text" },
     { key: "subtitle", label: "Subtitle", type: "text" },
     { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  /* lower-thirds */
+  lowerThird: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "subtitle", label: "Subtitle", type: "text" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  lowerThirdMinimal: [
+    { key: "title", label: "Name", type: "text" },
+    { key: "subtitle", label: "Role", type: "text" },
+  ],
+  lowerThirdBadge: [
+    { key: "badge", label: "Badge", type: "text" },
+    { key: "title", label: "Title", type: "text" },
+    { key: "subtitle", label: "Subtitle", type: "text" },
+  ],
+  lowerThirdSocial: [
+    { key: "handle", label: "@handle", type: "text" },
+    { key: "name", label: "Name", type: "text" },
+  ],
+  /* info-cards */
+  slideUpPanel: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "items", label: "Items", type: "list" },
   ],
   statCounter: [
     { key: "value", label: "Value", type: "number" },
@@ -530,11 +595,34 @@ const MG_FIELDS: Record<
     { key: "label", label: "Label", type: "text" },
     { key: "accentColor", label: "Accent", type: "color" },
   ],
-  calloutBox: [
-    { key: "title", label: "Title", type: "text" },
-    { key: "body", label: "Body", type: "text" },
-    { key: "accentColor", label: "Accent", type: "color" },
+  statRow: [
+    { key: "value1", label: "Value 1", type: "number" },
+    { key: "label1", label: "Label 1", type: "text" },
+    { key: "value2", label: "Value 2", type: "number" },
+    { key: "label2", label: "Label 2", type: "text" },
+    { key: "value3", label: "Value 3", type: "number" },
+    { key: "label3", label: "Label 3", type: "text" },
   ],
+  checklistCard: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "items", label: "Items", type: "list" },
+  ],
+  /* panels */
+  sidePanel: [
+    { key: "kicker", label: "Kicker", type: "text" },
+    { key: "title", label: "Title", type: "text" },
+    { key: "body", label: "Body", type: "textarea" },
+  ],
+  framedMedia: [{ key: "caption", label: "Caption", type: "text" }],
+  pipCircle: [{ key: "label", label: "Label", type: "text" }],
+  /* collages */
+  filmstripRow: [],
+  photoGrid: [],
+  splitDuo: [
+    { key: "labelLeft", label: "Left label", type: "text" },
+    { key: "labelRight", label: "Right label", type: "text" },
+  ],
+  /* misc */
   progressBar: [
     { key: "label", label: "Label", type: "text" },
     { key: "value", label: "Value %", type: "number" },
@@ -545,6 +633,33 @@ const MG_FIELDS: Record<
     { key: "cta", label: "CTA", type: "text" },
     { key: "accentColor", label: "Accent", type: "color" },
   ],
+  calloutBox: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "body", label: "Body", type: "text" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  countdownRing: [
+    { key: "from", label: "From", type: "number" },
+    { key: "endText", label: "End text", type: "text" },
+    { key: "label", label: "Label", type: "text" },
+  ],
+  confettiBurst: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "count", label: "Count", type: "number" },
+  ],
+};
+
+/**
+ * usesAssets presets and how many media slots each takes. Single-slot presets
+ * write `props.assetId`; multi-slot write `props.assetIds` (array).
+ */
+const PRESET_ASSET_SLOTS: Record<string, number> = {
+  sidePanel: 1,
+  framedMedia: 1,
+  pipCircle: 1,
+  photoGrid: 4,
+  filmstripRow: 3,
+  splitDuo: 2,
 };
 
 function MotionGraphicSection({
@@ -559,6 +674,7 @@ function MotionGraphicSection({
   const props = (item.props ?? {}) as Record<string, unknown>;
   const preset = typeof props.preset === "string" ? props.preset : undefined;
   const fields = preset ? MG_FIELDS[preset] : undefined;
+  const assetSlots = preset ? PRESET_ASSET_SLOTS[preset] : undefined;
 
   const update = (key: string, value: unknown) => {
     if (!project) return;
@@ -574,13 +690,29 @@ function MotionGraphicSection({
     });
   };
 
+  const title = preset
+    ? preset.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase())
+    : undefined;
+
   return (
-    <Section title={`Graphic${preset ? ` · ${preset}` : ""}`}>
-      {!fields && (
+    <Section title={`Graphic${title ? ` · ${title}` : ""}`}>
+      {!fields && !assetSlots && (
         <p className="text-[11px] text-zinc-600">
-          {preset ? `Unknown preset "${preset}"` : "Custom code graphic"}
+          {preset ? `"${preset}" — edit via Claude` : "Custom code graphic"}
         </p>
       )}
+
+      {assetSlots ? (
+        <AssetSlots
+          item={item}
+          slots={assetSlots}
+          onWrite={(ids) =>
+            update(assetSlots === 1 ? "assetId" : "assetIds", ids)
+          }
+          multi={assetSlots > 1}
+        />
+      ) : null}
+
       {fields?.map((f) => {
         const raw = props[f.key];
         if (f.type === "number") {
@@ -604,6 +736,40 @@ function MotionGraphicSection({
             />
           );
         }
+        if (f.type === "textarea") {
+          return (
+            <label key={f.key} className="flex flex-col gap-1">
+              <span className="text-[11px] text-zinc-500">{f.label}</span>
+              <textarea
+                value={typeof raw === "string" ? raw : ""}
+                onChange={(e) => update(f.key, e.target.value)}
+                className="h-14 w-full resize-none rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+              />
+            </label>
+          );
+        }
+        if (f.type === "list") {
+          const arr = Array.isArray(raw)
+            ? (raw as unknown[]).filter((x): x is string => typeof x === "string")
+            : [];
+          return (
+            <label key={f.key} className="flex flex-col gap-1">
+              <span className="text-[11px] text-zinc-500">
+                {f.label} (one per line)
+              </span>
+              <textarea
+                value={arr.join("\n")}
+                onChange={(e) =>
+                  update(
+                    f.key,
+                    e.target.value.split("\n").map((s) => s).filter((s) => s.length > 0),
+                  )
+                }
+                className="h-20 w-full resize-none rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+              />
+            </label>
+          );
+        }
         return (
           <label key={f.key} className="flex flex-col gap-1">
             <span className="text-[11px] text-zinc-500">{f.label}</span>
@@ -616,6 +782,99 @@ function MotionGraphicSection({
         );
       })}
     </Section>
+  );
+}
+
+/**
+ * Media picker(s) for usesAssets presets. Each slot is a dropdown of the
+ * project's image/video assets. Writes `assetId` (single) or `assetIds` (array)
+ * onto props, and keeps `item.assetRefs` in sync for dependency tracking.
+ */
+function AssetSlots({
+  item,
+  slots,
+  multi,
+  onWrite,
+}: {
+  item: Item & { type: "motionGraphic" };
+  slots: number;
+  multi: boolean;
+  onWrite: (value: string | string[]) => void;
+}) {
+  const assets = useEditorStore((s) => s.assets);
+  const project = useEditorStore((s) => s.project);
+  const patchLocal = useEditorStore((s) => s.patchLocal);
+  const debounced = useDebouncedOp();
+
+  const media = React.useMemo(
+    () => assets.filter((a) => a.kind === "image" || a.kind === "video"),
+    [assets],
+  );
+
+  const props = (item.props ?? {}) as Record<string, unknown>;
+  const current: string[] = multi
+    ? Array.isArray(props.assetIds)
+      ? (props.assetIds as unknown[]).filter((x): x is string => typeof x === "string")
+      : []
+    : typeof props.assetId === "string"
+      ? [props.assetId]
+      : [];
+
+  const setSlot = (index: number, assetId: string) => {
+    const next = current.slice();
+    while (next.length < slots) next.push("");
+    next[index] = assetId;
+    const cleaned = next.map((x) => x).filter((_, i) => i < slots);
+    const nonEmpty = cleaned.filter((x) => x.length > 0);
+
+    // Write props (assetId/assetIds) + assetRefs so the renderer + deps agree.
+    onWrite(multi ? cleaned : cleaned[0] ?? "");
+    if (project) {
+      patchLocal(
+        patchLocalItem(project, item.id, (i) => ({
+          ...i,
+          assetRefs: nonEmpty,
+        }) as Item),
+      );
+    }
+    debounced(`mg-refs-${item.id}`, "editItemProperties", {
+      itemId: item.id,
+      patch: { assetRefs: nonEmpty },
+    });
+  };
+
+  if (media.length === 0) {
+    return (
+      <p className="rounded border border-dashed border-zinc-700 px-2 py-2 text-[11px] text-zinc-500">
+        Upload an image or video in the Footage panel, then pick it here.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[11px] font-medium text-zinc-500">
+        {multi ? `Media (${slots} slots)` : "Media"}
+      </span>
+      {Array.from({ length: slots }).map((_, i) => (
+        <select
+          key={i}
+          value={current[i] ?? ""}
+          onChange={(e) => setSlot(i, e.target.value)}
+          className="h-8 w-full rounded border border-zinc-700 bg-zinc-950 px-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+        >
+          <option value="">
+            {multi ? `Slot ${i + 1} — none` : "Select media"}
+          </option>
+          {media.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.kind === "video" ? "🎬 " : "🖼 "}
+              {a.filename}
+            </option>
+          ))}
+        </select>
+      ))}
+    </div>
   );
 }
 
@@ -803,7 +1062,7 @@ function EffectsSection({ item }: { item: Item }) {
   );
 
   return (
-    <Section title="Effects">
+    <Section title="Effects" marker="effects-section">
       <div className="flex flex-col gap-2">
         {item.effects.length === 0 && (
           <p className="text-[11px] text-zinc-600">No effects</p>
@@ -924,12 +1183,18 @@ function Header({ children }: { children: React.ReactNode }) {
 function Section({
   title,
   children,
+  marker,
 }: {
   title: string;
   children: React.ReactNode;
+  /** Optional data-* marker used to scroll/flash this section from the rail. */
+  marker?: string;
 }) {
   return (
-    <div className="border-b border-zinc-800/70 p-3">
+    <div
+      className="border-b border-zinc-800/70 p-3 transition-colors"
+      {...(marker ? { [`data-${marker}`]: "" } : {})}
+    >
       <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
         {title}
       </div>

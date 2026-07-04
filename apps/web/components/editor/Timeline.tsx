@@ -39,7 +39,10 @@ export function Timeline() {
   const project = useEditorStore((s) => s.project);
   const zoom = useEditorStore((s) => s.zoom);
   const setZoom = useEditorStore((s) => s.setZoom);
-  const playhead = useEditorStore((s) => s.playhead);
+  // NOTE: Timeline does NOT subscribe to `playhead` — the moving line lives in
+  // the isolated <PlayheadLine>, and code paths that need the current playhead
+  // read it lazily via getState(). This keeps 10Hz playhead ticks from
+  // re-rendering the whole track/clip tree (and, transitively, nothing here).
   const setPlayhead = useEditorStore((s) => s.setPlayhead);
   const selection = useEditorStore((s) => s.selection);
   const toggleSelect = useEditorStore((s) => s.toggleSelect);
@@ -56,7 +59,28 @@ export function Timeline() {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const lanesRef = React.useRef<HTMLDivElement>(null);
   const draggingRef = React.useRef(false);
+  const snapGuideRef = React.useRef<HTMLDivElement>(null);
   const [now, setNow] = React.useState(0);
+
+  // Imperatively flash a vertical snap-guide at `timeSec` (or hide if null).
+  // Imperative so it never re-renders the timeline during a drag.
+  const showSnapGuide = React.useCallback(
+    (timeSec: number | null) => {
+      const el = snapGuideRef.current;
+      if (!el) return;
+      if (timeSec == null) {
+        el.style.opacity = "0";
+        return;
+      }
+      el.style.transform = `translateX(${timeSec * zoom}px)`;
+      el.style.opacity = "1";
+      el.classList.remove("lyra-snap-guide");
+      // reflow to restart the fade animation
+      void el.offsetWidth;
+      el.classList.add("lyra-snap-guide");
+    },
+    [zoom],
+  );
 
   const tracks = React.useMemo(
     () => (project ? [...project.tracks].sort((a, b) => a.index - b.index) : []),
@@ -104,9 +128,10 @@ export function Timeline() {
   }, [agentItemIds, followClaude, lastAgentAt, project, zoom]);
 
   // All snap targets (clip edges + playhead) for the currently-dragged item.
+  // Playhead is read lazily so Timeline doesn't subscribe to playhead ticks.
   const snapTargets = React.useCallback(
     (excludeId?: string): number[] => {
-      const pts: number[] = [0, playhead];
+      const pts: number[] = [0, useEditorStore.getState().playhead];
       if (!project) return pts;
       for (const t of project.tracks) {
         for (const i of t.items) {
@@ -116,7 +141,7 @@ export function Timeline() {
       }
       return pts;
     },
-    [project, playhead],
+    [project],
   );
 
   const snap = React.useCallback(
@@ -268,8 +293,10 @@ export function Timeline() {
                   onSeekEmpty={seekFromClientX}
                   clearSelection={clearSelection}
                   highlightedIds={highlightedIds}
+                  showSnapGuide={showSnapGuide}
                   onDragState={(active) => {
                     draggingRef.current = active;
+                    if (!active) showSnapGuide(null);
                   }}
                   onMove={(itemId, start, trackId) => {
                     const cur = findItemById(project, itemId);
@@ -303,16 +330,21 @@ export function Timeline() {
               )}
             </div>
 
-            {/* Playhead */}
+            {/* Snap guide (imperative — flashes on snap during a drag) */}
             <div
-              className="pointer-events-none absolute top-0 z-20 w-px bg-violet-500"
+              ref={snapGuideRef}
+              className="pointer-events-none absolute top-0 left-0 z-30 w-px bg-cyan-300 opacity-0 shadow-[0_0_8px_rgba(103,232,249,0.9)]"
               style={{
-                left: playhead * zoom,
                 height: RULER_HEIGHT + tracks.length * TRACK_HEIGHT,
+                transform: "translateX(0px)",
               }}
-            >
-              <div className="absolute -left-1.5 -top-0 h-3 w-3 rotate-45 bg-violet-500" />
-            </div>
+            />
+
+            {/* Playhead (isolated — re-renders on playhead ticks only) */}
+            <PlayheadLine
+              zoom={zoom}
+              height={RULER_HEIGHT + tracks.length * TRACK_HEIGHT}
+            />
             {cursorTarget && (
               <div
                 className="pointer-events-none absolute z-40 flex items-start gap-1.5 transition-all duration-150 ease-out"
@@ -335,6 +367,38 @@ export function Timeline() {
     </div>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/* Playhead (isolated)                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The moving playhead line. It subscribes to `playhead` on its own so the 10Hz
+ * playback ticks (and timeline seeks) re-render ONLY this ~2-node component,
+ * never the track/clip tree or the PreviewPanel. Uses translateX (compositor
+ * transform) rather than `left` to avoid layout on every frame.
+ */
+const PlayheadLine = React.memo(function PlayheadLine({
+  zoom,
+  height,
+}: {
+  zoom: number;
+  height: number;
+}) {
+  const playhead = useEditorStore((s) => s.playhead);
+  return (
+    <div
+      className="pointer-events-none absolute top-0 left-0 z-20 w-px bg-violet-500"
+      style={{
+        height,
+        transform: `translateX(${playhead * zoom}px)`,
+        willChange: "transform",
+      }}
+    >
+      <div className="absolute -left-1.5 -top-0 h-3 w-3 rotate-45 bg-violet-500" />
+    </div>
+  );
+});
 
 /* -------------------------------------------------------------------------- */
 /* Ruler                                                                      */
@@ -410,6 +474,7 @@ function TrackLane({
   onSeekEmpty,
   clearSelection,
   highlightedIds,
+  showSnapGuide,
   onDragState,
 }: {
   track: Track;
@@ -424,6 +489,7 @@ function TrackLane({
   onSeekEmpty: (clientX: number) => void;
   clearSelection: () => void;
   highlightedIds: Set<string>;
+  showSnapGuide: (timeSec: number | null) => void;
   onDragState: (active: boolean) => void;
 }) {
   return (
@@ -450,6 +516,7 @@ function TrackLane({
           tracks={tracks}
           highlighted={highlightedIds.has(item.id)}
           onDragState={onDragState}
+          showSnapGuide={showSnapGuide}
           onMove={onMove}
           onTrim={onTrim}
         />
@@ -489,6 +556,7 @@ function ClipView({
   onTrim,
   highlighted,
   onDragState,
+  showSnapGuide,
 }: {
   item: Item;
   zoom: number;
@@ -499,6 +567,7 @@ function ClipView({
   tracks: Track[];
   highlighted: boolean;
   onDragState: (active: boolean) => void;
+  showSnapGuide: (timeSec: number | null) => void;
   onMove: (itemId: string, start: number, trackId: string) => void;
   onTrim: (itemId: string, edge: "start" | "end", timeSec: number) => void;
 }) {
@@ -508,6 +577,19 @@ function ClipView({
     end: number;
     dy: number;
   } | null>(null);
+
+  // One-shot selection glow: pulse when this clip transitions to selected.
+  const [glow, setGlow] = React.useState(false);
+  const prevSelected = React.useRef(selected);
+  React.useEffect(() => {
+    if (selected && !prevSelected.current) {
+      setGlow(true);
+      const id = window.setTimeout(() => setGlow(false), 700);
+      prevSelected.current = selected;
+      return () => window.clearTimeout(id);
+    }
+    prevSelected.current = selected;
+  }, [selected]);
 
   const onPointerDownBody = (e: React.PointerEvent) => {
     e.stopPropagation();
@@ -536,24 +618,32 @@ function ClipView({
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
     };
 
+  const SNAP_EPS = 0.0005;
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
     const dxSec = (e.clientX - d.startX) / zoom;
     if (d.kind === "move") {
-      let newStart = Math.max(0, d.origStart + dxSec);
-      newStart = snap(newStart, item.id);
+      const rawStart = Math.max(0, d.origStart + dxSec);
+      const newStart = snap(rawStart, item.id);
       const dur = item.end - item.start;
       const dy = e.clientY - d.startY;
+      showSnapGuide(Math.abs(newStart - rawStart) > SNAP_EPS ? newStart : null);
       setPreview({ start: newStart, end: newStart + dur, dy });
     } else if (d.kind === "trim-start") {
-      let s = snap(d.origStart + dxSec, item.id);
+      const raw = d.origStart + dxSec;
+      let s = snap(raw, item.id);
+      const snapped = Math.abs(s - raw) > SNAP_EPS;
       s = Math.min(s, item.end - MIN_DURATION);
       s = Math.max(0, s);
+      showSnapGuide(snapped ? s : null);
       setPreview({ start: s, end: item.end, dy: 0 });
     } else if (d.kind === "trim-end") {
-      let en = snap(d.origEnd + dxSec, item.id);
+      const raw = d.origEnd + dxSec;
+      let en = snap(raw, item.id);
+      const snapped = Math.abs(en - raw) > SNAP_EPS;
       en = Math.max(en, item.start + MIN_DURATION);
+      showSnapGuide(snapped ? en : null);
       setPreview({ start: item.start, end: en, dy: 0 });
     }
   };
@@ -641,7 +731,9 @@ function ClipView({
       className={`absolute top-1 flex flex-col overflow-hidden rounded-md border text-[11px] text-white ${clipColor(
         item.type,
         selected,
-      )} ${item.locked ? "opacity-60" : "cursor-grab active:cursor-grabbing"}`}
+      )} ${item.locked ? "opacity-60" : "cursor-grab active:cursor-grabbing"} ${
+        glow && !highlighted ? "lyra-selglow" : ""
+      }`}
       style={{
         left: dispLeft,
         width: dispWidth,
@@ -652,6 +744,8 @@ function ClipView({
           ? "0 0 0 2px rgba(196,181,253,0.95), 0 0 22px rgba(139,92,246,0.85)"
           : undefined,
         transition: highlighted ? "box-shadow 600ms ease-out" : undefined,
+        animation:
+          glow && !highlighted ? "lyra-selglow-kf 700ms ease-out" : undefined,
       }}
       onPointerDown={onPointerDownBody}
       onPointerMove={onPointerMove}

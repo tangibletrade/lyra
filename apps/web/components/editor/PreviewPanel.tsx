@@ -99,6 +99,29 @@ export function PreviewPanel() {
       window.removeEventListener("lyra:toggle-play", onToggle as EventListener);
   }, []);
 
+  // J/K/L shuttle (dispatched by the keyboard hook). J = pause + jump back 1s,
+  // K = pause, L = play forward.
+  React.useEffect(() => {
+    const onShuttle = (e: Event) => {
+      const p = playerRef.current;
+      if (!p) return;
+      const dir = (e as CustomEvent<string>).detail;
+      if (dir === "l") {
+        p.play();
+      } else if (dir === "k") {
+        p.pause();
+      } else if (dir === "j") {
+        p.pause();
+        const back = Math.max(0, p.getCurrentFrame() - Math.round(fps));
+        p.seekTo(back);
+        setPlayhead(back / fps);
+      }
+    };
+    window.addEventListener("lyra:shuttle", onShuttle as EventListener);
+    return () =>
+      window.removeEventListener("lyra:shuttle", onShuttle as EventListener);
+  }, [fps, setPlayhead]);
+
   // When the store playhead is set externally (timeline seek), move the player.
   React.useEffect(() => {
     const p = playerRef.current;
