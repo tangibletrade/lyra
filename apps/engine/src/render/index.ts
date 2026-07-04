@@ -1,14 +1,18 @@
 /**
- * Render module — Wave 2b fills this in.
+ * Render module — Wave 2b Remotion export pipeline.
  *
- * TODO(Wave 2b): Remotion export pipeline.
- *   - bundle the @lyra/compositions entry once (cache the bundle)
- *   - export queue: renderMedia per job, writing progress to the `exports`
- *     table + broadcasting `export:progress` over WS (see ws.broadcastAll)
- *   - captureFrame: single-frame render for `GET /api/projects/:id/frame`
+ *   - bundle.ts       : bundle the @lyra/compositions entry once (cached)
+ *   - input-props.ts  : build {project, assets} inputProps (original media URLs)
+ *   - queue.ts        : in-process export queue -> renderMedia per job
+ *   - still.ts        : single-frame render for GET /api/projects/:id/frame
  *
- * The `exports` table CRUD already exists in db/repo.ts. Renders belong under
- * data/renders/ (see paths.ts RENDERS_DIR).
+ * Public API consumed by routes/exports.ts and the MCP captureFrame tool:
+ *   renderStillFrame(projectId: string, tSeconds: number): Promise<Buffer>
+ *   enqueueExport(projectId, opts?): Promise<string> (the jobId)
+ *   getExportJob(jobId): Promise<{jobId,status,progress,outputUrl?,error?}|null>
  */
 
-export {};
+export { renderStillFrame } from "./still.js";
+export { enqueueExport, getExportJob, projectExists, type ExportOpts } from "./queue.js";
+export { invalidateBundle, getServeUrl } from "./bundle.js";
+export { buildInputProps, type RenderInputProps } from "./input-props.js";

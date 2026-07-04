@@ -3,11 +3,14 @@ import { stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { resolve, extname, sep } from "node:path";
 import { Readable } from "node:stream";
-import { MEDIA_DIR } from "../paths.js";
+import { MEDIA_DIR, RENDERS_DIR } from "../paths.js";
 
 /**
  * Static media serving from `data/media/` with full HTTP Range support
  * (required for browser video scrubbing). Directory-traversal safe.
+ *
+ * The `/media/renders/*` prefix is remapped to `data/renders/` (Wave 2b export
+ * outputs) so exported MP4s are served with the same Range support.
  */
 
 export const mediaRoute = new Hono();
@@ -36,12 +39,12 @@ function mimeFor(path: string): string {
   return MIME[extname(path).toLowerCase()] ?? "application/octet-stream";
 }
 
-/** Resolve a request path under MEDIA_DIR, or null if it escapes the root. */
-function safeResolve(relPath: string): string | null {
+/** Resolve a request path under `root`, or null if it escapes the root. */
+function safeResolveUnder(root: string, relPath: string): string | null {
   const decoded = decodeURIComponent(relPath);
-  const full = resolve(MEDIA_DIR, "." + (decoded.startsWith("/") ? decoded : "/" + decoded));
-  const root = resolve(MEDIA_DIR);
-  if (full !== root && !full.startsWith(root + sep)) return null;
+  const full = resolve(root, "." + (decoded.startsWith("/") ? decoded : "/" + decoded));
+  const rootAbs = resolve(root);
+  if (full !== rootAbs && !full.startsWith(rootAbs + sep)) return null;
   return full;
 }
 
@@ -49,7 +52,15 @@ mediaRoute.get("/*", async (c) => {
   // Strip the leading "/media" mount prefix from the pathname.
   const url = new URL(c.req.url);
   const rel = url.pathname.replace(/^\/media/, "");
-  const filePath = safeResolve(rel);
+
+  // `/media/renders/*` -> data/renders/ ; everything else -> data/media/.
+  let filePath: string | null;
+  const renderPrefix = "/renders/";
+  if (rel.startsWith(renderPrefix)) {
+    filePath = safeResolveUnder(RENDERS_DIR, rel.slice(renderPrefix.length - 1));
+  } else {
+    filePath = safeResolveUnder(MEDIA_DIR, rel);
+  }
   if (!filePath) return c.text("Forbidden", 403);
 
   let fileStat;
