@@ -56,6 +56,21 @@ export function assetIds(p: Props): string[] {
   if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
   return [];
 }
+/** Read a single asset id (`assetId`, or first of `assetIds`). */
+export function assetId(p: Props): string | undefined {
+  const v = p["assetId"];
+  if (typeof v === "string" && v.length > 0) return v;
+  return assetIds(p)[0];
+}
+/** The i-th asset id from `assetIds` (undefined past the end). */
+export function assetIdAt(p: Props, i: number): string | undefined {
+  return assetIds(p)[i];
+}
+/** Read a boolean prop with a fallback. */
+export function bool(p: Props, key: string, fb: boolean): boolean {
+  const v = p[key];
+  return typeof v === "boolean" ? v : fb;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Spring / easing helpers                                                    */
@@ -142,6 +157,26 @@ export function capsTracking(fontSize: number): number {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Elevation / shadow tokens                                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Soft, layered shadows (two stacked shadows read more natural than one). These
+ * give preset cards the quiet depth of the Vyra screenshots without looking
+ * heavy. `tint` lets a card cast a faint accent-colored glow.
+ */
+export const SHADOW = {
+  card: "0 18px 40px rgba(0,0,0,0.34), 0 3px 10px rgba(0,0,0,0.24)",
+  chip: "0 6px 16px rgba(0,0,0,0.28)",
+  text: "0 2px 18px rgba(0,0,0,0.45)",
+} as const;
+
+/** An accent-tinted card glow, e.g. `accentGlow(accent)`. */
+export function accentGlow(accent: string): string {
+  return `0 20px 44px rgba(0,0,0,0.34), 0 0 0 1px ${hexA(accent, 0.16)}, 0 8px 34px ${hexA(accent, 0.22)}`;
+}
+
+/* -------------------------------------------------------------------------- */
 /* Small drawn primitives                                                     */
 /* -------------------------------------------------------------------------- */
 
@@ -190,6 +225,71 @@ export const Kicker: React.FC<{
     {label}
   </div>
 );
+
+/**
+ * A designed surface card — the base slab most info-card / panel presets sit on.
+ * Frosted dark by default, with a hairline top highlight and layered shadow so
+ * it reads as an intentional surface rather than a plain rectangle.
+ */
+export const Card: React.FC<{
+  style?: React.CSSProperties;
+  accent?: string;
+  glow?: boolean;
+  children?: React.ReactNode;
+}> = ({ style, accent = "#8b5cf6", glow = false, children }) => (
+  <div
+    style={{
+      position: "relative",
+      background:
+        "linear-gradient(180deg, rgba(28,28,36,0.92), rgba(16,16,22,0.94))",
+      border: `1px solid ${hexA("#ffffff", 0.08)}`,
+      borderRadius: 20,
+      boxShadow: glow ? accentGlow(accent) : SHADOW.card,
+      overflow: "hidden",
+      ...style,
+    }}
+  >
+    {/* top hairline highlight */}
+    <div
+      style={{
+        position: "absolute",
+        insetInline: 0,
+        top: 0,
+        height: 1,
+        background: `linear-gradient(90deg, transparent, ${hexA("#ffffff", 0.22)}, transparent)`,
+      }}
+    />
+    {children}
+  </div>
+);
+
+/* -------------------------------------------------------------------------- */
+/* Resolved palette (style-aware)                                             */
+/* -------------------------------------------------------------------------- */
+
+/** Everything a preset needs to look style-aware, resolved once. */
+export interface Palette {
+  accent: string;
+  heading: string;
+  body: string;
+  text: string;
+  /** A muted variant of `text` for secondary copy. */
+  muted: string;
+  /** Whether the resolved background is light (for on-card contrast decisions). */
+  lightBg: boolean;
+}
+
+/** Relative luminance of a hex color (0 dark .. 1 light); non-hex → 0. */
+export function luminance(color: string): number {
+  const m = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(color.trim());
+  if (!m) return 0;
+  let hex = m[1] ?? "";
+  if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
+  const r = parseInt(hex.slice(0, 2), 16) / 255;
+  const g = parseInt(hex.slice(2, 4), 16) / 255;
+  const b = parseInt(hex.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Asset embedding (usesAssets presets)                                       */

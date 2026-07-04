@@ -1,18 +1,20 @@
 import React from "react";
 import type { MotionGraphicItem } from "@lyra/timeline";
-import { MOTION_PRESETS } from "./motion-presets.js";
+import { renderPreset } from "./preset-registry.js";
 import { MotionGraphicRuntime } from "./dynamic-mg.js";
 import { useLyra, type LyraProjectInfo } from "../lyra-context.js";
 
 /**
- * Renders a motion graphic. Priority (per WAVE5-SPEC.md):
+ * Renders a motion graphic. Priority (per WAVE5-SPEC.md, extended in Wave 6):
  *   1. `item.code`      -> dynamic runtime (sucrase TSX eval, error-boundaried).
- *   2. `props.preset`   -> one of the 6 built-in preset components.
- *   3. neither          -> a labeled placeholder box.
+ *   2. `props.preset`   -> a designed preset from PRESET_REGISTRY (renderPreset).
+ *   3. neither/unknown  -> a labeled placeholder box.
  *
- * The dynamic runtime needs the asset map + project style, which are threaded in
- * via <LyraProvider> from TimelineComposition. If the context is somehow absent
- * (e.g. a preset-only unit render) we degrade to empty assets.
+ * Both the dynamic runtime and the presets read the asset map + project style,
+ * which are threaded in via <LyraProvider> from TimelineComposition. On the
+ * timeline the ambient provider supplies the style, so renderPreset is called
+ * without an explicit ctx (the ambient style wins). If the context is somehow
+ * absent (e.g. a preset-only unit render) we degrade to empty assets.
  */
 const FALLBACK_PROJECT: LyraProjectInfo = {
   id: "preview",
@@ -42,15 +44,13 @@ export const MotionGraphicItemView: React.FC<{ item: MotionGraphicItem }> = ({
     );
   }
 
-  // 2. Named preset.
+  // 2. Named preset (from PRESET_REGISTRY). renderPreset returns null for an
+  //    unknown name so we fall through to the placeholder. No ctx passed: the
+  //    ambient <LyraProvider> style is what should apply on the timeline.
   const preset = typeof props.preset === "string" ? props.preset : undefined;
-  const Comp = preset ? MOTION_PRESETS[preset] : undefined;
-  if (Comp) {
-    return (
-      <div style={{ position: "absolute", inset: 0 }}>
-        <Comp props={props} />
-      </div>
-    );
+  if (preset) {
+    const rendered = renderPreset(preset, props);
+    if (rendered) return <>{rendered}</>;
   }
 
   // 3. Placeholder (unknown preset or nothing set).

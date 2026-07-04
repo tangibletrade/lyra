@@ -10,7 +10,20 @@ import { projectDuration } from "@lyra/timeline";
 export { TimelineComposition } from "./TimelineComposition.js";
 export { RenderItem } from "./render-item.js";
 export { RemotionRoot } from "./Root.js";
-export { MOTION_PRESETS, PRESET_NAMES } from "./items/motion-presets.js";
+export { MOTION_PRESETS } from "./items/motion-presets.js";
+export {
+  PRESET_REGISTRY,
+  PRESET_NAMES,
+  renderPreset,
+  getPresetDef,
+  presetsByCategory,
+} from "./items/preset-registry.js";
+export type {
+  PresetDef,
+  PresetCategory,
+  PresetRenderCtx,
+} from "./items/preset-registry.js";
+export { PRESET_COMPONENTS } from "./items/preset-library.js";
 export { applyEffects } from "./effects/apply.js";
 export * from "./items/index.js";
 export type { AssetRef, TimelineCompositionProps } from "./types.js";
