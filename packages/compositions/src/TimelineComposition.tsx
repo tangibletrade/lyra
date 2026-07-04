@@ -5,6 +5,12 @@ import type { AssetRef } from "./types.js";
 import { RenderItem } from "./render-item.js";
 import { ItemContent } from "./items/index.js";
 import { AudioItemView } from "./items/AudioItemView.js";
+import {
+  LyraProvider,
+  type LyraProjectInfo,
+  type LyraProjectStyle,
+  type LyraRuntime,
+} from "./lyra-context.js";
 
 /**
  * The one composition that interprets a Project JSON document. Used by
@@ -26,29 +32,47 @@ export const TimelineComposition: React.FC<{
   // Sort tracks by index ascending, then render descending so index 1 is last.
   const orderedTracks = [...project.tracks].sort((a, b) => b.index - a.index);
 
+  // Build the shared runtime (asset map + project + style) once. `style` is an
+  // optional field Agent A adds to Project; read structurally so this compiles
+  // against either schema version.
+  const runtime = React.useMemo<LyraRuntime>(() => {
+    const style = (project as { style?: LyraProjectStyle }).style;
+    const projectInfo: LyraProjectInfo = {
+      id: project.id,
+      name: project.name,
+      fps: project.fps,
+      width: project.width,
+      height: project.height,
+      style,
+    };
+    return { assets, project: projectInfo, style };
+  }, [assets, project]);
+
   return (
-    <AbsoluteFill style={{ backgroundColor: "#000000" }}>
-      {orderedTracks.map((track) =>
-        track.items.map((item) => {
-          const from = Math.round(item.start * fps);
-          const durationInFrames = Math.max(
-            1,
-            Math.round((item.end - item.start) * fps),
-          );
-          return (
-            <Sequence
-              key={item.id}
-              from={from}
-              durationInFrames={durationInFrames}
-              name={`${item.type}:${item.id}`}
-              layout={item.type === "audio" ? "none" : "absolute-fill"}
-            >
-              <ItemLayer item={item} assets={assets} fps={fps} />
-            </Sequence>
-          );
-        }),
-      )}
-    </AbsoluteFill>
+    <LyraProvider value={runtime}>
+      <AbsoluteFill style={{ backgroundColor: "#000000" }}>
+        {orderedTracks.map((track) =>
+          track.items.map((item) => {
+            const from = Math.round(item.start * fps);
+            const durationInFrames = Math.max(
+              1,
+              Math.round((item.end - item.start) * fps),
+            );
+            return (
+              <Sequence
+                key={item.id}
+                from={from}
+                durationInFrames={durationInFrames}
+                name={`${item.type}:${item.id}`}
+                layout={item.type === "audio" ? "none" : "absolute-fill"}
+              >
+                <ItemLayer item={item} assets={assets} fps={fps} />
+              </Sequence>
+            );
+          }),
+        )}
+      </AbsoluteFill>
+    </LyraProvider>
   );
 };
 

@@ -1,10 +1,16 @@
 import React from "react";
 import { spring, useCurrentFrame, useVideoConfig, interpolate } from "remotion";
+import { useProjectStyle } from "../lyra-context.js";
+import { resolvePresetAccent, resolvePresetFont } from "../style-apply.js";
 
 /**
  * Built-in motion-graphic presets. Each takes a loose `props` bag and is
- * spring-animated on entrance. Dynamic code eval (the `code` field) is a later
- * wave; unknown presets render a labeled placeholder.
+ * spring-animated on entrance. The dynamic `code` path is handled elsewhere
+ * (dynamic-mg); unknown presets render a labeled placeholder.
+ *
+ * Style application: `accentColor` prop wins; otherwise falls back to the
+ * project style's accent (or the built-in violet). Fonts come from the project
+ * style when present.
  */
 
 type Props = Record<string, unknown>;
@@ -16,6 +22,12 @@ function str(p: Props, key: string, fb: string): string {
 function num(p: Props, key: string, fb: number): number {
   const v = p[key];
   return typeof v === "number" ? v : fb;
+}
+
+/** Optional explicit string prop (undefined when unset), for style fallback. */
+function optStr(p: Props, key: string): string | undefined {
+  const v = p[key];
+  return typeof v === "string" ? v : undefined;
 }
 
 function useEntrance(delay = 0) {
@@ -30,7 +42,10 @@ function useEntrance(delay = 0) {
 
 const LowerThird: React.FC<{ props: Props }> = ({ props }) => {
   const e = useEntrance();
-  const accent = str(props, "accentColor", "#8b5cf6");
+  const style = useProjectStyle();
+  const accent = resolvePresetAccent(optStr(props, "accentColor"), style);
+  const font = resolvePresetFont(style);
+  const headingFont = resolvePresetFont(style, true);
   const title = str(props, "title", "Title");
   const subtitle = str(props, "subtitle", "");
   const x = interpolate(e, [0, 1], [-60, 0]);
@@ -56,11 +71,11 @@ const LowerThird: React.FC<{ props: Props }> = ({ props }) => {
           borderLeft: `4px solid ${accent}`,
         }}
       >
-        <div style={{ color: "#fff", fontSize: 44, fontWeight: 800, fontFamily: "Inter, sans-serif" }}>
+        <div style={{ color: "#fff", fontSize: 44, fontWeight: 800, fontFamily: headingFont }}>
           {title}
         </div>
         {subtitle && (
-          <div style={{ color: "#c9c9d4", fontSize: 26, fontFamily: "Inter, sans-serif" }}>
+          <div style={{ color: "#c9c9d4", fontSize: 26, fontFamily: font }}>
             {subtitle}
           </div>
         )}
@@ -72,9 +87,12 @@ const LowerThird: React.FC<{ props: Props }> = ({ props }) => {
 const TitleCard: React.FC<{ props: Props }> = ({ props }) => {
   const e = useEntrance();
   const e2 = useEntrance(10);
+  const style = useProjectStyle();
   const title = str(props, "title", "Title Card");
   const subtitle = str(props, "subtitle", "");
-  const accent = str(props, "accentColor", "#8b5cf6");
+  const accent = resolvePresetAccent(optStr(props, "accentColor"), style);
+  const font = resolvePresetFont(style);
+  const headingFont = resolvePresetFont(style, true);
   return (
     <div
       style={{
@@ -94,7 +112,7 @@ const TitleCard: React.FC<{ props: Props }> = ({ props }) => {
           color: "#fff",
           fontSize: 96,
           fontWeight: 900,
-          fontFamily: "Inter, sans-serif",
+          fontFamily: headingFont,
           textAlign: "center",
         }}
       >
@@ -107,7 +125,7 @@ const TitleCard: React.FC<{ props: Props }> = ({ props }) => {
             color: accent,
             fontSize: 38,
             fontWeight: 600,
-            fontFamily: "Inter, sans-serif",
+            fontFamily: font,
           }}
         >
           {subtitle}
@@ -121,11 +139,14 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const e = useEntrance();
+  const style = useProjectStyle();
   const target = num(props, "value", 100);
   const prefix = str(props, "prefix", "");
   const suffix = str(props, "suffix", "");
   const label = str(props, "label", "");
-  const accent = str(props, "accentColor", "#8b5cf6");
+  const accent = resolvePresetAccent(optStr(props, "accentColor"), style);
+  const font = resolvePresetFont(style);
+  const headingFont = resolvePresetFont(style, true);
   const countProgress = spring({ frame, fps, config: { damping: 30, stiffness: 60 } });
   const current = Math.round(interpolate(countProgress, [0, 1], [0, target]));
   return (
@@ -140,13 +161,13 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
         opacity: e,
       }}
     >
-      <div style={{ color: accent, fontSize: 140, fontWeight: 900, fontFamily: "Inter, sans-serif" }}>
+      <div style={{ color: accent, fontSize: 140, fontWeight: 900, fontFamily: headingFont }}>
         {prefix}
         {current.toLocaleString()}
         {suffix}
       </div>
       {label && (
-        <div style={{ color: "#c9c9d4", fontSize: 40, fontFamily: "Inter, sans-serif" }}>{label}</div>
+        <div style={{ color: "#c9c9d4", fontSize: 40, fontFamily: font }}>{label}</div>
       )}
     </div>
   );
@@ -154,7 +175,10 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
 
 const CalloutBox: React.FC<{ props: Props }> = ({ props }) => {
   const e = useEntrance();
-  const accent = str(props, "accentColor", "#8b5cf6");
+  const style = useProjectStyle();
+  const accent = resolvePresetAccent(optStr(props, "accentColor"), style);
+  const font = resolvePresetFont(style);
+  const headingFont = resolvePresetFont(style, true);
   const title = str(props, "title", "Callout");
   const body = str(props, "body", str(props, "subtitle", ""));
   return (
@@ -172,11 +196,11 @@ const CalloutBox: React.FC<{ props: Props }> = ({ props }) => {
         padding: "20px 24px",
       }}
     >
-      <div style={{ color: accent, fontSize: 30, fontWeight: 800, fontFamily: "Inter, sans-serif" }}>
+      <div style={{ color: accent, fontSize: 30, fontWeight: 800, fontFamily: headingFont }}>
         {title}
       </div>
       {body && (
-        <div style={{ color: "#e4e4ee", fontSize: 24, marginTop: 8, fontFamily: "Inter, sans-serif" }}>
+        <div style={{ color: "#e4e4ee", fontSize: 24, marginTop: 8, fontFamily: font }}>
           {body}
         </div>
       )}
@@ -187,7 +211,9 @@ const CalloutBox: React.FC<{ props: Props }> = ({ props }) => {
 const ProgressBar: React.FC<{ props: Props }> = ({ props }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const accent = str(props, "accentColor", "#8b5cf6");
+  const style = useProjectStyle();
+  const accent = resolvePresetAccent(optStr(props, "accentColor"), style);
+  const font = resolvePresetFont(style);
   const label = str(props, "label", "");
   const pct = Math.max(0, Math.min(100, num(props, "value", 75)));
   const grow = spring({ frame, fps, config: { damping: 26, stiffness: 80 } });
@@ -205,7 +231,7 @@ const ProgressBar: React.FC<{ props: Props }> = ({ props }) => {
       }}
     >
       {label && (
-        <div style={{ color: "#fff", fontSize: 30, fontWeight: 700, fontFamily: "Inter, sans-serif" }}>
+        <div style={{ color: "#fff", fontSize: 30, fontWeight: 700, fontFamily: font }}>
           {label} {Math.round(filled)}%
         </div>
       )}
@@ -225,9 +251,12 @@ const ProgressBar: React.FC<{ props: Props }> = ({ props }) => {
 
 const EndCard: React.FC<{ props: Props }> = ({ props }) => {
   const e = useEntrance();
+  const style = useProjectStyle();
   const title = str(props, "title", "Thanks for watching");
   const cta = str(props, "cta", str(props, "subtitle", ""));
-  const accent = str(props, "accentColor", "#8b5cf6");
+  const accent = resolvePresetAccent(optStr(props, "accentColor"), style);
+  const font = resolvePresetFont(style);
+  const headingFont = resolvePresetFont(style, true);
   return (
     <div
       style={{
@@ -242,7 +271,7 @@ const EndCard: React.FC<{ props: Props }> = ({ props }) => {
         opacity: e,
       }}
     >
-      <div style={{ color: "#fff", fontSize: 84, fontWeight: 900, fontFamily: "Inter, sans-serif", textAlign: "center" }}>
+      <div style={{ color: "#fff", fontSize: 84, fontWeight: 900, fontFamily: headingFont, textAlign: "center" }}>
         {title}
       </div>
       {cta && (
@@ -254,7 +283,7 @@ const EndCard: React.FC<{ props: Props }> = ({ props }) => {
             fontSize: 34,
             fontWeight: 700,
             borderRadius: 999,
-            fontFamily: "Inter, sans-serif",
+            fontFamily: font,
           }}
         >
           {cta}

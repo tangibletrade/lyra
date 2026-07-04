@@ -180,6 +180,11 @@ export const RenderItem: React.FC<RenderItemProps> = ({
     transformOrigin: "center center",
     opacity: transform.opacity,
     filter: filter || undefined,
+    // CSS mix-blend-mode for visual items ("normal"/undefined => no blending).
+    mixBlendMode:
+      item.blendMode && item.blendMode !== "normal"
+        ? (item.blendMode as React.CSSProperties["mixBlendMode"])
+        : undefined,
     display: "flex",
     justifyContent: "center",
     alignItems: "center",

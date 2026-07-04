@@ -15,6 +15,30 @@ export { applyEffects } from "./effects/apply.js";
 export * from "./items/index.js";
 export type { AssetRef, TimelineCompositionProps } from "./types.js";
 
+// Dynamic motion-graphic runtime (Wave 5).
+export {
+  compileMotionGraphic,
+  MotionGraphicRuntime,
+  MotionGraphicErrorBoundary,
+  ErrorPlaceholder,
+} from "./items/dynamic-mg.js";
+export type {
+  CompileResult,
+  MotionGraphicFactory,
+  LyraScope,
+  UserMotionComponent,
+} from "./items/dynamic-mg.js";
+export {
+  LyraProvider,
+  useLyra,
+  useProjectStyle,
+} from "./lyra-context.js";
+export type {
+  LyraRuntime,
+  LyraProjectInfo,
+  LyraProjectStyle,
+} from "./lyra-context.js";
+
 export const TIMELINE_COMPOSITION_ID = "Timeline";
 
 /** Duration in frames Remotion should render for a given project (min 1s). */

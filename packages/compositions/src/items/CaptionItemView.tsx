@@ -1,6 +1,8 @@
 import React from "react";
 import { useCurrentFrame, useVideoConfig } from "remotion";
 import type { CaptionItem } from "@lyra/timeline";
+import { useProjectStyle } from "../lyra-context.js";
+import { resolveCaptionStyle } from "../style-apply.js";
 
 /**
  * Karaoke-style caption renderer. Word times in CaptionWord are absolute
@@ -14,6 +16,9 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const s = item.style;
+  const projectStyle = useProjectStyle();
+  // Style fallback: use project fonts/colors when caption fields are defaults.
+  const resolved = resolveCaptionStyle(s, projectStyle);
   // frame counts from item.start; convert to absolute timeline seconds.
   const nowAbs = item.start + frame / fps;
 
@@ -67,7 +72,7 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
           flexWrap: "wrap",
           gap: "0.35em",
           justifyContent: justify,
-          fontFamily: s.fontFamily,
+          fontFamily: resolved.fontFamily,
           fontSize: s.fontSize,
           textAlign: s.align,
           background: s.background ?? undefined,
@@ -83,7 +88,7 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
             <span
               key={i}
               style={{
-                color: active ? s.activeFill : s.fill,
+                color: active ? resolved.activeFill : resolved.fill,
                 fontWeight: active ? 800 : 600,
                 WebkitTextStrokeWidth: s.stroke?.width,
                 WebkitTextStrokeColor: s.stroke?.color,
