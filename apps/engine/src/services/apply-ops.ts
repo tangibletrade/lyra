@@ -6,6 +6,7 @@ import {
 } from "../db/repo.js";
 import { applyOp, isKnownOp } from "../ops-registry.js";
 import { broadcast } from "../ws.js";
+import { pushUndoSnapshot } from "./history.js";
 
 /**
  * Shared timeline-mutation service.
@@ -77,6 +78,9 @@ export async function applyOps(
     }
     throw err;
   }
+
+  // Snapshot the pre-mutation doc for server-side undo (clears redo stack).
+  pushUndoSnapshot(id, row.project);
 
   const nextVersion = row.version + 1;
   project = { ...project, version: nextVersion };

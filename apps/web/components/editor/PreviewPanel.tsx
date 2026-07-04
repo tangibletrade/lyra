@@ -20,7 +20,14 @@ import { Button } from "@/components/ui/button";
  * durationInFrames in sync with project duration (min 1s), syncs the playhead
  * from the player at ~10Hz via the 'frameupdate' event, and exposes transport
  * controls. Space toggles play/pause via the global 'lyra:toggle-play' event.
+ *
+ * QoL: aspect-correct letterboxing (explicit fit math via ResizeObserver, so
+ * the canvas never overflows in either axis), a zoom control (Fit/50%/100%
+ * with scrollable canvas when zoomed), frame-snapped playhead display, and a
+ * current-frame readout.
  */
+type ZoomMode = "fit" | 0.5 | 1;
+
 export function PreviewPanel() {
   const project = useEditorStore((s) => s.project);
   const assets = useEditorStore((s) => s.assets);
@@ -30,6 +37,22 @@ export function PreviewPanel() {
   const playerRef = React.useRef<PlayerRef>(null);
   const [playing, setPlaying] = React.useState(false);
   const lastSync = React.useRef(0);
+
+  // ---- letterbox fit ----
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const [box, setBox] = React.useState({ w: 0, h: 0 });
+  const [zoomMode, setZoomMode] = React.useState<ZoomMode>("fit");
+
+  React.useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r) setBox({ w: r.width, h: r.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const fps = project?.fps ?? 30;
   const durationSec = project ? Math.max(1, projectDuration(project)) : 1;
@@ -100,27 +123,56 @@ export function PreviewPanel() {
 
   if (!project) return null;
 
+  // Fitted canvas size (aspect-correct letterboxing inside the padded box).
+  const pad = 16;
+  const availW = Math.max(0, box.w - pad * 2);
+  const availH = Math.max(0, box.h - pad * 2);
+  const fitScale =
+    availW > 0 && availH > 0
+      ? Math.min(availW / project.width, availH / project.height)
+      : 0;
+  const scale = zoomMode === "fit" ? fitScale : zoomMode;
+  const canvasW = Math.max(1, Math.floor(project.width * scale));
+  const canvasH = Math.max(1, Math.floor(project.height * scale));
+
+  // Frame-snapped display values.
+  const currentFrame = Math.min(
+    durationInFrames - 1,
+    Math.max(0, Math.round(playhead * fps)),
+  );
+  const displayTime = currentFrame / fps;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-zinc-950">
-      <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+      <div
+        ref={containerRef}
+        className={`relative min-h-0 flex-1 ${
+          zoomMode === "fit" ? "overflow-hidden" : "overflow-auto"
+        }`}
+      >
         <div
-          className="relative max-h-full max-w-full"
-          style={{ aspectRatio: `${project.width} / ${project.height}` }}
+          className="flex min-h-full min-w-full items-center justify-center"
+          style={{ padding: pad }}
         >
-          <Player
-            ref={playerRef}
-            component={TimelineComposition as React.FC<Record<string, unknown>>}
-            inputProps={inputProps as unknown as Record<string, unknown>}
-            durationInFrames={durationInFrames}
-            fps={fps}
-            compositionWidth={project.width}
-            compositionHeight={project.height}
-            style={{ width: "100%", height: "100%" }}
-            acknowledgeRemotionLicense
-            clickToPlay={false}
-            doubleClickToFullscreen
-            overflowVisible
-          />
+          <div
+            className="relative shrink-0 shadow-lg shadow-black/50 ring-1 ring-zinc-800"
+            style={{ width: canvasW, height: canvasH }}
+          >
+            <Player
+              ref={playerRef}
+              component={TimelineComposition as React.FC<Record<string, unknown>>}
+              inputProps={inputProps as unknown as Record<string, unknown>}
+              durationInFrames={durationInFrames}
+              fps={fps}
+              compositionWidth={project.width}
+              compositionHeight={project.height}
+              style={{ width: "100%", height: "100%" }}
+              acknowledgeRemotionLicense
+              clickToPlay={false}
+              doubleClickToFullscreen
+              overflowVisible
+            />
+          </div>
         </div>
       </div>
 
@@ -147,18 +199,36 @@ export function PreviewPanel() {
         </div>
 
         <div className="font-mono text-xs text-zinc-400">
-          {formatTimecode(playhead, fps)}{" "}
+          {formatTimecode(displayTime, fps)}{" "}
           <span className="text-zinc-600">/ {formatTimecode(durationSec, fps)}</span>
+          <span className="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-500">
+            F {currentFrame}
+          </span>
         </div>
 
-        <Button
-          size="icon"
-          variant="ghost"
-          onClick={() => playerRef.current?.requestFullscreen()}
-          title="Fullscreen"
-        >
-          <Maximize className="h-4 w-4" />
-        </Button>
+        <div className="flex items-center gap-1">
+          <select
+            value={String(zoomMode)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setZoomMode(v === "fit" ? "fit" : (Number(v) as ZoomMode));
+            }}
+            className="h-7 rounded border border-zinc-700 bg-zinc-950 px-1.5 text-[11px] text-zinc-300 outline-none focus:border-violet-500"
+            title="Preview zoom"
+          >
+            <option value="fit">Fit</option>
+            <option value="0.5">50%</option>
+            <option value="1">100%</option>
+          </select>
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={() => playerRef.current?.requestFullscreen()}
+            title="Fullscreen"
+          >
+            <Maximize className="h-4 w-4" />
+          </Button>
+        </div>
       </div>
     </div>
   );

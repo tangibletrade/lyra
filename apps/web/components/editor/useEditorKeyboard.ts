@@ -1,6 +1,5 @@
 "use client";
 import * as React from "react";
-import { toast } from "sonner";
 import { useEditorStore } from "@/state/editor-store";
 import { useTimelineActions } from "./timeline-actions";
 
@@ -10,7 +9,7 @@ import { useTimelineActions } from "./timeline-actions";
  *   S             split at playhead
  *   Del/Backspace delete selected
  *   ctrl+D        duplicate selected
- *   ctrl+Z        undo (deferred in v1 → toast)
+ *   ctrl+Z        undo (server-side) · ctrl+shift+Z / ctrl+Y redo
  *   arrows        nudge selected ±1 frame (shift = ±10)
  */
 export function useEditorKeyboard() {
@@ -43,7 +42,13 @@ export function useEditorKeyboard() {
 
       if (meta && (e.key === "z" || e.key === "Z")) {
         e.preventDefault();
-        toast.message("Undo is coming soon");
+        if (e.shiftKey) void actions.redo();
+        else void actions.undo();
+        return;
+      }
+      if (meta && (e.key === "y" || e.key === "Y")) {
+        e.preventDefault();
+        void actions.redo();
         return;
       }
       if (meta && (e.key === "d" || e.key === "D")) {

@@ -13,11 +13,15 @@ import {
   Layers,
   ZoomIn,
   ZoomOut,
+  Captions,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore, MIN_ZOOM, MAX_ZOOM } from "@/state/editor-store";
 import { formatTimecode } from "@/lib/format";
+import { absoluteUrl } from "@/lib/config";
+import { findAsset } from "@/lib/assets";
 import { useTimelineActions, findItemById } from "./timeline-actions";
+import { filmstripStyle, WaveformCanvas } from "./clip-visuals";
 import { Button } from "@/components/ui/button";
 
 const TRACK_HEIGHT = 56;
@@ -96,13 +100,15 @@ export function Timeline() {
     setZoom(next);
   };
 
-  // Ruler / empty-lane seek.
+  // Ruler / empty-lane seek. Snaps the playhead to frame boundaries.
   const seekFromClientX = (clientX: number) => {
     const el = lanesRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const scroll = scrollRef.current?.scrollLeft ?? 0;
-    const t = Math.max(0, (clientX - rect.left + scroll) / zoom);
+    let t = Math.max(0, (clientX - rect.left + scroll) / zoom);
+    const fps = project?.fps ?? 30;
+    t = Math.round(t * fps) / fps;
     setPlayhead(t);
   };
 
@@ -134,10 +140,10 @@ export function Timeline() {
           <Copy className="h-3.5 w-3.5" /> Duplicate
         </Button>
         <div className="mx-1 h-4 w-px bg-zinc-800" />
-        <Button size="sm" variant="ghost" onClick={() => toast.message("Undo is coming soon")} title="Undo (Ctrl+Z)">
+        <Button size="sm" variant="ghost" onClick={() => void actions.undo()} title="Undo (Ctrl+Z)">
           <Undo2 className="h-3.5 w-3.5" />
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => toast.message("Redo is coming soon")} title="Redo">
+        <Button size="sm" variant="ghost" onClick={() => void actions.redo()} title="Redo (Ctrl+Shift+Z)">
           <Redo2 className="h-3.5 w-3.5" />
         </Button>
         <div className="ml-auto flex items-center gap-1">
@@ -511,6 +517,44 @@ function ClipView({
     ((preview?.end ?? item.end) - (preview?.start ?? item.start)) * zoom,
   );
 
+  // ---- media visuals (filmstrip / waveform / thumb) -----------------------
+  const assets = useEditorStore((s) => s.assets);
+  const asset =
+    "assetId" in item ? findAsset(assets, item.assetId as string) : undefined;
+  const trimStart =
+    "trimStart" in item ? ((item as { trimStart?: number }).trimStart ?? 0) : 0;
+  const trimEnd =
+    "trimEnd" in item
+      ? ((item as { trimEnd?: number }).trimEnd ?? item.end - item.start)
+      : item.end - item.start;
+
+  let mediaBg: React.CSSProperties | undefined;
+  if (item.type === "video" && asset?.stripUrl) {
+    const url = absoluteUrl(asset.stripUrl);
+    if (url) mediaBg = filmstripStyle(url, asset.duration, trimStart, zoom);
+  } else if (item.type === "image" && asset?.thumbUrl) {
+    const url = absoluteUrl(asset.thumbUrl);
+    if (url) {
+      mediaBg = {
+        backgroundImage: `url("${url}")`,
+        backgroundSize: "auto 100%",
+        backgroundRepeat: "repeat-x",
+      };
+    }
+  }
+  const waveUrl =
+    item.type === "audio" && asset?.waveformUrl
+      ? absoluteUrl(asset.waveformUrl)
+      : undefined;
+
+  // Unique keyframe times (item-local seconds) for the diamond markers.
+  const kfTimes = React.useMemo(() => {
+    if (item.keyframes.length === 0) return [] as number[];
+    return [...new Set(item.keyframes.map((k) => Math.round(k.time * 1000)))]
+      .sort((a, b) => a - b)
+      .map((ms) => ms / 1000);
+  }, [item.keyframes]);
+
   return (
     <div
       className={`absolute top-1 flex flex-col overflow-hidden rounded-md border text-[11px] text-white ${clipColor(
@@ -529,6 +573,25 @@ function ClipView({
       onPointerUp={onPointerUp}
       title={`${item.type} ${item.id}`}
     >
+      {/* Media background: filmstrip (video) / tiled thumb (image) */}
+      {mediaBg && (
+        <div
+          className="pointer-events-none absolute inset-0 opacity-80"
+          style={mediaBg}
+        />
+      )}
+      {/* Waveform (audio) */}
+      {waveUrl && (
+        <WaveformCanvas
+          url={waveUrl}
+          width={dispWidth}
+          height={height - 10}
+          trimStart={trimStart}
+          trimEnd={trimEnd}
+          assetDuration={asset?.duration}
+        />
+      )}
+
       {/* Trim handles */}
       <div
         className="absolute left-0 top-0 z-10 h-full w-1.5 cursor-ew-resize bg-black/20 hover:bg-black/40"
@@ -542,9 +605,26 @@ function ClipView({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       />
-      <div className="truncate px-2 py-1 font-medium">
-        {clipLabel(item)}
+
+      <div className="relative flex min-w-0 items-center gap-1 truncate px-2 py-1 font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
+        {item.type === "caption" && (
+          <Captions className="h-3 w-3 shrink-0" aria-label="Captions" />
+        )}
+        <span className="truncate">{clipLabel(item)}</span>
       </div>
+
+      {/* Keyframe diamonds along the bottom edge (item-local times) */}
+      {kfTimes.length > 0 && (
+        <div className="pointer-events-none absolute bottom-0 left-0 h-2 w-full">
+          {kfTimes.map((t) => (
+            <div
+              key={t}
+              className="absolute bottom-[3px] h-[7px] w-[7px] rotate-45 rounded-[1px] border border-violet-300 bg-white"
+              style={{ left: t * zoom - 3.5 }}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -553,8 +633,13 @@ function clipLabel(item: Item): string {
   switch (item.type) {
     case "text":
       return item.text || "text";
-    case "caption":
-      return "captions";
+    case "caption": {
+      const words = item.words
+        .slice(0, 6)
+        .map((w) => w.text)
+        .join(" ");
+      return words || "captions";
+    }
     case "shape":
       return item.shape;
     case "motionGraphic":

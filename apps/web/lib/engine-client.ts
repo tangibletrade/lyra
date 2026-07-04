@@ -28,9 +28,12 @@ export interface EngineAsset {
   width?: number;
   height?: number;
   fps?: number;
+  hasAudio?: boolean;
   originalUrl?: string;
   proxyUrl?: string;
   thumbUrl?: string;
+  /** 10 frames tiled horizontally (videos). */
+  stripUrl?: string;
   waveformUrl?: string;
   transcript?: unknown;
   tags?: string[];
@@ -114,6 +117,30 @@ export const engine = {
   deleteProject: (id: string) =>
     req<{ ok: boolean }>(`/api/projects/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+
+  renameProject: (id: string, name: string) =>
+    req<OpResponse>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+
+  duplicateProject: (id: string) =>
+    req<{ project: Project }>(
+      `/api/projects/${encodeURIComponent(id)}/duplicate`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  undo: (id: string) =>
+    req<OpResponse>(`/api/projects/${encodeURIComponent(id)}/undo`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  redo: (id: string) =>
+    req<OpResponse>(`/api/projects/${encodeURIComponent(id)}/redo`, {
+      method: "POST",
+      body: JSON.stringify({}),
     }),
 
   postOp: (id: string, op: string, args: Record<string, unknown>) =>

@@ -7,8 +7,16 @@ import {
   deleteProject,
   listProjects,
   listAssets,
+  saveProject,
 } from "../db/repo.js";
 import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
+import {
+  pushUndoSnapshot,
+  clearHistory,
+  undoProject,
+  redoProject,
+} from "../services/history.js";
+import { broadcast } from "../ws.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { nanoid } from "nanoid";
 
@@ -64,7 +72,75 @@ projectsRoute.delete("/:id", async (c) => {
   const row = await getProject(id);
   if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
   await deleteProject(id);
+  clearHistory(id);
   return c.json({ ok: true });
+});
+
+/* --------------------------- rename / duplicate --------------------------- */
+
+/** Minimal additive rename: PATCH {name} → updated doc, version bump, WS. */
+projectsRoute.patch("/:id", async (c) => {
+  const id = c.req.param("id");
+  let body: { name?: unknown } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    return c.json({ error: { code: "INVALID_ARGS", message: "Body must be JSON" } }, 400);
+  }
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name) {
+    return c.json({ error: { code: "INVALID_ARGS", message: "Missing name" } }, 400);
+  }
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+
+  pushUndoSnapshot(id, row.project);
+  const version = row.version + 1;
+  const project = { ...row.project, name, version };
+  await saveProject(project);
+  broadcast(id, { type: "project:update", projectId: id, version, project });
+  return c.json({ project, version });
+});
+
+/** Duplicate the timeline doc into a new project. Assets are NOT copied. */
+projectsRoute.post("/:id/duplicate", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+
+  const newId = `proj_${nanoid(10)}`;
+  const project = Project.parse({
+    ...row.project,
+    id: newId,
+    name: `${row.project.name} copy`,
+    version: 0,
+  });
+  await createProject(project);
+  return c.json({ project }, 201);
+});
+
+/* ------------------------------ undo / redo ------------------------------- */
+
+projectsRoute.post("/:id/undo", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const res = await undoProject(id);
+  if (!res) {
+    return c.json({ error: { code: "NOTHING_TO_UNDO", message: "Nothing to undo" } }, 409);
+  }
+  return c.json({ project: res.project, version: res.version });
+});
+
+projectsRoute.post("/:id/redo", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const res = await redoProject(id);
+  if (!res) {
+    return c.json({ error: { code: "NOTHING_TO_REDO", message: "Nothing to redo" } }, 409);
+  }
+  return c.json({ project: res.project, version: res.version });
 });
 
 /* --------------------------------- ops ------------------------------------ */

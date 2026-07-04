@@ -8,9 +8,9 @@ import type { WsStatus } from "@/lib/engine-ws";
  * op responses and WS `project:update`), assets, selection, playhead, zoom, and
  * connection status. Mutations POST an op and apply the returned project.
  *
- * Undo/redo: DECISION (see report) — true undo is deferred in v1 because the
- * engine op set has no full-doc replace/restore capability within CONTRACT.md.
- * ctrl+Z surfaces a "coming soon" toast at the UI layer.
+ * Undo/redo is SERVER-SIDE: the engine keeps a per-project snapshot stack and
+ * exposes POST /undo and /redo. The store just calls them and applies the
+ * returned doc (version always bumps, so WS echoes reconcile cleanly).
  */
 
 interface EditorState {
@@ -46,6 +46,10 @@ interface EditorState {
   runOps: (ops: Array<{ op: string; args: Record<string, unknown> }>) => Promise<void>;
   /** Optimistically replace the local project (for debounced UI edits). */
   patchLocal: (project: Project) => void;
+
+  // server-side history
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
 }
 
 export const MIN_ZOOM = 10;
@@ -130,6 +134,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({ pending: s.pending + 1 }));
     try {
       const res = await engine.postOpsBatch(projectId, ops);
+      set({ project: res.project, version: res.version });
+    } finally {
+      set((s) => ({ pending: Math.max(0, s.pending - 1) }));
+    }
+  },
+
+  undo: async () => {
+    const { projectId } = get();
+    if (!projectId) return;
+    set((s) => ({ pending: s.pending + 1 }));
+    try {
+      const res = await engine.undo(projectId);
+      set({ project: res.project, version: res.version });
+    } finally {
+      set((s) => ({ pending: Math.max(0, s.pending - 1) }));
+    }
+  },
+
+  redo: async () => {
+    const { projectId } = get();
+    if (!projectId) return;
+    set((s) => ({ pending: s.pending + 1 }));
+    try {
+      const res = await engine.redo(projectId);
       set({ project: res.project, version: res.version });
     } finally {
       set((s) => ({ pending: Math.max(0, s.pending - 1) }));

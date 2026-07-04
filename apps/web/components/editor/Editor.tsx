@@ -6,7 +6,7 @@ import { useEditorStore } from "@/state/editor-store";
 import { EngineWs } from "@/lib/engine-ws";
 import type { EngineAsset } from "@/lib/engine-client";
 import { TopBar } from "./TopBar";
-import { AssetPanel } from "./AssetPanel";
+import { LeftPanel } from "./LeftPanel";
 import { PreviewPanel } from "./PreviewPanel";
 import { Inspector } from "./Inspector";
 import { Timeline } from "./Timeline";
@@ -61,7 +61,7 @@ export function Editor({
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950">
       <TopBar />
       <div className="flex min-h-0 flex-1">
-        <AssetPanel />
+        <LeftPanel />
         <div className="flex min-w-0 flex-1 flex-col">
           <PreviewPanel />
           <Timeline />

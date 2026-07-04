@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import type { Item, Project } from "@lyra/timeline";
+import { EngineError } from "@/lib/engine-client";
 import { useEditorStore } from "@/state/editor-store";
 
 /**
@@ -33,6 +34,30 @@ export function useTimelineActions() {
   const runOps = useEditorStore((s) => s.runOps);
 
   return {
+    undo: async () => {
+      try {
+        await useEditorStore.getState().undo();
+      } catch (e) {
+        if (e instanceof EngineError && e.code === "NOTHING_TO_UNDO") {
+          toast.message("Nothing to undo");
+        } else {
+          toast.error(e instanceof Error ? e.message : "Undo failed");
+        }
+      }
+    },
+
+    redo: async () => {
+      try {
+        await useEditorStore.getState().redo();
+      } catch (e) {
+        if (e instanceof EngineError && e.code === "NOTHING_TO_REDO") {
+          toast.message("Nothing to redo");
+        } else {
+          toast.error(e instanceof Error ? e.message : "Redo failed");
+        }
+      }
+    },
+
     splitAtPlayhead: async () => {
       const { project, playhead, selection } = useEditorStore.getState();
       if (!project) return;

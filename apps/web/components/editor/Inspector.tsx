@@ -1,11 +1,13 @@
 "use client";
 import * as React from "react";
-import type { Item, Project } from "@lyra/timeline";
+import type { Item, Mask, Project } from "@lyra/timeline";
 import { EFFECT_REGISTRY, listEffects } from "@lyra/timeline";
-import { Plus, Trash2, Wand2 } from "lucide-react";
+import { Plus, Trash2, Wand2, Square, Circle, X } from "lucide-react";
+import { toast } from "sonner";
 import { useEditorStore } from "@/state/editor-store";
 import { useDebouncedOp } from "./useDebouncedOp";
 import { findItemById } from "./timeline-actions";
+import { KeyframeControl } from "./keyframe-control";
 import { ScrubNumber } from "@/components/ui/scrub-number";
 import { Slider } from "@/components/ui/slider";
 import { Dropdown, DropdownItem } from "@/components/ui/dropdown";
@@ -98,19 +100,27 @@ export function Inspector() {
 
       {hasTransform && transform && (
         <Section title="Transform">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="flex items-center gap-1">
             <ScrubNumber
               label="X"
               value={transform.x ?? 0}
               step={1}
               onChange={(v) => updateTransform("x", v)}
+              className="min-w-0 flex-1"
             />
+            <KeyframeControl item={item} property="transform.x" currentValue={transform.x ?? 0} />
+          </div>
+          <div className="flex items-center gap-1">
             <ScrubNumber
               label="Y"
               value={transform.y ?? 0}
               step={1}
               onChange={(v) => updateTransform("y", v)}
+              className="min-w-0 flex-1"
             />
+            <KeyframeControl item={item} property="transform.y" currentValue={transform.y ?? 0} />
+          </div>
+          <div className="flex items-center gap-1">
             <ScrubNumber
               label="S"
               value={transform.scale ?? 1}
@@ -118,21 +128,32 @@ export function Inspector() {
               min={0.01}
               precision={2}
               onChange={(v) => updateTransform("scale", v)}
+              className="min-w-0 flex-1"
             />
+            <KeyframeControl item={item} property="transform.scale" currentValue={transform.scale ?? 1} />
+          </div>
+          <div className="flex items-center gap-1">
             <ScrubNumber
               label="R"
               value={transform.rotation ?? 0}
               step={1}
               onChange={(v) => updateTransform("rotation", v)}
+              className="min-w-0 flex-1"
             />
+            <KeyframeControl item={item} property="transform.rotation" currentValue={transform.rotation ?? 0} />
           </div>
-          <LabeledSlider
-            label="Opacity"
-            value={transform.opacity ?? 1}
-            min={0}
-            max={1}
-            onChange={(v) => updateTransform("opacity", v)}
-          />
+          <div className="flex items-end gap-1">
+            <div className="min-w-0 flex-1">
+              <LabeledSlider
+                label="Opacity"
+                value={transform.opacity ?? 1}
+                min={0}
+                max={1}
+                onChange={(v) => updateTransform("opacity", v)}
+              />
+            </div>
+            <KeyframeControl item={item} property="transform.opacity" currentValue={transform.opacity ?? 1} />
+          </div>
         </Section>
       )}
 
@@ -180,16 +201,49 @@ export function Inspector() {
                 updateProp({ style: { ...item.style, fontSize: v } })
               }
             />
+            <ScrubNumber
+              label="Max"
+              value={item.style.maxWords}
+              step={1}
+              min={0}
+              precision={0}
+              onChange={(v) =>
+                updateProp({ style: { ...item.style, maxWords: Math.round(v) } })
+              }
+            />
             <ColorInput
-              label="Active"
+              label="Text"
+              value={item.style.fill}
+              onChange={(v) =>
+                updateProp({ style: { ...item.style, fill: v } })
+              }
+            />
+            <ColorInput
+              label="Hi"
               value={item.style.activeFill}
               onChange={(v) =>
                 updateProp({ style: { ...item.style, activeFill: v } })
               }
             />
           </div>
+          <PositionPreset item={item} project={project} />
+          <label className="flex items-center gap-2 text-[11px] text-zinc-400">
+            <input
+              type="checkbox"
+              checked={item.style.uppercase}
+              onChange={(e) =>
+                updateProp({
+                  style: { ...item.style, uppercase: e.target.checked },
+                })
+              }
+              className="accent-violet-500"
+            />
+            Uppercase
+          </label>
         </Section>
       )}
+
+      {item.type === "motionGraphic" && <MotionGraphicSection item={item} />}
 
       {(item.type === "video" || item.type === "audio") && (
         <Section title="Audio">
@@ -211,8 +265,340 @@ export function Inspector() {
         </Section>
       )}
 
+      {hasTransform && <MaskSection item={item} />}
+
       <EffectsSection item={item} />
     </aside>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Caption position preset (top / middle / bottom via transform.y)            */
+/* -------------------------------------------------------------------------- */
+
+function PositionPreset({ item, project }: { item: Item; project: Project }) {
+  const runOp = useEditorStore((s) => s.runOp);
+  const y =
+    "transform" in item
+      ? ((item as { transform?: { y?: number } }).transform?.y ?? 0)
+      : 0;
+  const offset = Math.round(project.height * 0.35);
+  const current = y < -offset / 2 ? "top" : y > offset / 2 ? "bottom" : "middle";
+
+  const setPos = (pos: "top" | "middle" | "bottom") => {
+    const ny = pos === "top" ? -offset : pos === "bottom" ? offset : 0;
+    void runOp("setTransform", { itemId: item.id, transform: { y: ny } }).catch(
+      (e) => toast.error(e instanceof Error ? e.message : "Position failed"),
+    );
+  };
+
+  return (
+    <div>
+      <div className="mb-1 text-[11px] text-zinc-500">Position</div>
+      <div className="grid grid-cols-3 gap-1">
+        {(["top", "middle", "bottom"] as const).map((pos) => (
+          <button
+            key={pos}
+            onClick={() => setPos(pos)}
+            className={`rounded border px-1.5 py-1 text-[11px] capitalize transition-colors ${
+              current === pos
+                ? "border-violet-500 bg-violet-500/15 text-violet-300"
+                : "border-zinc-700 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+            }`}
+          >
+            {pos}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Motion graphic props                                                       */
+/* -------------------------------------------------------------------------- */
+
+type MgFieldType = "text" | "number" | "color";
+const MG_FIELDS: Record<
+  string,
+  Array<{ key: string; label: string; type: MgFieldType }>
+> = {
+  lowerThird: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "subtitle", label: "Subtitle", type: "text" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  titleCard: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "subtitle", label: "Subtitle", type: "text" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  statCounter: [
+    { key: "value", label: "Value", type: "number" },
+    { key: "prefix", label: "Prefix", type: "text" },
+    { key: "suffix", label: "Suffix", type: "text" },
+    { key: "label", label: "Label", type: "text" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  calloutBox: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "body", label: "Body", type: "text" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  progressBar: [
+    { key: "label", label: "Label", type: "text" },
+    { key: "value", label: "Value %", type: "number" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+  endCard: [
+    { key: "title", label: "Title", type: "text" },
+    { key: "cta", label: "CTA", type: "text" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
+};
+
+function MotionGraphicSection({
+  item,
+}: {
+  item: Item & { type: "motionGraphic" };
+}) {
+  const project = useEditorStore((s) => s.project);
+  const patchLocal = useEditorStore((s) => s.patchLocal);
+  const debounced = useDebouncedOp();
+
+  const props = (item.props ?? {}) as Record<string, unknown>;
+  const preset = typeof props.preset === "string" ? props.preset : undefined;
+  const fields = preset ? MG_FIELDS[preset] : undefined;
+
+  const update = (key: string, value: unknown) => {
+    if (!project) return;
+    patchLocal(
+      patchLocalItem(project, item.id, (i) => ({
+        ...i,
+        props: { ...(i as { props?: Record<string, unknown> }).props, [key]: value },
+      }) as Item),
+    );
+    debounced(`mg-${item.id}-${key}`, "editItemProperties", {
+      itemId: item.id,
+      patch: { props: { [key]: value } },
+    });
+  };
+
+  return (
+    <Section title={`Graphic${preset ? ` · ${preset}` : ""}`}>
+      {!fields && (
+        <p className="text-[11px] text-zinc-600">
+          {preset ? `Unknown preset "${preset}"` : "Custom code graphic"}
+        </p>
+      )}
+      {fields?.map((f) => {
+        const raw = props[f.key];
+        if (f.type === "number") {
+          return (
+            <ScrubNumber
+              key={f.key}
+              label={f.label}
+              value={typeof raw === "number" ? raw : 0}
+              step={1}
+              onChange={(v) => update(f.key, v)}
+            />
+          );
+        }
+        if (f.type === "color") {
+          return (
+            <ColorInput
+              key={f.key}
+              label={f.label}
+              value={typeof raw === "string" ? raw : "#8b5cf6"}
+              onChange={(v) => update(f.key, v)}
+            />
+          );
+        }
+        return (
+          <label key={f.key} className="flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">{f.label}</span>
+            <input
+              value={typeof raw === "string" ? raw : ""}
+              onChange={(e) => update(f.key, e.target.value)}
+              className="h-7 w-full rounded border border-zinc-700 bg-zinc-950 px-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+            />
+          </label>
+        );
+      })}
+    </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Mask                                                                       */
+/* -------------------------------------------------------------------------- */
+
+function maskBounds(points?: Array<{ x: number; y: number }>): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  if (!points || points.length < 2) return { x: 0, y: 0, w: 1, h: 1 };
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+function MaskSection({ item }: { item: Item }) {
+  const project = useEditorStore((s) => s.project);
+  const runOp = useEditorStore((s) => s.runOp);
+  const patchLocal = useEditorStore((s) => s.patchLocal);
+  const debounced = useDebouncedOp();
+
+  const mask = item.mask;
+
+  const addMask = (shape: "rect" | "ellipse") => {
+    void runOp("setMask", {
+      itemId: item.id,
+      mask: {
+        shape,
+        points: [
+          { x: 0.1, y: 0.1 },
+          { x: 0.9, y: 0.9 },
+        ],
+        feather: 0,
+        inverted: false,
+        keyframes: [],
+      },
+    }).catch((e) =>
+      toast.error(e instanceof Error ? e.message : "Add mask failed"),
+    );
+  };
+
+  const apply = (next: Mask) => {
+    if (!project) return;
+    patchLocal(
+      patchLocalItem(project, item.id, (i) => ({ ...i, mask: next }) as Item),
+    );
+    debounced(`mask-${item.id}`, "setMask", { itemId: item.id, mask: next });
+  };
+
+  const remove = () => {
+    void runOp("removeMask", { itemId: item.id }).catch((e) =>
+      toast.error(e instanceof Error ? e.message : "Remove mask failed"),
+    );
+  };
+
+  if (!mask) {
+    return (
+      <Section title="Mask">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => addMask("rect")}
+            className="flex items-center justify-center gap-1.5 rounded-md border border-dashed border-zinc-700 py-1.5 text-xs text-zinc-400 hover:border-violet-500 hover:text-zinc-200"
+          >
+            <Square className="h-3.5 w-3.5" /> Rect
+          </button>
+          <button
+            onClick={() => addMask("ellipse")}
+            className="flex items-center justify-center gap-1.5 rounded-md border border-dashed border-zinc-700 py-1.5 text-xs text-zinc-400 hover:border-violet-500 hover:text-zinc-200"
+          >
+            <Circle className="h-3.5 w-3.5" /> Ellipse
+          </button>
+        </div>
+      </Section>
+    );
+  }
+
+  const b = maskBounds(mask.points);
+  const setBounds = (patch: Partial<{ x: number; y: number; w: number; h: number }>) => {
+    const nb = { ...b, ...patch };
+    const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+    const x = clamp01(nb.x);
+    const y = clamp01(nb.y);
+    const w = Math.min(1 - x, Math.max(0.01, nb.w));
+    const h = Math.min(1 - y, Math.max(0.01, nb.h));
+    apply({
+      ...mask,
+      points: [
+        { x, y },
+        { x: x + w, y: y + h },
+      ],
+    });
+  };
+
+  return (
+    <Section title="Mask">
+      <div className="flex items-center justify-between">
+        <span className="text-xs capitalize text-zinc-300">{mask.shape}</span>
+        <button
+          onClick={remove}
+          className="flex items-center gap-1 text-[11px] text-zinc-500 hover:text-red-400"
+        >
+          <X className="h-3 w-3" /> Remove
+        </button>
+      </div>
+      {mask.shape !== "path" && (
+        <div className="grid grid-cols-2 gap-2">
+          <ScrubNumber
+            label="X"
+            value={b.x}
+            step={0.005}
+            min={0}
+            max={1}
+            precision={3}
+            onChange={(v) => setBounds({ x: v })}
+          />
+          <ScrubNumber
+            label="Y"
+            value={b.y}
+            step={0.005}
+            min={0}
+            max={1}
+            precision={3}
+            onChange={(v) => setBounds({ y: v })}
+          />
+          <ScrubNumber
+            label="W"
+            value={b.w}
+            step={0.005}
+            min={0.01}
+            max={1}
+            precision={3}
+            onChange={(v) => setBounds({ w: v })}
+          />
+          <ScrubNumber
+            label="H"
+            value={b.h}
+            step={0.005}
+            min={0.01}
+            max={1}
+            precision={3}
+            onChange={(v) => setBounds({ h: v })}
+          />
+        </div>
+      )}
+      {mask.shape === "path" && (
+        <p className="text-[11px] text-zinc-600">
+          Path mask ({mask.points?.length ?? 0} points) — edit points via Claude.
+        </p>
+      )}
+      <LabeledSlider
+        label="Feather (px)"
+        value={mask.feather}
+        min={0}
+        max={100}
+        step={1}
+        onChange={(v) => apply({ ...mask, feather: v })}
+      />
+      <label className="flex items-center gap-2 text-[11px] text-zinc-400">
+        <input
+          type="checkbox"
+          checked={mask.inverted}
+          onChange={(e) => apply({ ...mask, inverted: e.target.checked })}
+          className="accent-violet-500"
+        />
+        Invert
+      </label>
+    </Section>
   );
 }
 

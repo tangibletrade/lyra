@@ -2,7 +2,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Plus, Trash2, Loader2, PlugZap } from "lucide-react";
+import { Film, Plus, Trash2, Loader2, PlugZap, Pencil, Copy } from "lucide-react";
 import { toast } from "sonner";
 import { engine, type ProjectSummary } from "@/lib/engine-client";
 import { formatDuration, timeAgo } from "@/lib/format";
@@ -30,6 +30,22 @@ export default function HomePage() {
     mutationFn: (id: string) => engine.deleteProject(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
     onError: () => toast.error("Delete failed"),
+  });
+
+  const rename = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) =>
+      engine.renameProject(id, name),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
+    onError: () => toast.error("Rename failed"),
+  });
+
+  const duplicate = useMutation({
+    mutationFn: (id: string) => engine.duplicateProject(id),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      toast.success(`Duplicated as "${res.project.name}" (timeline only — assets are not copied)`);
+    },
+    onError: () => toast.error("Duplicate failed"),
   });
 
   return (
@@ -95,6 +111,8 @@ export default function HomePage() {
               project={p}
               onOpen={() => router.push(`/project/${p.id}`)}
               onDelete={() => del.mutate(p.id)}
+              onRename={(name) => rename.mutate({ id: p.id, name })}
+              onDuplicate={() => duplicate.mutate(p.id)}
             />
           ))}
         </div>
@@ -107,11 +125,24 @@ function ProjectCard({
   project,
   onOpen,
   onDelete,
+  onRename,
+  onDuplicate,
 }: {
   project: ProjectSummary;
   onOpen: () => void;
   onDelete: () => void;
+  onRename: (name: string) => void;
+  onDuplicate: () => void;
 }) {
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(project.name);
+
+  const commit = () => {
+    setEditing(false);
+    const name = draft.trim();
+    if (name && name !== project.name) onRename(name);
+  };
+
   return (
     <div
       className="group relative cursor-pointer overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/60 transition-colors hover:border-zinc-700"
@@ -121,25 +152,69 @@ function ProjectCard({
         <Film className="h-8 w-8 text-zinc-700" />
       </div>
       <div className="flex items-center justify-between p-3">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-zinc-100">
-            {project.name}
-          </div>
+        <div className="min-w-0 flex-1">
+          {editing ? (
+            <input
+              autoFocus
+              value={draft}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commit}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                if (e.key === "Escape") {
+                  setDraft(project.name);
+                  setEditing(false);
+                }
+              }}
+              className="h-6 w-full rounded border border-violet-500 bg-zinc-950 px-1.5 text-sm text-zinc-100 outline-none"
+            />
+          ) : (
+            <div className="truncate text-sm font-medium text-zinc-100">
+              {project.name}
+            </div>
+          )}
           <div className="mt-0.5 text-xs text-zinc-500">
             {project.width}×{project.height} · {formatDuration(project.duration)}
             {project.updatedAt ? ` · ${timeAgo(project.updatedAt)}` : ""}
           </div>
         </div>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
-          className="rounded p-1.5 text-zinc-500 opacity-0 transition hover:bg-red-600/20 hover:text-red-400 group-hover:opacity-100"
-          aria-label="Delete project"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
+        <div className="flex shrink-0 items-center">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setDraft(project.name);
+              setEditing(true);
+            }}
+            className="rounded p-1.5 text-zinc-500 opacity-0 transition hover:bg-zinc-700/60 hover:text-zinc-200 group-hover:opacity-100"
+            aria-label="Rename project"
+            title="Rename"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onDuplicate();
+            }}
+            className="rounded p-1.5 text-zinc-500 opacity-0 transition hover:bg-zinc-700/60 hover:text-zinc-200 group-hover:opacity-100"
+            aria-label="Duplicate project"
+            title="Duplicate (timeline only — assets are not copied)"
+          >
+            <Copy className="h-4 w-4" />
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            className="rounded p-1.5 text-zinc-500 opacity-0 transition hover:bg-red-600/20 hover:text-red-400 group-hover:opacity-100"
+            aria-label="Delete project"
+            title="Delete"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </div>
   );
