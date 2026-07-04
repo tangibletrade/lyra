@@ -84,6 +84,28 @@ export interface ProjectResponse {
   assets: EngineAsset[];
 }
 
+/** Checkpoint metadata (Wave 7F) — the doc itself never leaves the engine. */
+export interface CheckpointMeta {
+  id: string;
+  projectId: string;
+  version: number;
+  name: string;
+  auto: boolean;
+  createdAt: number;
+}
+
+/** One row of the merged history feed (op_log + checkpoint markers). */
+export type HistoryEntry =
+  | { type: "op"; op: string; version: number; at: number }
+  | {
+      type: "checkpoint";
+      id: string;
+      name: string;
+      auto: boolean;
+      version: number;
+      at: number;
+    };
+
 export interface OpResponse {
   project: Project;
   version: number;
@@ -182,6 +204,36 @@ export const engine = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+
+  /* ------------------------- checkpoints / history ------------------------ */
+
+  listCheckpoints: (id: string) =>
+    req<{ checkpoints: CheckpointMeta[] }>(
+      `/api/projects/${encodeURIComponent(id)}/checkpoints`,
+    ),
+
+  saveCheckpoint: (id: string, name?: string) =>
+    req<{ checkpoint: CheckpointMeta }>(
+      `/api/projects/${encodeURIComponent(id)}/checkpoints`,
+      { method: "POST", body: JSON.stringify(name ? { name } : {}) },
+    ),
+
+  restoreCheckpoint: (id: string, checkpointId: string) =>
+    req<OpResponse & { preRestoreCheckpoint: CheckpointMeta }>(
+      `/api/projects/${encodeURIComponent(id)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  deleteCheckpoint: (id: string, checkpointId: string) =>
+    req<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(id)}/checkpoints/${encodeURIComponent(checkpointId)}`,
+      { method: "DELETE" },
+    ),
+
+  getHistory: (id: string) =>
+    req<{ entries: HistoryEntry[] }>(
+      `/api/projects/${encodeURIComponent(id)}/history`,
+    ),
 
   postOp: (id: string, op: string, args: Record<string, unknown>) =>
     req<OpResponse>(`/api/projects/${encodeURIComponent(id)}/ops`, {

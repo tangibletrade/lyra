@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import {
   STYLE_PRESETS,
@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Dropdown, DropdownItem } from "@/components/ui/dropdown";
 import { ExportDialog } from "./ExportDialog";
+import { HistoryDrawer, useCheckpointShortcut } from "./HistoryDrawer";
+import { useChatStore } from "../chat/chat-store";
 import { cn } from "@/lib/utils";
 
 const STATUS_COLOR: Record<string, string> = {
@@ -41,7 +43,11 @@ export function TopBar() {
   const [exportOpen, setExportOpen] = React.useState(false);
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [historyOpen, setHistoryOpen] = React.useState(false);
   const [now, setNow] = React.useState(0);
+
+  // Ctrl+S / Cmd+S → save a manual checkpoint ("Saved ✓" toast).
+  useCheckpointShortcut();
 
   React.useEffect(() => {
     const tick = () => setNow(Date.now());
@@ -147,8 +153,18 @@ export function TopBar() {
             className={`h-2 w-2 rounded-full ${STATUS_COLOR[wsStatus] ?? "bg-zinc-500"}`}
             title={`Engine: ${wsStatus}`}
           />
-          {pending > 0 ? "saving…" : wsStatus === "open" ? "live" : wsStatus}
+          {pending > 0 ? "Saving…" : wsStatus === "open" ? "All changes saved" : wsStatus}
         </div>
+        <ChatToggleButton />
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setHistoryOpen((v) => !v)}
+          title="History & checkpoints (Ctrl+S saves)"
+          aria-label="History"
+        >
+          <History className="h-4 w-4" />
+        </Button>
         <Button variant="ghost" size="sm" onClick={() => setConnectOpen(true)}>
           <Plug className="h-3.5 w-3.5" /> Connect Claude
         </Button>
@@ -158,6 +174,7 @@ export function TopBar() {
       </div>
 
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
+      <HistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <ConnectClaudeDialog
         open={connectOpen}
         onClose={() => setConnectOpen(false)}
@@ -167,6 +184,23 @@ export function TopBar() {
         onClose={() => setPickerOpen(false)}
       />
     </header>
+  );
+}
+
+/** Chat drawer toggle (Wave 7). Highlights violet when the drawer is open. */
+function ChatToggleButton() {
+  const open = useChatStore((s) => s.open);
+  const toggle = useChatStore((s) => s.toggle);
+  return (
+    <Button
+      variant={open ? "outline" : "ghost"}
+      size="icon"
+      onClick={toggle}
+      title="AI Copilot (C)"
+      aria-label="AI Copilot"
+    >
+      <MessageSquare className={cn("h-4 w-4", open && "text-violet-300")} />
+    </Button>
   );
 }
 

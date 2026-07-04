@@ -7,6 +7,7 @@ import {
 import { applyOp, isKnownOp } from "../ops-registry.js";
 import { broadcast } from "../ws.js";
 import { pushUndoSnapshot } from "./history.js";
+import { maybeAutoCheckpoint } from "./checkpoints.js";
 
 /**
  * Shared timeline-mutation service.
@@ -94,6 +95,11 @@ export async function applyOps(
     }
     throw err;
   }
+
+  // Wave 7F auto-checkpoint policy: durably snapshot the PRE-mutation doc
+  // before this mutation lands (every 20 ops, or 5-min-stale with ops since).
+  // Never throws — a checkpoint failure must not block the edit.
+  await maybeAutoCheckpoint(id, row.project, row.version);
 
   // Snapshot the pre-mutation doc for server-side undo (clears redo stack).
   pushUndoSnapshot(id, row.project);

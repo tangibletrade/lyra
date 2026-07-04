@@ -23,6 +23,15 @@ import {
   undoProject,
   redoProject,
 } from "../services/history.js";
+import {
+  listCheckpoints,
+  createCheckpoint,
+  restoreCheckpoint,
+  deleteCheckpoint,
+  deleteProjectCheckpoints,
+  getHistory,
+  CheckpointError,
+} from "../services/checkpoints.js";
 import { broadcast } from "../ws.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { nanoid } from "nanoid";
@@ -146,6 +155,7 @@ projectsRoute.delete("/:id", async (c) => {
   if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
   await deleteProject(id);
   clearHistory(id);
+  await deleteProjectCheckpoints(id).catch(() => {});
   // Also remove the project's on-disk media (originals/proxies/thumbs/etc.)
   // so deleting a project doesn't leak files under data/media/<projectId>/.
   await rm(resolve(MEDIA_DIR, id), { recursive: true, force: true }).catch(
@@ -226,6 +236,81 @@ projectsRoute.post("/:id/redo", async (c) => {
     return c.json({ error: { code: "NOTHING_TO_REDO", message: "Nothing to redo" } }, 409);
   }
   return c.json({ project: res.project, version: res.version });
+});
+
+/* --------------------------- checkpoints / history ------------------------- */
+
+/** List checkpoints (metadata only — docs never leave the engine here). */
+projectsRoute.get("/:id/checkpoints", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const checkpoints = await listCheckpoints(id);
+  return c.json({ checkpoints });
+});
+
+/** Manual save: POST {name?} → new checkpoint of the current doc. */
+projectsRoute.post("/:id/checkpoints", async (c) => {
+  const id = c.req.param("id");
+  let body: { name?: unknown } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+  const name = typeof body.name === "string" ? body.name : undefined;
+  const checkpoint = await createCheckpoint(id, name);
+  if (!checkpoint) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
+  return c.json({ checkpoint }, 201);
+});
+
+/**
+ * Restore a checkpoint. The current state is auto-checkpointed first ("Before
+ * restore"), then the doc is replaced, version bumped, and WS fires.
+ */
+projectsRoute.post("/:id/checkpoints/:chkId/restore", async (c) => {
+  const id = c.req.param("id");
+  const chkId = c.req.param("chkId");
+  try {
+    const res = await restoreCheckpoint(id, chkId, { kind: "ui" });
+    return c.json({
+      project: res.project,
+      version: res.version,
+      preRestoreCheckpoint: res.preRestoreCheckpoint,
+    });
+  } catch (err) {
+    if (err instanceof CheckpointError) {
+      return c.json(
+        { error: { code: err.code, message: err.message } },
+        err.httpStatus as 404,
+      );
+    }
+    throw err;
+  }
+});
+
+projectsRoute.delete("/:id/checkpoints/:chkId", async (c) => {
+  const id = c.req.param("id");
+  const chkId = c.req.param("chkId");
+  const ok = await deleteCheckpoint(id, chkId);
+  if (!ok) {
+    return c.json(
+      { error: { code: "CHECKPOINT_NOT_FOUND", message: `Checkpoint not found: ${chkId}` } },
+      404,
+    );
+  }
+  return c.json({ ok: true });
+});
+
+/** Recent op_log entries merged with checkpoint markers, newest first (≤100). */
+projectsRoute.get("/:id/history", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const entries = await getHistory(id);
+  return c.json({ entries });
 });
 
 /* --------------------------------- ops ------------------------------------ */
