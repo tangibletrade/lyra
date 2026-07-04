@@ -5,14 +5,17 @@ import type { AssetKind } from "@lyra/timeline";
 import {
   getProject,
   insertAsset,
+  updateAsset,
   listAssets,
   getAsset,
   deleteAsset,
   nextAssetId,
   type AssetMeta,
 } from "../db/repo.js";
+import { broadcast } from "../ws.js";
 import { toAssetJson } from "./asset-json.js";
 import { enqueueProcessing } from "./process.js";
+import { enqueueRemoveBackground } from "../ai/remove-bg.js";
 import { MEDIA_DIR } from "../paths.js";
 
 /**
@@ -128,6 +131,63 @@ assetsRoute.post("/:id/assets", async (c) => {
   }
 
   return c.json(created.map(toAssetJson));
+});
+
+/* --------------------------- mark reference ------------------------------ */
+
+/**
+ * Toggle an asset's `isReference` flag (Wave 5). Reference assets guide the
+ * AI's style and are hidden from the Footage tab. Broadcasts asset:update.
+ */
+assetsRoute.patch("/:id/assets/:assetId", async (c) => {
+  const projectId = c.req.param("id");
+  const assetId = c.req.param("assetId");
+  const asset = await getAsset(projectId, assetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  let body: { isReference?: unknown } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+  if (typeof body.isReference === "boolean") {
+    asset.isReference = body.isReference;
+  }
+  await updateAsset(asset);
+  broadcast(projectId, {
+    type: "asset:update",
+    projectId,
+    asset: toAssetJson(asset),
+  });
+  return c.json({ asset: toAssetJson(asset) });
+});
+
+/* --------------------------- remove background --------------------------- */
+
+/**
+ * Remove the background from an image asset (Wave 5). Runs the RMBG matting
+ * model on the AI queue and creates a NEW transparent-PNG image asset
+ * (`<orig>-nobg.png`). Responds with the created asset; its processing (thumb
+ * etc.) continues async and readiness arrives via WS `asset:update`.
+ */
+assetsRoute.post("/:id/assets/:assetId/remove-background", async (c) => {
+  const projectId = c.req.param("id");
+  const assetId = c.req.param("assetId");
+  const asset = await getAsset(projectId, assetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  if (asset.kind !== "image") {
+    return c.json(
+      { error: { code: "UNSUPPORTED", message: "Background removal supports images only" } },
+      422,
+    );
+  }
+  try {
+    const { newAsset } = await enqueueRemoveBackground(projectId, assetId);
+    return c.json({ asset: toAssetJson(newAsset) }, 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: { code: "REMOVE_BG_FAILED", message } }, 500);
+  }
 });
 
 /* -------------------------------- delete --------------------------------- */

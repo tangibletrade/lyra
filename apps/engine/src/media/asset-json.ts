@@ -28,6 +28,10 @@ export interface AssetJson {
   analysis?: Record<string, string>;
   /** Short summary of the transcript (first ~200 chars) for quick scanning. */
   transcriptSummary?: string;
+  /** Wave 5: style/inspiration reference flag. */
+  isReference?: boolean;
+  /** Wave 5: derived transparent PNG URL after background removal. */
+  backgroundRemoved?: { url: string };
   error?: string;
   createdAt: number;
 }
@@ -62,6 +66,8 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     language: a.language,
     analysis: a.analysis,
     transcriptSummary: transcriptSummary(a.transcript),
+    isReference: a.isReference,
+    backgroundRemoved: a.backgroundRemoved,
     error: a.error,
     createdAt: a.createdAt,
   };

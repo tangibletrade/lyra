@@ -7,24 +7,24 @@ import { toast } from "sonner";
 import { engine, type ProjectSummary } from "@/lib/engine-client";
 import { formatDuration, timeAgo } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { NewProjectWizard } from "@/components/NewProjectWizard";
 
 export default function HomePage() {
   const router = useRouter();
   const qc = useQueryClient();
+  const [wizardOpen, setWizardOpen] = React.useState(false);
 
   const projects = useQuery({
     queryKey: ["projects"],
     queryFn: engine.listProjects,
   });
 
-  const create = useMutation({
-    mutationFn: () => engine.createProject({ name: "Untitled project" }),
-    onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ["projects"] });
-      router.push(`/project/${res.project.id}`);
-    },
-    onError: () => toast.error("Could not create project — is the engine running?"),
-  });
+  const openWizard = () => setWizardOpen(true);
+  const onCreated = (projectId: string) => {
+    setWizardOpen(false);
+    qc.invalidateQueries({ queryKey: ["projects"] });
+    router.push(`/project/${projectId}`);
+  };
 
   const del = useMutation({
     mutationFn: (id: string) => engine.deleteProject(id),
@@ -60,19 +60,17 @@ export default function HomePage() {
             <p className="text-sm text-zinc-500">Self-hosted AI video editor</p>
           </div>
         </div>
-        <Button
-          variant="primary"
-          onClick={() => create.mutate()}
-          disabled={create.isPending}
-        >
-          {create.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Plus className="h-4 w-4" />
-          )}
+        <Button variant="primary" onClick={openWizard}>
+          <Plus className="h-4 w-4" />
           New project
         </Button>
       </header>
+
+      <NewProjectWizard
+        open={wizardOpen}
+        onClose={() => setWizardOpen(false)}
+        onCreated={onCreated}
+      />
 
       {projects.isLoading && (
         <div className="flex items-center gap-2 text-zinc-500">
@@ -97,7 +95,7 @@ export default function HomePage() {
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-zinc-800 py-20 text-center">
           <Film className="h-8 w-8 text-zinc-700" />
           <p className="text-zinc-400">No projects yet</p>
-          <Button variant="primary" onClick={() => create.mutate()}>
+          <Button variant="primary" onClick={openWizard}>
             <Plus className="h-4 w-4" /> Create your first project
           </Button>
         </div>

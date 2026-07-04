@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { emptyProject, Project } from "@lyra/timeline";
+import {
+  emptyProject,
+  Project,
+  getStylePreset,
+  getTemplatePreset,
+} from "@lyra/timeline";
 import {
   createProject,
   getProject,
@@ -9,6 +14,8 @@ import {
   listAssets,
   saveProject,
 } from "../db/repo.js";
+import { semanticSearch } from "../ai/search.js";
+import { buildReferenceReport } from "../ai/reference.js";
 import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
 import {
   pushUndoSnapshot,
@@ -42,6 +49,10 @@ projectsRoute.post("/", async (c) => {
     width?: number;
     height?: number;
     fps?: number;
+    /** Optional template preset name → seeds canvas (width/height/fps). */
+    template?: string;
+    /** Optional style preset name → seeds project.style. */
+    styleName?: string;
   } = {};
   try {
     body = (await c.req.json()) ?? {};
@@ -50,11 +61,29 @@ projectsRoute.post("/", async (c) => {
   }
   const id = `proj_${nanoid(10)}`;
   const base = emptyProject(id, body.name ?? "Untitled");
+
+  // A named template seeds the canvas; explicit width/height/fps override it.
+  const tmpl = body.template ? getTemplatePreset(body.template) : undefined;
+  const canvas = tmpl?.canvas;
+
+  // A named style preset seeds project.style (minus the description field).
+  let style: Project["style"];
+  if (body.styleName) {
+    const s = getStylePreset(body.styleName);
+    if (s) {
+      const { description: _d, ...rest } = s;
+      void _d;
+      style = rest;
+    }
+  }
+
   const project = Project.parse({
     ...base,
-    width: body.width ?? base.width,
-    height: body.height ?? base.height,
-    fps: body.fps ?? base.fps,
+    width: body.width ?? canvas?.width ?? base.width,
+    height: body.height ?? canvas?.height ?? base.height,
+    fps: body.fps ?? canvas?.fps ?? base.fps,
+    ...(tmpl ? { template: tmpl.name } : {}),
+    ...(style ? { style } : {}),
   });
   await createProject(project);
   return c.json({ project }, 201);
@@ -68,6 +97,47 @@ projectsRoute.get("/:id", async (c) => {
   if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
   const assets = (await listAssets(id)).map(toAssetJson);
   return c.json({ project: row.project, version: row.version, assets });
+});
+
+/* ------------------------------ search ------------------------------------ */
+
+/**
+ * Semantic footage search (same path the `searchProjectAssets` MCP tool uses).
+ * Powers the AssetPanel search box. `q` is the query; optional `limit`.
+ */
+projectsRoute.get("/:id/search", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const q = (c.req.query("q") ?? "").trim();
+  if (!q) return c.json({ query: "", mode: "semantic", results: [], count: 0 });
+  const limitRaw = Number(c.req.query("limit"));
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 50) : 12;
+  const assets = await listAssets(id);
+  const { results, mode } = await semanticSearch(q, assets, limit);
+  return c.json({ query: q, mode, results, count: results.length });
+});
+
+/* ------------------------ reference style report -------------------------- */
+
+/**
+ * Reference-video style report passthrough for the Reference tab. Reports on
+ * the project's reference asset (or the `assetId` query param if given).
+ */
+projectsRoute.get("/:id/reference-report", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const targetId =
+    c.req.query("assetId") ??
+    (row.project as { referenceAssetId?: string }).referenceAssetId;
+  if (!targetId) {
+    return c.json({ error: { code: "NO_REFERENCE", message: "No reference set" } }, 404);
+  }
+  const assets = await listAssets(id);
+  const asset = assets.find((a) => a.id === targetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  return c.json(buildReferenceReport(asset));
 });
 
 projectsRoute.delete("/:id", async (c) => {
@@ -106,7 +176,14 @@ projectsRoute.patch("/:id", async (c) => {
   const version = row.version + 1;
   const project = { ...row.project, name, version };
   await saveProject(project);
-  broadcast(id, { type: "project:update", projectId: id, version, project });
+  broadcast(id, {
+    type: "project:update",
+    projectId: id,
+    version,
+    project,
+    source: { kind: "ui" },
+    ops: [{ op: "renameProject", itemIds: [] }],
+  });
   return c.json({ project, version });
 });
 
@@ -133,7 +210,7 @@ projectsRoute.post("/:id/undo", async (c) => {
   const id = c.req.param("id");
   const row = await getProject(id);
   if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
-  const res = await undoProject(id);
+  const res = await undoProject(id, { kind: "ui" });
   if (!res) {
     return c.json({ error: { code: "NOTHING_TO_UNDO", message: "Nothing to undo" } }, 409);
   }
@@ -144,7 +221,7 @@ projectsRoute.post("/:id/redo", async (c) => {
   const id = c.req.param("id");
   const row = await getProject(id);
   if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
-  const res = await redoProject(id);
+  const res = await redoProject(id, { kind: "ui" });
   if (!res) {
     return c.json({ error: { code: "NOTHING_TO_REDO", message: "Nothing to redo" } }, 409);
   }
@@ -159,7 +236,9 @@ projectsRoute.post("/:id/redo", async (c) => {
  */
 async function runOps(c: Context, id: string, specs: OpSpec[]) {
   try {
-    const { project, version } = await applyOps(id, specs);
+    const { project, version } = await applyOps(id, specs, {
+      source: { kind: "ui" },
+    });
     return c.json({ project, version });
   } catch (err) {
     if (err instanceof ApplyOpsError) {

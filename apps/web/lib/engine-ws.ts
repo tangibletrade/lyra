@@ -10,8 +10,25 @@ import type { EngineAsset } from "./engine-client";
 
 export type WsStatus = "connecting" | "open" | "closed";
 
+export interface PresenceSource {
+  kind: "ui" | "mcp" | "chat";
+  label?: string;
+}
+
+export interface PresenceOp {
+  op: string;
+  itemIds: string[];
+}
+
+export interface ProjectUpdateMessage {
+  version: number;
+  project: Project;
+  source?: PresenceSource;
+  ops?: PresenceOp[];
+}
+
 export interface WsHandlers {
-  onProjectUpdate?: (msg: { version: number; project: Project }) => void;
+  onProjectUpdate?: (msg: ProjectUpdateMessage) => void;
   onAssetUpdate?: (msg: { asset: EngineAsset }) => void;
   onExportProgress?: (msg: {
     jobId: string;
@@ -69,6 +86,8 @@ export class EngineWs {
           this.handlers.onProjectUpdate?.({
             version: msg.version as number,
             project: msg.project as Project,
+            source: msg.source as PresenceSource | undefined,
+            ops: msg.ops as PresenceOp[] | undefined,
           });
           break;
         case "asset:update":

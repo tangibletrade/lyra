@@ -36,8 +36,46 @@ export interface EngineAsset {
   stripUrl?: string;
   waveformUrl?: string;
   transcript?: unknown;
+  transcriptSummary?: string;
   tags?: string[];
+  analysis?: Record<string, string>;
+  /** Wave 5: marks a style/inspiration reference (hidden from Footage tab). */
+  isReference?: boolean;
+  /** Wave 5: derived transparent PNG URL after background removal. */
+  backgroundRemoved?: { url: string };
   createdAt?: string | number;
+}
+
+/** A footage-search result (semantic or substring). */
+export interface SearchResult {
+  assetId: string;
+  filename: string;
+  kind: string;
+  score: number;
+  matchType: "visual" | "transcript" | "substring";
+  timestamp?: number;
+  snippet?: string;
+  thumbUrl?: string;
+}
+
+/** Built-in template/style presets from browseTemplatesAndStyles. */
+export interface TemplatePreset {
+  name: string;
+  description: string;
+  canvas: { width: number; height: number; fps: number };
+}
+export interface StylePreset {
+  name: string;
+  description: string;
+  headingFont: string;
+  bodyFont: string;
+  colors: {
+    background: string;
+    text: string;
+    accent: string;
+    captionHighlight: string;
+  };
+  captionTemplate?: string;
 }
 
 export interface ProjectResponse {
@@ -105,6 +143,8 @@ export const engine = {
     width?: number;
     height?: number;
     fps?: number;
+    template?: string;
+    styleName?: string;
   }) =>
     req<{ project: Project }>("/api/projects", {
       method: "POST",
@@ -171,6 +211,47 @@ export const engine = {
     req<{ ok: boolean }>(
       `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}`,
       { method: "DELETE" },
+    ),
+
+  /** Semantic footage search (GET /search?q=). */
+  search: (id: string, q: string, limit = 12) =>
+    req<{
+      query: string;
+      mode: "semantic" | "substring";
+      results: SearchResult[];
+      count: number;
+    }>(
+      `/api/projects/${encodeURIComponent(id)}/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    ),
+
+  /** Toggle an asset's isReference flag. */
+  setAssetReference: (id: string, assetId: string, isReference: boolean) =>
+    req<{ asset: EngineAsset }>(
+      `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}`,
+      { method: "PATCH", body: JSON.stringify({ isReference }) },
+    ),
+
+  /** Remove the background from an image asset → new transparent-PNG asset. */
+  removeBackground: (id: string, assetId: string) =>
+    req<{ asset: EngineAsset }>(
+      `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/remove-background`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  /** Reference-video style report. */
+  referenceReport: (id: string, assetId?: string) =>
+    req<{
+      assetId: string;
+      filename: string;
+      duration?: number;
+      shotCount: number;
+      avgShotLength?: number;
+      pace: string;
+      tags: string[];
+      transcriptGist?: string;
+      report: string;
+    }>(
+      `/api/projects/${encodeURIComponent(id)}/reference-report${assetId ? `?assetId=${encodeURIComponent(assetId)}` : ""}`,
     ),
 
   exportProject: (

@@ -60,6 +60,10 @@ export interface AssetMeta {
   }>;
   /** Detected transcript language (whisper). */
   language?: string;
+  /** Wave 5: marks a style/inspiration reference (excluded from Footage tab). */
+  isReference?: boolean;
+  /** Wave 5: derived transparent PNG URL after background removal. */
+  backgroundRemoved?: { url: string };
   /**
    * Per-stage AI analysis status, surfaced to the UI/agents. Each stage is one
    * of "pending" | "done" | "failed" | "skipped".

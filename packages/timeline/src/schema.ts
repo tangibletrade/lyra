@@ -145,6 +145,26 @@ export const ItemType = z.enum([
 ]);
 export type ItemType = z.infer<typeof ItemType>;
 
+/**
+ * CSS `mix-blend-mode` value applied to a visual item's wrapper by the
+ * compositions renderer. "normal" is the implicit default (field omitted).
+ */
+export const BlendMode = z.enum([
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "color-dodge",
+  "difference",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+]);
+export type BlendMode = z.infer<typeof BlendMode>;
+
 const itemBaseShape = {
   id: z.string().min(1),
   type: ItemType,
@@ -157,6 +177,8 @@ const itemBaseShape = {
   effects: z.array(Effect).default([]),
   keyframes: z.array(Keyframe).default([]),
   mask: Mask.optional(),
+  /** CSS mix-blend-mode for this item's wrapper (visual items). */
+  blendMode: BlendMode.optional(),
 };
 
 /* -------------------------------------------------------------------------- */
@@ -376,8 +398,58 @@ export const Asset = z.object({
   sceneCuts: z.array(z.number()).optional(),
   clipEmbeddings: z.unknown().optional(),
   status: AssetStatus.default("processing"),
+  /**
+   * True when this asset is a style/inspiration reference — it guides the AI's
+   * style but never appears on the timeline and is hidden from the Footage tab.
+   */
+  isReference: z.boolean().optional(),
+  /**
+   * When background removal has run on an image asset, points at the derived
+   * transparent PNG. (v1 also creates a separate `<orig>-nobg.png` image asset;
+   * this field records the URL on the source asset for UI affordances.)
+   */
+  backgroundRemoved: z.object({ url: z.string() }).optional(),
 });
 export type Asset = z.infer<typeof Asset>;
+
+/* -------------------------------------------------------------------------- */
+/* Project style & template                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A project-wide visual style. Fonts are CSS font stacks (web-safe — no font
+ * loading). Compositions fall back to these when an item does not specify its
+ * own font/color, so applying a style restyles the whole project at once.
+ */
+export const ProjectStyle = z.object({
+  /** Preset name, or "custom". */
+  name: z.string().min(1),
+  /** CSS font stack for titles (fontSize >= 64). */
+  headingFont: z.string().min(1),
+  /** CSS font stack for body/caption text. */
+  bodyFont: z.string().min(1),
+  colors: z.object({
+    background: z.string(),
+    text: z.string(),
+    accent: z.string(),
+    captionHighlight: z.string(),
+  }),
+  /** Default caption template name (from caption-templates). */
+  captionTemplate: z.string().optional(),
+});
+export type ProjectStyle = z.infer<typeof ProjectStyle>;
+
+/** A canvas/format preset an agent or the setup wizard can apply. */
+export const ProjectTemplate = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  canvas: z.object({
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    fps: z.number().positive(),
+  }),
+});
+export type ProjectTemplate = z.infer<typeof ProjectTemplate>;
 
 /* -------------------------------------------------------------------------- */
 /* Project                                                                    */
@@ -400,6 +472,13 @@ export const Project = z.object({
    * not timeline content.
    */
   referenceAssetId: z.string().optional(),
+  /**
+   * Optional project-wide visual style (fonts/colors/caption default) that
+   * compositions apply as fallbacks. Set via the setup wizard or setProjectStyle.
+   */
+  style: ProjectStyle.optional(),
+  /** Name of the template the project was created from (informational badge). */
+  template: z.string().optional(),
   /** Monotonic version, bumped by the engine on each op. */
   version: z.number().int().nonnegative().default(0),
 });

@@ -1,8 +1,13 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import {
+  STYLE_PRESETS,
+  TEMPLATE_PRESETS,
+  type StylePreset,
+} from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
 import { engine } from "@/lib/engine-client";
 import { ENGINE_URL } from "@/lib/config";
@@ -10,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Dropdown, DropdownItem } from "@/components/ui/dropdown";
 import { ExportDialog } from "./ExportDialog";
+import { cn } from "@/lib/utils";
 
 const STATUS_COLOR: Record<string, string> = {
   open: "bg-emerald-500",
@@ -29,10 +35,26 @@ export function TopBar() {
   const wsStatus = useEditorStore((s) => s.wsStatus);
   const pending = useEditorStore((s) => s.pending);
   const runOp = useEditorStore((s) => s.runOp);
+  const followClaude = useEditorStore((s) => s.followClaude);
+  const setFollowClaude = useEditorStore((s) => s.setFollowClaude);
+  const lastAgentAt = useEditorStore((s) => s.lastAgentAt);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [connectOpen, setConnectOpen] = React.useState(false);
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [now, setNow] = React.useState(0);
+
+  React.useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, []);
 
   if (!project) return null;
+
+  const styleName = project.style?.name;
+  const templateName = project.template;
+  const agentActive = followClaude && lastAgentAt > 0 && now - lastAgentAt < 3000;
 
   const resize = (w: number, h: number) => {
     void runOp("resizeCanvas", { width: w, height: h }).catch((e) =>
@@ -85,10 +107,41 @@ export function TopBar() {
               </>
             )}
           </Dropdown>
+
+          {/* Template / style badges (Vyra-style). Click to reopen the picker. */}
+          <button
+            onClick={() => setPickerOpen(true)}
+            className="flex items-center gap-1.5 rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
+            title="Change template & style"
+          >
+            <LayoutTemplate className="h-3 w-3" />
+            <span className={templateName ? "text-zinc-200" : "text-zinc-500"}>
+              {templateName ?? "No template"}
+            </span>
+            <span className="text-zinc-600">·</span>
+            <Palette className="h-3 w-3" />
+            <span className={styleName ? "text-zinc-200" : "text-zinc-500"}>
+              {styleName ?? "No style"}
+            </span>
+          </button>
         </div>
       </div>
 
       <div className="flex items-center gap-3">
+        {agentActive && (
+          <div className="flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-100 shadow-[0_0_20px_rgba(139,92,246,0.22)]">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-300" />
+            Claude is editing...
+          </div>
+        )}
+        <Button
+          variant={followClaude ? "outline" : "ghost"}
+          size="sm"
+          onClick={() => setFollowClaude(!followClaude)}
+          title="Follow Claude"
+        >
+          <Sparkles className="h-3.5 w-3.5" /> Follow Claude
+        </Button>
         <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
           <span
             className={`h-2 w-2 rounded-full ${STATUS_COLOR[wsStatus] ?? "bg-zinc-500"}`}
@@ -109,7 +162,172 @@ export function TopBar() {
         open={connectOpen}
         onClose={() => setConnectOpen(false)}
       />
+      <TemplateStylePicker
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+      />
     </header>
+  );
+}
+
+/**
+ * Template & style picker (reopened from the TopBar badges). Applies a template
+ * via resizeCanvas and a style via setProjectStyle. The style grid previews
+ * live and updates the badge immediately once applied.
+ */
+function TemplateStylePicker({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const project = useEditorStore((s) => s.project);
+  const runOp = useEditorStore((s) => s.runOp);
+  const runOps = useEditorStore((s) => s.runOps);
+
+  const applyTemplate = async (name: string) => {
+    const t = TEMPLATE_PRESETS.find((x) => x.name === name);
+    if (!t) return;
+    try {
+      await runOp("resizeCanvas", {
+        width: t.canvas.width,
+        height: t.canvas.height,
+        fps: t.canvas.fps,
+      });
+      toast.success(`Applied template "${t.name}"`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to apply template");
+    }
+  };
+
+  const applyStyle = async (s: StylePreset | null) => {
+    try {
+      if (s === null) {
+        await runOp("setProjectStyle", { style: null });
+        toast.success("Cleared project style");
+      } else {
+        const { description: _d, ...style } = s;
+        void _d;
+        await runOp("setProjectStyle", { style });
+        toast.success(`Applied style "${s.name}"`);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to apply style");
+    }
+  };
+
+  void runOps;
+  if (!project) return null;
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Template & style"
+      className="max-w-2xl"
+    >
+      <div className="max-h-[70vh] space-y-5 overflow-y-auto">
+        <div>
+          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+            Format
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {TEMPLATE_PRESETS.map((t) => {
+              const active =
+                t.canvas.width === project.width &&
+                t.canvas.height === project.height;
+              return (
+                <button
+                  key={t.name}
+                  onClick={() => applyTemplate(t.name)}
+                  className={cn(
+                    "rounded-lg border p-2.5 text-left transition-colors",
+                    active
+                      ? "border-violet-500 bg-violet-500/10"
+                      : "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700",
+                  )}
+                >
+                  <div className="truncate text-xs font-medium text-zinc-100">
+                    {t.name}
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    {t.canvas.width}×{t.canvas.height} · {t.canvas.fps}fps
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+              Style
+            </span>
+            {project.style && (
+              <button
+                onClick={() => applyStyle(null)}
+                className="text-[11px] text-zinc-500 hover:text-zinc-300"
+              >
+                Clear style
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {STYLE_PRESETS.map((s) => {
+              const active = project.style?.name === s.name;
+              const c = s.colors;
+              return (
+                <button
+                  key={s.name}
+                  onClick={() => applyStyle(s)}
+                  title={s.description}
+                  className={cn(
+                    "overflow-hidden rounded-lg border text-left transition-colors",
+                    active
+                      ? "border-violet-500 ring-1 ring-violet-500/40"
+                      : "border-zinc-800 hover:border-zinc-700",
+                  )}
+                >
+                  <div
+                    className="flex h-16 flex-col justify-center gap-0.5 px-2.5"
+                    style={{ background: c.background, color: c.text }}
+                  >
+                    <span
+                      style={{ fontFamily: s.headingFont, fontSize: 13 }}
+                      className="truncate font-bold"
+                    >
+                      Aa Heading
+                    </span>
+                    <span
+                      style={{ fontFamily: s.bodyFont, fontSize: 10, color: c.captionHighlight }}
+                      className="truncate font-semibold"
+                    >
+                      Caption word
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5">
+                    <span className="truncate text-[11px] font-medium text-zinc-200">
+                      {s.name}
+                    </span>
+                    <span className="flex shrink-0 gap-1">
+                      {[c.accent, c.captionHighlight].map((col, i) => (
+                        <span
+                          key={i}
+                          className="h-2.5 w-2.5 rounded-full border border-zinc-700"
+                          style={{ background: col }}
+                        />
+                      ))}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 

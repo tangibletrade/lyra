@@ -39,8 +39,8 @@ export function Editor({
   // WebSocket lifecycle.
   React.useEffect(() => {
     const ws = new EngineWs(projectId, {
-      onProjectUpdate: ({ version, project }) =>
-        applyRemoteProject(version, project),
+      onProjectUpdate: ({ version, project, source, ops }) =>
+        applyRemoteProject(version, project, { source, ops }),
       onAssetUpdate: ({ asset }) => {
         applyAssetUpdate(asset);
         if (asset.status === "ready") toast.success(`${asset.filename} ready`);

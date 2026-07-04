@@ -9,6 +9,10 @@ import {
   listEffects as listEffectDefs,
   CAPTION_TEMPLATES,
   resolveCaptionStyle,
+  STYLE_PRESETS,
+  TEMPLATE_PRESETS,
+  getStylePreset,
+  getTemplatePreset,
   type ContextInclude,
 } from "@lyra/timeline";
 import { nanoid } from "nanoid";
@@ -34,6 +38,7 @@ import {
 import { detectFillers as detectFillersImpl } from "../ai/fillers.js";
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
+import { enqueueRemoveBackground } from "../ai/remove-bg.js";
 import {
   jsonContent,
   errorContent,
@@ -101,7 +106,12 @@ async function mutate(
   },
 ) {
   const before = await loadProject(projectId);
-  const { project, version } = await applyOps(projectId, ops);
+  const { project, version } = await applyOps(projectId, ops, {
+    source: {
+      kind: "mcp",
+      label: ops.length === 1 ? ops[0]?.op : `${ops.length} ops`,
+    },
+  });
   const { summary, affectedItemIds } = summarize(before, project);
   return mutationResult(project, version, summary, affectedItemIds);
 }
@@ -199,23 +209,44 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
     "createProject",
     {
       description:
-        "Create a new empty Lyra project and make it active. Defaults 1920x1080 @ 30fps. Use width/height 1080x1920 for vertical/social video.",
+        "Create a new empty Lyra project and make it active. Defaults 1920x1080 @ 30fps. Use width/height 1080x1920 for vertical/social video, OR pass a template name (see browseTemplatesAndStyles) to seed the canvas and a styleName to seed the project-wide fonts/colors. Explicit width/height/fps override the template.",
       inputSchema: {
         name: z.string().optional().describe("Project name (default Untitled)."),
         width: z.number().int().positive().optional(),
         height: z.number().int().positive().optional(),
         fps: z.number().positive().optional(),
+        template: z
+          .string()
+          .optional()
+          .describe("Template preset name → seeds canvas (browseTemplatesAndStyles)."),
+        styleName: z
+          .string()
+          .optional()
+          .describe("Style preset name → seeds project.style (browseTemplatesAndStyles)."),
       },
     },
-    async ({ name, width, height, fps }) =>
+    async ({ name, width, height, fps, template, styleName }) =>
       guard(async () => {
         const id = `proj_${nanoid(10)}`;
         const base = emptyProject(id, name ?? "Untitled");
+        const tmpl = template ? getTemplatePreset(template) : undefined;
+        const canvas = tmpl?.canvas;
+        let style: Project["style"];
+        if (styleName) {
+          const s = getStylePreset(styleName);
+          if (s) {
+            const { description: _d, ...rest } = s;
+            void _d;
+            style = rest;
+          }
+        }
         const project = Project.parse({
           ...base,
-          width: width ?? base.width,
-          height: height ?? base.height,
-          fps: fps ?? base.fps,
+          width: width ?? canvas?.width ?? base.width,
+          height: height ?? canvas?.height ?? base.height,
+          fps: fps ?? canvas?.fps ?? base.fps,
+          ...(tmpl ? { template: tmpl.name } : {}),
+          ...(style ? { style } : {}),
         });
         await dbCreateProject(project);
         setActiveProject(id);
@@ -226,6 +257,8 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
             width: project.width,
             height: project.height,
             fps: project.fps,
+            template: project.template,
+            style: project.style,
             version: project.version,
           },
           contextLite: contextLite(project),
@@ -726,36 +759,72 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
     "addMotionGraphic",
     {
       description:
-        `Add a motion-graphic overlay from a built-in preset. preset is one of: ${PRESET_NAMES.join(", ")}. props are preset-specific (e.g. title/subtitle/accentColor, value/label). Requires start, end. Use listCaptionTemplates-style discovery via getAgentOverview for prop hints.`,
+        `Add a motion-graphic overlay. Provide EXACTLY ONE of:
+- preset — a built-in preset (one of: ${PRESET_NAMES.join(", ")}); props are preset-specific (title/subtitle/accentColor, value/label…). Prefer presets for common lower-thirds/titles/counters.
+- code — a TSX source string rendered as a LIVE React/Remotion component (custom motion graphics beyond the presets).
+
+Dynamic-code contract (when passing \`code\`):
+- **Default-export a React component**: \`export default function MG(){ … }\` (or \`export default (props)=>…\`). It is called with the item's \`props\` object as its single argument.
+- **Imports are whitelisted** to two modules only: \`require("react")\` and \`require("remotion")\`. You may use Remotion hooks/components — \`useCurrentFrame\`, \`useVideoConfig\`, \`spring\`, \`interpolate\`, \`Sequence\`, \`AbsoluteFill\`, etc. No other imports resolve.
+- **Global \`Lyra\`** is injected: \`{ assets, project, style, AssetVideo, AssetImg }\`. Embed the user's media with the ready-made components — \`<Lyra.AssetVideo assetId="video_1" />\` or \`<Lyra.AssetImg assetId="image_2" style={{width:'100%'}} />\` — which resolve the src from the assets map. \`Lyra.project\`/\`Lyra.style\` give canvas + project style (fonts/colors) so you can match the look.
+- **List any asset ids the code references in \`assetRefs\`** (e.g. \`["video_1"]\`) for dependency tracking.
+- Errors (compile or render) show a red-bordered placeholder with the message — they never crash the composition. It renders identically in the browser preview and the server export.
+Requires start, end (timeline seconds); optional trackId (defaults to an overlay track).`,
       inputSchema: {
         ...projectIdParam,
-        preset: z.string().describe(`One of: ${PRESET_NAMES.join(", ")}`),
+        preset: z
+          .string()
+          .optional()
+          .describe(`Built-in preset. One of: ${PRESET_NAMES.join(", ")}`),
+        code: z
+          .string()
+          .optional()
+          .describe("TSX source (default-export a component). XOR with preset."),
         props: z.record(z.unknown()).optional(),
+        assetRefs: z
+          .array(z.string())
+          .optional()
+          .describe("Asset ids the code references, e.g. ['video_1']."),
         start: z.number().nonnegative(),
         end: z.number().nonnegative(),
         trackId: z.string().optional(),
       },
     },
-    async ({ projectId, preset, props, start, end, trackId }) =>
+    async ({ projectId, preset, code, props, assetRefs, start, end, trackId }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
-        if (!isKnownPreset(preset)) {
+        const hasPreset = preset != null && preset !== "";
+        const hasCode = code != null && code !== "";
+        if (hasPreset === hasCode) {
           throw new Error(
-            `UNKNOWN_PRESET: "${preset}". Known presets: ${PRESET_NAMES.join(", ")}`,
+            "INVALID_ARGS: pass EXACTLY ONE of `preset` or `code` (not both, not neither).",
           );
         }
         const item: Record<string, unknown> = {
           type: "motionGraphic",
           start,
           end,
-          code: "",
-          props: { preset, ...(props ?? {}) },
         };
+        if (assetRefs && assetRefs.length) item.assetRefs = assetRefs;
+        if (hasPreset) {
+          if (!isKnownPreset(preset!)) {
+            throw new Error(
+              `UNKNOWN_PRESET: "${preset}". Known presets: ${PRESET_NAMES.join(", ")}`,
+            );
+          }
+          item.code = "";
+          item.props = { preset, ...(props ?? {}) };
+        } else {
+          item.code = code!;
+          item.props = props ?? {};
+        }
         return mutate(
           id,
           [{ op: "addItem", args: { item, trackId } }],
           (before, after) => ({
-            summary: `Added ${preset} motion graphic (${start}s–${end}s).`,
+            summary: hasPreset
+              ? `Added ${preset} motion graphic (${start}s–${end}s).`
+              : `Added custom-code motion graphic (${start}s–${end}s).`,
             affectedItemIds: newItemIds(before, after),
           }),
         );
@@ -766,26 +835,63 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
     "editMotionGraphic",
     {
       description:
-        "Update a motion graphic's props (deep-merged). Use to change title/value/color etc. without rebuilding. Pass propsPatch.",
+        `Update a motion graphic in place (never rebuild). Choose an action:
+- "updateProps" — deep-merge \`props\` onto the item's props (change title/value/color, preset params, or props read by custom code).
+- "updateCode" — replace the whole TSX \`code\` string (see addMotionGraphic's dynamic-code contract). Optionally pass \`assetRefs\`.
+- "patchCode" — a targeted find/replace on the stored code (\`find\` → \`replace\`); errors if \`find\` is absent or ambiguous. Best for small tweaks.`,
       inputSchema: {
         ...projectIdParam,
         itemId: z.string(),
-        propsPatch: z.record(z.unknown()),
+        action: z.enum(["updateProps", "updateCode", "patchCode"]),
+        props: z.record(z.unknown()).optional(),
+        code: z.string().optional(),
+        find: z.string().optional(),
+        replace: z.string().optional(),
+        assetRefs: z.array(z.string()).optional(),
       },
     },
-    async ({ projectId, itemId, propsPatch }) =>
+    async ({ projectId, itemId, action, props, code, find, replace, assetRefs }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
+        const patch: Record<string, unknown> = {};
+
+        if (action === "updateProps") {
+          if (!props) throw new Error("INVALID_ARGS: updateProps requires `props`.");
+          patch.props = props;
+        } else if (action === "updateCode") {
+          if (code == null) throw new Error("INVALID_ARGS: updateCode requires `code`.");
+          patch.code = code;
+          if (assetRefs) patch.assetRefs = assetRefs;
+          if (props) patch.props = props;
+        } else {
+          // patchCode: find/replace on the stored code.
+          if (!find) throw new Error("INVALID_ARGS: patchCode requires `find`.");
+          const project = await loadProject(id);
+          const item = requireItem(project, itemId);
+          const current =
+            typeof (item as { code?: unknown }).code === "string"
+              ? ((item as { code: string }).code)
+              : "";
+          const occurrences = current.split(find).length - 1;
+          if (occurrences === 0) {
+            throw new Error(
+              `PATCH_NOT_FOUND: the \`find\` text was not present in ${itemId}'s code.`,
+            );
+          }
+          if (occurrences > 1) {
+            throw new Error(
+              `PATCH_AMBIGUOUS: the \`find\` text appears ${occurrences} times; make it unique.`,
+            );
+          }
+          patch.code = current.replace(find, replace ?? "");
+          if (assetRefs) patch.assetRefs = assetRefs;
+        }
+
         return mutate(
           id,
-          [
-            {
-              op: "editItemProperties",
-              args: { itemId, patch: { props: propsPatch } },
-            },
-          ],
+          [{ op: "editItemProperties", args: { itemId, patch } }],
           () => ({
-            summary: `Updated motion graphic ${itemId} props.`,
+            summary: `editMotionGraphic(${action}) on ${itemId}.`,
             affectedItemIds: [itemId],
           }),
         );
@@ -1376,6 +1482,136 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
             ? `/media/renders/${basename(row.outputPath)}`
             : undefined,
           error: row.error,
+        });
+      }),
+  );
+
+  /* ==================== Templates / styles / background =================== */
+
+  server.registerTool(
+    "browseTemplatesAndStyles",
+    {
+      description:
+        "List the built-in project TEMPLATES (canvas/format presets — name, description, canvas {width,height,fps}) and STYLES (project-wide font/color presets — name, description, fonts, colors, default caption template). Use the names with setTemplate, createProject, or the setProjectStyle op.",
+      inputSchema: {},
+    },
+    async () =>
+      guard(async () =>
+        jsonContent({
+          templates: TEMPLATE_PRESETS.map((t) => ({
+            name: t.name,
+            description: t.description,
+            canvas: t.canvas,
+          })),
+          styles: STYLE_PRESETS.map((s) => ({
+            name: s.name,
+            description: s.description,
+            headingFont: s.headingFont,
+            bodyFont: s.bodyFont,
+            colors: s.colors,
+            captionTemplate: s.captionTemplate,
+          })),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "setTemplate",
+    {
+      description:
+        "Apply a project template and/or style. Pass a template NAME to resize the canvas (via resizeCanvas), a styleName to apply a built-in style preset, or an inline style object. At least one of template/styleName/style. See browseTemplatesAndStyles for names. Applying a style restyles the whole project (fonts/colors/caption defaults) without touching individual items.",
+      inputSchema: {
+        ...projectIdParam,
+        template: z.string().optional().describe("Template preset name."),
+        styleName: z.string().optional().describe("Style preset name."),
+        style: z
+          .record(z.unknown())
+          .optional()
+          .describe("Inline ProjectStyle object (overrides styleName)."),
+      },
+    },
+    async ({ projectId, template, styleName, style }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        const ops: { op: string; args?: unknown }[] = [];
+        const summaryBits: string[] = [];
+
+        if (template) {
+          const tmpl = getTemplatePreset(template);
+          if (!tmpl) {
+            throw new Error(
+              `UNKNOWN_TEMPLATE: "${template}". See browseTemplatesAndStyles.`,
+            );
+          }
+          ops.push({
+            op: "resizeCanvas",
+            args: {
+              width: tmpl.canvas.width,
+              height: tmpl.canvas.height,
+              fps: tmpl.canvas.fps,
+            },
+          });
+          summaryBits.push(`template ${tmpl.name}`);
+        }
+
+        // Resolve the style to apply (inline object wins, else named preset).
+        let resolvedStyle: Record<string, unknown> | undefined;
+        if (style) {
+          resolvedStyle = style;
+        } else if (styleName) {
+          const s = getStylePreset(styleName);
+          if (!s) {
+            throw new Error(
+              `UNKNOWN_STYLE: "${styleName}". See browseTemplatesAndStyles.`,
+            );
+          }
+          const { description: _d, ...rest } = s;
+          void _d;
+          resolvedStyle = rest;
+        }
+        if (resolvedStyle) {
+          ops.push({ op: "setProjectStyle", args: { style: resolvedStyle } });
+          summaryBits.push(`style ${String(resolvedStyle.name ?? "custom")}`);
+        }
+
+        if (ops.length === 0) {
+          throw new Error(
+            "INVALID_ARGS: pass at least one of template, styleName, or style.",
+          );
+        }
+
+        return mutate(id, ops, () => ({
+          summary: `Applied ${summaryBits.join(" + ")}.`,
+          affectedItemIds: [],
+        }));
+      }),
+  );
+
+  server.registerTool(
+    "removeBackground",
+    {
+      description:
+        "Remove the background from an IMAGE asset using a local matting model (RMBG-1.4). Creates a NEW transparent-PNG image asset (`<orig>-nobg.png`) — the original is untouched — and returns it. Add it to the timeline with addMedia. Images only.",
+      inputSchema: {
+        ...projectIdParam,
+        assetId: z.string().describe("The image asset id to process."),
+      },
+    },
+    async ({ projectId, assetId }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        const assets = await dbListAssets(id);
+        const asset = assets.find((a) => a.id === assetId);
+        if (!asset) throw new Error(`ASSET_NOT_FOUND: ${assetId}`);
+        if (asset.kind !== "image") {
+          throw new Error(
+            `UNSUPPORTED_ASSET_KIND: background removal supports images only (got ${asset.kind}).`,
+          );
+        }
+        const { newAsset } = await enqueueRemoveBackground(id, assetId);
+        return jsonContent({
+          sourceAssetId: assetId,
+          asset: toAssetJson(newAsset),
         });
       }),
   );

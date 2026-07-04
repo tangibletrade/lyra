@@ -1,6 +1,7 @@
 import { Project } from "@lyra/timeline";
 import { getProject, saveProject } from "../db/repo.js";
 import { broadcast } from "../ws.js";
+import type { MutationSource } from "./apply-ops.js";
 
 /**
  * Per-project undo/redo history for server-side mutations.
@@ -55,6 +56,8 @@ async function restore(
   projectId: string,
   from: Map<string, Project[]>,
   to: Map<string, Project[]>,
+  source: MutationSource = { kind: "ui" },
+  op: "undo" | "redo" = "undo",
 ): Promise<HistoryResult | null> {
   const stack = from.get(projectId);
   if (!stack || stack.length === 0) return null;
@@ -74,17 +77,25 @@ async function restore(
     projectId,
     version: nextVersion,
     project,
+    source,
+    ops: [{ op, itemIds: [] }],
   });
 
   return { project, version: nextVersion };
 }
 
 /** Undo the last mutation. Null when there is nothing to undo. */
-export function undoProject(projectId: string): Promise<HistoryResult | null> {
-  return restore(projectId, undoStacks, redoStacks);
+export function undoProject(
+  projectId: string,
+  source?: MutationSource,
+): Promise<HistoryResult | null> {
+  return restore(projectId, undoStacks, redoStacks, source, "undo");
 }
 
 /** Redo the last undone mutation. Null when there is nothing to redo. */
-export function redoProject(projectId: string): Promise<HistoryResult | null> {
-  return restore(projectId, redoStacks, undoStacks);
+export function redoProject(
+  projectId: string,
+  source?: MutationSource,
+): Promise<HistoryResult | null> {
+  return restore(projectId, redoStacks, undoStacks, source, "redo");
 }

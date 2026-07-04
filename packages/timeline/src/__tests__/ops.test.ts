@@ -13,12 +13,20 @@ import {
   removeRanges,
   resizeCanvas,
   setReferenceVideo,
+  setBlendMode,
+  setProjectStyle,
   setTransform,
   splitItem,
   writeEffects,
   writeKeyframes,
   getContext,
   projectDuration,
+  STYLE_PRESETS,
+  STYLE_PRESET_NAMES,
+  getStylePreset,
+  TEMPLATE_PRESETS,
+  TEMPLATE_PRESET_NAMES,
+  getTemplatePreset,
   type Project,
 } from "../index.js";
 
@@ -521,5 +529,122 @@ describe("setReferenceVideo", () => {
     expect(p.referenceAssetId).toBe("video_1");
     p = setReferenceVideo(p, { assetId: null });
     expect(p.referenceAssetId).toBeUndefined();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* setProjectStyle                                                            */
+/* -------------------------------------------------------------------------- */
+
+describe("setProjectStyle", () => {
+  const STYLE = {
+    name: "Bold Impact",
+    headingFont: "Impact, sans-serif",
+    bodyFont: "Arial, sans-serif",
+    colors: {
+      background: "#000000",
+      text: "#ffffff",
+      accent: "#ff2d2d",
+      captionHighlight: "#ff2d2d",
+    },
+    captionTemplate: "bold-center-word",
+  };
+
+  it("sets a full project style and clears it with null", () => {
+    let p = emptyProject("p");
+    p = setProjectStyle(p, { style: STYLE });
+    expect(p.style?.name).toBe("Bold Impact");
+    expect(p.style?.colors.accent).toBe("#ff2d2d");
+    p = setProjectStyle(p, { style: null });
+    expect(p.style).toBeUndefined();
+  });
+
+  it("rejects an invalid style object", () => {
+    const p = emptyProject("p");
+    expect(() =>
+      setProjectStyle(p, { style: { name: "x" } as never }),
+    ).toThrowError();
+  });
+
+  it("does not mutate the original project", () => {
+    const p0 = emptyProject("p");
+    const snap = JSON.stringify(p0);
+    const p1 = setProjectStyle(p0, { style: STYLE });
+    expect(JSON.stringify(p0)).toBe(snap);
+    expect(p1.style).toBeDefined();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* setBlendMode                                                               */
+/* -------------------------------------------------------------------------- */
+
+describe("setBlendMode", () => {
+  it("sets a blend mode on a visual item and clears with null/normal", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = setBlendMode(p, { itemId: "video_1_1", blendMode: "screen" });
+    expect((p.tracks[0]!.items[0]! as any).blendMode).toBe("screen");
+    p = setBlendMode(p, { itemId: "video_1_1", blendMode: "normal" });
+    expect((p.tracks[0]!.items[0]! as any).blendMode).toBeUndefined();
+    p = setBlendMode(p, { itemId: "video_1_1", blendMode: "multiply" });
+    p = setBlendMode(p, { itemId: "video_1_1", blendMode: null });
+    expect((p.tracks[0]!.items[0]! as any).blendMode).toBeUndefined();
+  });
+
+  it("rejects an unknown blend mode value", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    expect(() =>
+      setBlendMode(p, { itemId: "video_1_1", blendMode: "glow" }),
+    ).toThrowError();
+  });
+
+  it("rejects blend modes on audio items", () => {
+    let p = emptyProject("p");
+    p = addItem(p, {
+      item: { type: "audio", assetId: "audio_1", start: 0, end: 4, trimEnd: 4 } as never,
+    });
+    let code: string | undefined;
+    try {
+      setBlendMode(p, { itemId: "audio_1_1", blendMode: "screen" });
+    } catch (e) {
+      code = (e as OpError).code;
+    }
+    expect(code).toBe("UNSUPPORTED_ITEM_TYPE");
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* style & template presets                                                   */
+/* -------------------------------------------------------------------------- */
+
+describe("style presets", () => {
+  it("exposes 8 valid presets looked up by name", () => {
+    expect(STYLE_PRESETS).toHaveLength(8);
+    expect(STYLE_PRESET_NAMES).toContain("Bold Impact");
+    expect(STYLE_PRESET_NAMES).toContain("Lyra Default");
+    const bold = getStylePreset("Bold Impact");
+    expect(bold?.colors.accent).toBe("#ff2d2d");
+    expect(getStylePreset("nope")).toBeUndefined();
+  });
+
+  it("every style preset is a valid ProjectStyle usable by setProjectStyle", () => {
+    for (const s of STYLE_PRESETS) {
+      const p = setProjectStyle(emptyProject("p"), { style: s });
+      expect(p.style?.name).toBe(s.name);
+    }
+  });
+});
+
+describe("template presets", () => {
+  it("exposes 6 valid presets with expected canvases", () => {
+    expect(TEMPLATE_PRESETS).toHaveLength(6);
+    expect(TEMPLATE_PRESET_NAMES).toContain("Vlog (Short)");
+    const vlog = getTemplatePreset("Vlog (Short)");
+    expect(vlog?.canvas).toEqual({ width: 1080, height: 1920, fps: 30 });
+    const yt = getTemplatePreset("YouTube (16:9)");
+    expect(yt?.canvas).toEqual({ width: 1920, height: 1080, fps: 30 });
+    expect(getTemplatePreset("nope")).toBeUndefined();
   });
 });

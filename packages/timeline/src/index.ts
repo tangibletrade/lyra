@@ -12,3 +12,5 @@ export * from "./query.js";
 export * from "./animation.js";
 export * from "./effects-registry.js";
 export * from "./caption-templates.js";
+export * from "./style-presets.js";
+export * from "./template-presets.js";

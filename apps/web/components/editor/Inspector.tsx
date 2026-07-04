@@ -1,9 +1,10 @@
 "use client";
 import * as React from "react";
 import type { Item, Mask, Project } from "@lyra/timeline";
-import { EFFECT_REGISTRY, listEffects } from "@lyra/timeline";
-import { Plus, Trash2, Wand2, Square, Circle, X } from "lucide-react";
+import { EFFECT_REGISTRY, listEffects, CAPTION_TEMPLATES } from "@lyra/timeline";
+import { Plus, Trash2, Wand2, Square, Circle, X, Scissors, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { engine } from "@/lib/engine-client";
 import { useEditorStore } from "@/state/editor-store";
 import { useDebouncedOp } from "./useDebouncedOp";
 import { findItemById } from "./timeline-actions";
@@ -11,6 +12,30 @@ import { KeyframeControl } from "./keyframe-control";
 import { ScrubNumber } from "@/components/ui/scrub-number";
 import { Slider } from "@/components/ui/slider";
 import { Dropdown, DropdownItem } from "@/components/ui/dropdown";
+
+/** Visual items that support a CSS mix-blend-mode. */
+const BLEND_MODES = [
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "color-dodge",
+  "difference",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+] as const;
+const BLENDABLE_TYPES = new Set([
+  "video",
+  "image",
+  "text",
+  "shape",
+  "caption",
+  "motionGraphic",
+]);
 
 /** Deep-set a dotted path into a cloned object (for optimistic local patch). */
 function setPath<T>(obj: T, path: string, value: unknown): T {
@@ -191,6 +216,7 @@ export function Inspector() {
 
       {item.type === "caption" && (
         <Section title="Caption style">
+          <CaptionQuickPicks item={item} project={project} />
           <div className="grid grid-cols-2 gap-2">
             <ScrubNumber
               label="Sz"
@@ -265,10 +291,174 @@ export function Inspector() {
         </Section>
       )}
 
+      {item.type === "image" && <ImageSection item={item} />}
+
+      {BLENDABLE_TYPES.has(item.type) && (
+        <BlendModeSection item={item} onUpdate={updateProp} />
+      )}
+
       {hasTransform && <MaskSection item={item} />}
 
       <EffectsSection item={item} />
     </aside>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Blend mode                                                                 */
+/* -------------------------------------------------------------------------- */
+
+function BlendModeSection({
+  item,
+  onUpdate,
+}: {
+  item: Item;
+  onUpdate: (patch: Record<string, unknown>) => void;
+}) {
+  const current =
+    (item as { blendMode?: string }).blendMode ?? "normal";
+  return (
+    <Section title="Blend">
+      <label className="flex flex-col gap-1">
+        <span className="text-[11px] text-zinc-500">Blend mode</span>
+        <select
+          value={current}
+          onChange={(e) => {
+            const v = e.target.value;
+            onUpdate({ blendMode: v === "normal" ? null : v });
+          }}
+          className="h-8 w-full rounded border border-zinc-700 bg-zinc-950 px-2 text-xs capitalize text-zinc-100 outline-none focus:border-violet-500"
+        >
+          {BLEND_MODES.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </label>
+    </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Image tools (remove background)                                            */
+/* -------------------------------------------------------------------------- */
+
+function ImageSection({ item }: { item: Item & { type: "image" } }) {
+  const projectId = useEditorStore((s) => s.projectId);
+  const assets = useEditorStore((s) => s.assets);
+  const setAssets = useEditorStore((s) => s.setAssets);
+  const [busy, setBusy] = React.useState(false);
+
+  const asset = assets.find((a) => a.id === item.assetId);
+  const alreadyRemoved = asset?.backgroundRemoved != null;
+
+  const removeBg = async () => {
+    if (!projectId || !asset) return;
+    setBusy(true);
+    const toastId = toast.loading("Removing background… (first run downloads the model)");
+    try {
+      const { asset: created } = await engine.removeBackground(projectId, asset.id);
+      // Merge the new transparent-PNG asset into the store immediately.
+      const map = new Map(assets.map((a) => [a.id, a]));
+      map.set(created.id, created);
+      setAssets([...map.values()]);
+      toast.success(`Created ${created.filename}`, { id: toastId });
+    } catch (e) {
+      toast.error(
+        e instanceof Error ? e.message : "Background removal failed",
+        { id: toastId },
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Image">
+      <button
+        onClick={removeBg}
+        disabled={busy || !asset}
+        className="flex w-full items-center justify-center gap-1.5 rounded-md border border-zinc-700 py-1.5 text-xs text-zinc-200 hover:border-violet-500 disabled:opacity-50"
+      >
+        {busy ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Scissors className="h-3.5 w-3.5" />
+        )}
+        Remove background
+      </button>
+      {alreadyRemoved && (
+        <p className="text-[11px] text-zinc-600">
+          A transparent version already exists in your assets.
+        </p>
+      )}
+      <p className="text-[11px] text-zinc-600">
+        Creates a new transparent PNG asset — the original stays untouched.
+      </p>
+    </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Caption quick-picks (templates + match project style)                      */
+/* -------------------------------------------------------------------------- */
+
+function CaptionQuickPicks({
+  item,
+  project,
+}: {
+  item: Item & { type: "caption" };
+  project: Project;
+}) {
+  const runOp = useEditorStore((s) => s.runOp);
+
+  const applyTemplate = (styleObj: Record<string, unknown>) => {
+    void runOp("editItemProperties", {
+      itemId: item.id,
+      patch: { style: styleObj },
+    }).catch((e) =>
+      toast.error(e instanceof Error ? e.message : "Failed to apply style"),
+    );
+  };
+
+  const matchProjectStyle = () => {
+    const s = project.style;
+    // Derive a caption style from the project style; fall back to defaults.
+    const patch: Record<string, unknown> = {
+      fontFamily: s?.bodyFont ?? "Inter",
+      fill: s?.colors.text ?? "#ffffff",
+      activeFill: s?.colors.captionHighlight ?? "#ffe600",
+    };
+    // If the style names a caption template, use it as the base.
+    const base = s?.captionTemplate
+      ? CAPTION_TEMPLATES.find((t) => t.name === s.captionTemplate)?.style
+      : undefined;
+    applyTemplate(base ? { ...base, ...patch } : patch);
+  };
+
+  return (
+    <div>
+      <div className="mb-1 text-[11px] text-zinc-500">Quick styles</div>
+      <div className="grid grid-cols-2 gap-1">
+        {CAPTION_TEMPLATES.map((t) => (
+          <button
+            key={t.name}
+            onClick={() => applyTemplate(t.style as unknown as Record<string, unknown>)}
+            title={t.description}
+            className="truncate rounded border border-zinc-700 px-1.5 py-1 text-[11px] text-zinc-300 hover:border-violet-500 hover:text-zinc-100"
+          >
+            {t.label}
+          </button>
+        ))}
+        <button
+          onClick={matchProjectStyle}
+          className="col-span-2 rounded border border-dashed border-zinc-700 px-1.5 py-1 text-[11px] text-zinc-400 hover:border-violet-500 hover:text-zinc-200"
+        >
+          Match project style
+        </button>
+      </div>
+    </div>
   );
 }
 

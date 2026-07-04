@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import type { Project } from "@lyra/timeline";
+import { findItem, type Project } from "@lyra/timeline";
 import { engine, type EngineAsset } from "@/lib/engine-client";
-import type { WsStatus } from "@/lib/engine-ws";
+import type { PresenceOp, PresenceSource, WsStatus } from "@/lib/engine-ws";
 
 /**
  * Central editor store. Holds the authoritative project mirror (replaced from
@@ -23,13 +23,23 @@ interface EditorState {
   zoom: number; // px per second
   wsStatus: WsStatus;
   pending: number; // in-flight mutation count
+  followClaude: boolean;
+  lastAgentAt: number;
+  agentSource: PresenceSource | null;
+  agentOps: PresenceOp[];
+  agentItemIds: string[];
+  agentFeed: AgentFeedRow[];
 
   // lifecycle
   init: (projectId: string, project: Project, version: number, assets: EngineAsset[]) => void;
   reset: () => void;
 
   // remote-driven
-  applyRemoteProject: (version: number, project: Project) => void;
+  applyRemoteProject: (
+    version: number,
+    project: Project,
+    meta?: { source?: PresenceSource; ops?: PresenceOp[] },
+  ) => void;
   applyAssetUpdate: (asset: EngineAsset) => void;
   setWsStatus: (s: WsStatus) => void;
   setAssets: (assets: EngineAsset[]) => void;
@@ -40,6 +50,8 @@ interface EditorState {
   select: (ids: string[]) => void;
   toggleSelect: (id: string, additive: boolean) => void;
   clearSelection: () => void;
+  setFollowClaude: (enabled: boolean) => void;
+  focusAgentFeedRow: (rowId: string) => void;
 
   // mutation
   runOp: (op: string, args: Record<string, unknown>) => Promise<void>;
@@ -54,6 +66,19 @@ interface EditorState {
 
 export const MIN_ZOOM = 10;
 export const MAX_ZOOM = 200;
+const FOLLOW_KEY = "lyra.followClaude";
+
+export interface AgentFeedRow {
+  id: string;
+  at: number;
+  label: string;
+  itemIds: string[];
+}
+
+function initialFollowClaude(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.localStorage.getItem(FOLLOW_KEY) !== "0";
+}
 
 export const useEditorStore = create<EditorState>((set, get) => ({
   projectId: null,
@@ -65,9 +90,27 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   zoom: 60,
   wsStatus: "connecting",
   pending: 0,
+  followClaude: initialFollowClaude(),
+  lastAgentAt: 0,
+  agentSource: null,
+  agentOps: [],
+  agentItemIds: [],
+  agentFeed: [],
 
   init: (projectId, project, version, assets) =>
-    set({ projectId, project, version, assets, selection: [], playhead: 0 }),
+    set({
+      projectId,
+      project,
+      version,
+      assets,
+      selection: [],
+      playhead: 0,
+      lastAgentAt: 0,
+      agentSource: null,
+      agentOps: [],
+      agentItemIds: [],
+      agentFeed: [],
+    }),
 
   reset: () =>
     set({
@@ -77,14 +120,43 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       assets: [],
       selection: [],
       playhead: 0,
+      lastAgentAt: 0,
+      agentSource: null,
+      agentOps: [],
+      agentItemIds: [],
+      agentFeed: [],
     }),
 
-  applyRemoteProject: (version, project) => {
+  applyRemoteProject: (version, project, meta) => {
     const cur = get();
+    const source = meta?.source;
+    const ops = meta?.ops ?? [];
     // Only accept newer versions (avoids clobbering our own optimistic state
     // with a stale broadcast).
     if (version > cur.version) {
       set({ project, version });
+    }
+    if (source?.kind === "mcp" || source?.kind === "chat") {
+      const itemIds = [
+        ...new Set(ops.flatMap((op) => op.itemIds).filter((id) => findItem(project, id))),
+      ];
+      const at = Date.now();
+      const label = friendlyOpsLabel(ops, source);
+      set((s) => ({
+        lastAgentAt: at,
+        agentSource: source,
+        agentOps: ops,
+        agentItemIds: itemIds,
+        agentFeed: [
+          {
+            id: `${at}-${s.agentFeed.length}`,
+            at,
+            label,
+            itemIds,
+          },
+          ...s.agentFeed,
+        ].slice(0, 8),
+      }));
     }
   },
 
@@ -113,6 +185,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         : { selection: [...s.selection, id] };
     }),
   clearSelection: () => set({ selection: [] }),
+
+  setFollowClaude: (enabled) => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(FOLLOW_KEY, enabled ? "1" : "0");
+    }
+    set({ followClaude: enabled });
+  },
+
+  focusAgentFeedRow: (rowId) => {
+    const row = get().agentFeed.find((r) => r.id === rowId);
+    if (!row) return;
+    set({
+      selection: row.itemIds,
+      agentItemIds: row.itemIds,
+      agentOps: [],
+      lastAgentAt: Date.now(),
+    });
+  },
 
   patchLocal: (project) => set({ project }),
 
@@ -164,3 +254,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 }));
+
+function friendlyOpsLabel(ops: PresenceOp[], source: PresenceSource): string {
+  if (ops.length === 0) return source.label ?? "Claude updated the project";
+  if (ops.length > 1) {
+    const count = ops.reduce((n, op) => n + Math.max(1, op.itemIds.length), 0);
+    return `${source.label ?? "Claude"} ran ${ops.length} edits on ${count} clip${count === 1 ? "" : "s"}`;
+  }
+  const op = ops[0]!;
+  const item = op.itemIds[0];
+  const noun = item ? ` ${item}` : "";
+  const verbs: Record<string, string> = {
+    addItem: "added",
+    addTrack: "added a track",
+    splitItem: "split",
+    moveItem: "moved",
+    trimItem: "trimmed",
+    deleteItems: "deleted",
+    cloneItem: "duplicated",
+    editItemProperties: "edited",
+    transformItem: "transformed",
+    writeKeyframes: "keyframed",
+    writeEffects: "styled",
+    setMask: "masked",
+    createMask: "masked",
+    removeMask: "removed a mask from",
+    resizeCanvas: "resized the canvas",
+    setProjectStyle: "restyled the project",
+  };
+  const verb = verbs[op.op] ?? op.op;
+  return `${verb}${noun}`;
+}

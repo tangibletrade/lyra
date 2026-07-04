@@ -1,4 +1,4 @@
-import { Project, OpError } from "@lyra/timeline";
+import { Project, OpError, findItem } from "@lyra/timeline";
 import {
   getProject,
   saveProject,
@@ -42,6 +42,20 @@ export interface ApplyOpsResult {
   version: number;
 }
 
+export interface MutationSource {
+  kind: "ui" | "mcp" | "chat";
+  label?: string;
+}
+
+export interface AppliedOpSummary {
+  op: string;
+  itemIds: string[];
+}
+
+export interface ApplyOpsOptions {
+  source?: MutationSource;
+}
+
 /**
  * Apply a list of ops atomically to the stored project `id`, bumping the
  * version once and broadcasting a single `project:update`. Throws
@@ -50,6 +64,7 @@ export interface ApplyOpsResult {
 export async function applyOps(
   id: string,
   specs: OpSpec[],
+  options: ApplyOpsOptions = {},
 ): Promise<ApplyOpsResult> {
   const row = await getProject(id);
   if (!row) {
@@ -67,7 +82,8 @@ export async function applyOps(
     }
   }
 
-  let project = row.project;
+  const before = row.project;
+  let project = before;
   try {
     for (const spec of specs) {
       project = applyOp(project, spec.op, spec.args);
@@ -94,7 +110,56 @@ export async function applyOps(
     projectId: id,
     version: nextVersion,
     project,
+    source: options.source ?? { kind: "ui" },
+    ops: summarizeAppliedOps(specs, before, project),
   });
 
   return { project, version: nextVersion };
+}
+
+function summarizeAppliedOps(
+  specs: OpSpec[],
+  before: Project,
+  after: Project,
+): AppliedOpSummary[] {
+  const newIds = new Set(
+    allItemIds(after).filter((id) => !findItem(before, id)),
+  );
+  return specs.map((spec) => ({
+    op: spec.op,
+    itemIds: affectedItemIds(spec, before, after, newIds),
+  }));
+}
+
+function allItemIds(project: Project): string[] {
+  return project.tracks.flatMap((track) => track.items.map((item) => item.id));
+}
+
+function affectedItemIds(
+  spec: OpSpec,
+  before: Project,
+  after: Project,
+  newIds: Set<string>,
+): string[] {
+  const args =
+    spec.args && typeof spec.args === "object"
+      ? (spec.args as Record<string, unknown>)
+      : {};
+  const ids = new Set<string>();
+
+  const add = (value: unknown) => {
+    if (typeof value === "string") ids.add(value);
+  };
+  add(args.itemId);
+  if (Array.isArray(args.itemIds)) args.itemIds.forEach(add);
+
+  if (spec.op === "addItem" || spec.op === "cloneItem" || spec.op === "splitItem") {
+    newIds.forEach((id) => ids.add(id));
+  }
+
+  if (spec.op === "removeRanges") {
+    newIds.forEach((id) => ids.add(id));
+  }
+
+  return [...ids].filter((id) => findItem(before, id) || findItem(after, id));
 }

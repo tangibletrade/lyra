@@ -33,6 +33,8 @@ const WHITELIST = [
   "addTrack",
   "removeRanges",
   "setReferenceVideo",
+  "setProjectStyle",
+  "setBlendMode",
 ] as const;
 
 export type OpName = (typeof WHITELIST)[number];

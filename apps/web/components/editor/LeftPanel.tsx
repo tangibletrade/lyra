@@ -1,17 +1,19 @@
 "use client";
 import * as React from "react";
-import { FolderOpen, Sparkles, FileText } from "lucide-react";
+import { FolderOpen, Sparkles, FileText, Clapperboard } from "lucide-react";
 import { AssetPanel } from "./AssetPanel";
 import { GraphicsPanel } from "./GraphicsPanel";
 import { TranscriptPanel } from "./TranscriptPanel";
+import { ReferencePanel } from "./ReferencePanel";
 
-/** Left sidebar with three tabs: Assets · Graphics (MG presets) · Transcript. */
+/** Left sidebar tabs: Assets · Graphics · Reference · Transcript. */
 
-type Tab = "assets" | "graphics" | "transcript";
+type Tab = "assets" | "graphics" | "reference" | "transcript";
 
 const TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
   { id: "assets", label: "Assets", icon: <FolderOpen className="h-3.5 w-3.5" /> },
   { id: "graphics", label: "Graphics", icon: <Sparkles className="h-3.5 w-3.5" /> },
+  { id: "reference", label: "Ref", icon: <Clapperboard className="h-3.5 w-3.5" /> },
   { id: "transcript", label: "Script", icon: <FileText className="h-3.5 w-3.5" /> },
 ];
 
@@ -39,6 +41,7 @@ export function LeftPanel() {
       </div>
       {tab === "assets" && <AssetPanel />}
       {tab === "graphics" && <GraphicsPanel />}
+      {tab === "reference" && <ReferencePanel />}
       {tab === "transcript" && <TranscriptPanel />}
     </aside>
   );

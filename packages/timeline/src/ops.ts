@@ -1,9 +1,11 @@
 import {
+  BlendMode,
   Effect,
   Item,
   Keyframe,
   Mask,
   Project,
+  ProjectStyle,
   Track,
   Transform,
   type Easing,
@@ -1072,4 +1074,65 @@ export function setCaptionItems(
     style: args.style ? deepMerge(item.style, args.style) : item.style,
   } as Item;
   return finalize(replaceItem(p, validateItem(next)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Set project style                                                          */
+/* -------------------------------------------------------------------------- */
+
+export interface SetProjectStyleArgs {
+  /** Full project style, or null to clear it. */
+  style: unknown | null;
+}
+
+export function setProjectStyle(
+  project: Project,
+  args: SetProjectStyleArgs,
+): Project {
+  const p = clone(project);
+  if (args.style === null || args.style === undefined) {
+    delete (p as { style?: unknown }).style;
+  } else {
+    p.style = ProjectStyle.parse(args.style);
+  }
+  return finalize(p);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Set blend mode                                                             */
+/* -------------------------------------------------------------------------- */
+
+/** Item types that carry a visual wrapper and support mix-blend-mode. */
+const BLENDABLE = new Set<ItemType>([
+  "video",
+  "image",
+  "text",
+  "shape",
+  "caption",
+  "motionGraphic",
+]);
+
+export interface SetBlendModeArgs {
+  itemId: string;
+  /** A BlendMode, "normal", or null to clear (reverts to normal). */
+  blendMode: string | null;
+}
+
+export function setBlendMode(project: Project, args: SetBlendModeArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (!BLENDABLE.has(item.type)) {
+    throw new OpError(
+      "UNSUPPORTED_ITEM_TYPE",
+      `${item.type} items have no visual wrapper for blend modes`,
+    );
+  }
+  const next = { ...item } as Item & { blendMode?: string };
+  if (args.blendMode === null || args.blendMode === "normal") {
+    delete next.blendMode;
+  } else {
+    next.blendMode = BlendMode.parse(args.blendMode);
+  }
+  return finalize(replaceItem(p, validateItem(next as Item)));
 }

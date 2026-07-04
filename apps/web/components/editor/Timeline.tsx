@@ -46,10 +46,17 @@ export function Timeline() {
   const clearSelection = useEditorStore((s) => s.clearSelection);
   const runOp = useEditorStore((s) => s.runOp);
   const patchLocal = useEditorStore((s) => s.patchLocal);
+  const followClaude = useEditorStore((s) => s.followClaude);
+  const lastAgentAt = useEditorStore((s) => s.lastAgentAt);
+  const agentItemIds = useEditorStore((s) => s.agentItemIds);
+  const agentFeed = useEditorStore((s) => s.agentFeed);
+  const focusAgentFeedRow = useEditorStore((s) => s.focusAgentFeedRow);
   const actions = useTimelineActions();
 
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const lanesRef = React.useRef<HTMLDivElement>(null);
+  const draggingRef = React.useRef(false);
+  const [now, setNow] = React.useState(0);
 
   const tracks = React.useMemo(
     () => (project ? [...project.tracks].sort((a, b) => a.index - b.index) : []),
@@ -57,6 +64,44 @@ export function Timeline() {
   );
   const duration = project ? projectDuration(project) : 0;
   const contentWidth = Math.max(600, (duration + 4) * zoom);
+  const highlightActive = followClaude && lastAgentAt > 0 && now - lastAgentAt < 600;
+  const cursorActive = followClaude && lastAgentAt > 0 && now - lastAgentAt < 4000;
+  const highlightedIds = React.useMemo(
+    () => new Set(highlightActive ? agentItemIds : []),
+    [agentItemIds, highlightActive],
+  );
+  const cursorTarget = React.useMemo(
+    () => agentCentroid(project, tracks, agentItemIds, zoom),
+    [project, tracks, agentItemIds, zoom],
+  );
+
+  React.useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const id = window.setInterval(tick, 250);
+    return () => window.clearInterval(id);
+  }, []);
+
+  React.useEffect(() => {
+    if (!followClaude || agentItemIds.length === 0 || draggingRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const items = agentItemIds
+      .map((id) => (project ? findItemById(project, id) : undefined))
+      .filter((item): item is Item => Boolean(item));
+    if (items.length === 0) return;
+    const left = Math.min(...items.map((item) => item.start * zoom));
+    const right = Math.max(...items.map((item) => item.end * zoom));
+    const pad = 80;
+    const viewLeft = el.scrollLeft;
+    const viewRight = viewLeft + el.clientWidth;
+    if (left < viewLeft + pad || right > viewRight - pad) {
+      el.scrollTo({
+        left: Math.max(0, left - pad),
+        behavior: "smooth",
+      });
+    }
+  }, [agentItemIds, followClaude, lastAgentAt, project, zoom]);
 
   // All snap targets (clip edges + playhead) for the currently-dragged item.
   const snapTargets = React.useCallback(
@@ -115,7 +160,10 @@ export function Timeline() {
   if (!project) return null;
 
   return (
-    <div className="flex h-[320px] shrink-0 flex-col border-t border-zinc-800 bg-zinc-900">
+    <div className="relative flex h-[320px] shrink-0 flex-col border-t border-zinc-800 bg-zinc-900">
+      {followClaude && agentFeed.length > 0 && (
+        <AgentActivityFeed rows={agentFeed} onSelect={focusAgentFeedRow} />
+      )}
       {/* Toolbar */}
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 px-2">
         <Button size="sm" variant="ghost" onClick={() => void actions.splitAtPlayhead()} title="Split (S)">
@@ -219,6 +267,10 @@ export function Timeline() {
                   tracks={tracks}
                   onSeekEmpty={seekFromClientX}
                   clearSelection={clearSelection}
+                  highlightedIds={highlightedIds}
+                  onDragState={(active) => {
+                    draggingRef.current = active;
+                  }}
                   onMove={(itemId, start, trackId) => {
                     const cur = findItemById(project, itemId);
                     if (!cur) return;
@@ -261,6 +313,22 @@ export function Timeline() {
             >
               <div className="absolute -left-1.5 -top-0 h-3 w-3 rotate-45 bg-violet-500" />
             </div>
+            {cursorTarget && (
+              <div
+                className="pointer-events-none absolute z-40 flex items-start gap-1.5 transition-all duration-150 ease-out"
+                style={{
+                  left: cursorTarget.x,
+                  top: cursorTarget.y,
+                  opacity: cursorActive ? 1 : 0,
+                  transform: "translate(10px, -10px)",
+                }}
+              >
+                <div className="h-0 w-0 border-l-[9px] border-r-[3px] border-t-[14px] border-l-violet-300 border-r-transparent border-t-transparent drop-shadow-[0_0_8px_rgba(167,139,250,0.9)]" />
+                <div className="rounded bg-violet-500 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-lg">
+                  Claude
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -341,6 +409,8 @@ function TrackLane({
   onTrim,
   onSeekEmpty,
   clearSelection,
+  highlightedIds,
+  onDragState,
 }: {
   track: Track;
   zoom: number;
@@ -353,6 +423,8 @@ function TrackLane({
   onTrim: (itemId: string, edge: "start" | "end", timeSec: number) => void;
   onSeekEmpty: (clientX: number) => void;
   clearSelection: () => void;
+  highlightedIds: Set<string>;
+  onDragState: (active: boolean) => void;
 }) {
   return (
     <div
@@ -376,6 +448,8 @@ function TrackLane({
           onSelect={onSelect}
           snap={snap}
           tracks={tracks}
+          highlighted={highlightedIds.has(item.id)}
+          onDragState={onDragState}
           onMove={onMove}
           onTrim={onTrim}
         />
@@ -413,6 +487,8 @@ function ClipView({
   tracks,
   onMove,
   onTrim,
+  highlighted,
+  onDragState,
 }: {
   item: Item;
   zoom: number;
@@ -421,6 +497,8 @@ function ClipView({
   onSelect: (id: string, additive: boolean) => void;
   snap: (t: number, excludeId?: string) => number;
   tracks: Track[];
+  highlighted: boolean;
+  onDragState: (active: boolean) => void;
   onMove: (itemId: string, start: number, trackId: string) => void;
   onTrim: (itemId: string, edge: "start" | "end", timeSec: number) => void;
 }) {
@@ -441,6 +519,7 @@ function ClipView({
       startY: e.clientY,
       origStart: item.start,
     };
+    onDragState(true);
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   };
 
@@ -453,6 +532,7 @@ function ClipView({
         edge === "start"
           ? { kind: "trim-start", startX: e.clientX, origStart: item.start }
           : { kind: "trim-end", startX: e.clientX, origEnd: item.end };
+      onDragState(true);
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
     };
 
@@ -481,6 +561,7 @@ function ClipView({
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current;
     drag.current = null;
+    onDragState(false);
     try {
       (e.target as HTMLElement).releasePointerCapture(e.pointerId);
     } catch {
@@ -567,6 +648,10 @@ function ClipView({
         height: height - 8,
         transform: preview?.dy ? `translateY(${preview.dy}px)` : undefined,
         zIndex: preview ? 30 : 10,
+        boxShadow: highlighted
+          ? "0 0 0 2px rgba(196,181,253,0.95), 0 0 22px rgba(139,92,246,0.85)"
+          : undefined,
+        transition: highlighted ? "box-shadow 600ms ease-out" : undefined,
       }}
       onPointerDown={onPointerDownBody}
       onPointerMove={onPointerMove}
@@ -627,6 +712,68 @@ function ClipView({
       )}
     </div>
   );
+}
+
+function AgentActivityFeed({
+  rows,
+  onSelect,
+}: {
+  rows: Array<{ id: string; label: string; itemIds: string[] }>;
+  onSelect: (rowId: string) => void;
+}) {
+  const [collapsed, setCollapsed] = React.useState(false);
+  return (
+    <div className="absolute bottom-3 left-32 z-50 w-72 overflow-hidden rounded-md border border-violet-400/20 bg-zinc-950/92 shadow-2xl backdrop-blur">
+      <button
+        className="flex h-7 w-full items-center justify-between border-b border-zinc-800 px-2 text-left text-[11px] font-semibold text-violet-200"
+        onClick={() => setCollapsed((v) => !v)}
+      >
+        <span>Claude activity</span>
+        <span className="text-zinc-500">{collapsed ? "+" : "-"}</span>
+      </button>
+      {!collapsed && (
+        <div className="max-h-32 overflow-y-auto py-1">
+          {rows.map((row) => (
+            <button
+              key={row.id}
+              className="block w-full truncate px-2 py-1 text-left text-[11px] text-zinc-300 hover:bg-violet-500/10 hover:text-violet-100"
+              onClick={() => onSelect(row.id)}
+              title={row.label}
+            >
+              {row.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function agentCentroid(
+  project: import("@lyra/timeline").Project | null,
+  tracks: Track[],
+  itemIds: string[],
+  zoom: number,
+): { x: number; y: number } | null {
+  if (!project || itemIds.length === 0) return null;
+  const points: Array<{ x: number; y: number }> = [];
+  for (const id of itemIds) {
+    const item = findItemById(project, id);
+    if (!item) continue;
+    const trackIndex = Math.max(
+      0,
+      tracks.findIndex((track) => track.id === item.trackId),
+    );
+    points.push({
+      x: ((item.start + item.end) / 2) * zoom,
+      y: RULER_HEIGHT + trackIndex * TRACK_HEIGHT + TRACK_HEIGHT / 2,
+    });
+  }
+  if (points.length === 0) return null;
+  return {
+    x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+    y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
+  };
 }
 
 function clipLabel(item: Item): string {

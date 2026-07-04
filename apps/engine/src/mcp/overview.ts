@@ -137,16 +137,55 @@ ids — read them from \`context()\` or tool results.
 ## Quick reference
 
 - **Read**: \`listProjects\`, \`openProject\`, \`context\`, \`viewProjectAssets\`,
-  \`viewItemDetails\`, \`searchProjectAssets\`, \`listEffects\`, \`getEffectDetails\`,
-  \`captureFrame\`, \`listCaptionTemplates\`, \`viewReferenceVideo\`, \`detectFillers\`.
-- **Create**: \`createProject\`, \`addMedia\`, \`addText\`, \`addShape\`, \`addCaptions\`,
-  \`addMotionGraphic\`, \`importFromDir\`.
-- **Edit**: \`editProperties\`, \`transformItem\`, \`moveItem\`, \`changeTrack\`,
-  \`splitItem\`, \`slipItem\`, \`trimItem\`, \`cloneItem\`, \`deleteItems\`,
-  \`removeRanges\`, \`editMotionGraphic\`, \`writeKeyframes\`, \`writeEffects\`,
-  \`createMask\`, \`editMaskProperties\`, \`removeMask\`, \`setTimeRemap\`,
-  \`setVolume\`, \`consolidateTracks\`, \`resizeCanvas\`, \`setReferenceVideo\`.
+  \`viewItemDetails\`, \`searchProjectAssets\`, \`browseTemplatesAndStyles\`,
+  \`listEffects\`, \`getEffectDetails\`, \`captureFrame\`, \`listCaptionTemplates\`,
+  \`viewReferenceVideo\`, \`detectFillers\`.
+- **Create**: \`createProject\` (accepts template/styleName), \`addMedia\`, \`addText\`,
+  \`addShape\`, \`addCaptions\`, \`addMotionGraphic\`, \`removeBackground\`,
+  \`importFromDir\`.
+- **Edit**: \`editProperties\`, \`setTemplate\`, \`transformItem\`, \`moveItem\`,
+  \`changeTrack\`, \`splitItem\`, \`slipItem\`, \`trimItem\`, \`cloneItem\`,
+  \`deleteItems\`, \`removeRanges\`, \`editMotionGraphic\`, \`writeKeyframes\`,
+  \`writeEffects\`, \`createMask\`, \`editMaskProperties\`, \`removeMask\`,
+  \`setTimeRemap\`, \`setVolume\`, \`consolidateTracks\`, \`resizeCanvas\`,
+  \`setReferenceVideo\`.
 - **Export**: \`exportProject\`, \`getExportStatus\`.
+
+---
+
+## Templates, styles & dynamic motion graphics (Wave 5)
+
+**Templates** are canvas/format presets (e.g. "Vlog (Short)" = 1080×1920@30,
+"YouTube (16:9)", "Square Social", "Cinematic"). **Styles** are project-wide
+font/color presets (e.g. "Bold Impact", "Retro Terminal", "Neon Glow") that the
+compositions apply as fallbacks: titles (fontSize ≥ 64) use the style's heading
+font, body/captions use the body font, and text/background/accent/caption-
+highlight colors seed unset item colors. Both are listed by
+\`browseTemplatesAndStyles\`.
+
+- Seed them at creation: \`createProject({template, styleName})\`.
+- Change later: \`setTemplate({template?, styleName?, style?})\` — resizes the
+  canvas and/or sets the project style. Applying a style restyles the whole
+  project without touching individual items.
+
+**Dynamic motion graphics.** \`addMotionGraphic\` accepts EXACTLY ONE of \`preset\`
+(built-in) or \`code\` (a TSX source string rendered as a live component). For
+\`code\`:
+- Default-export a React component; it receives the item's \`props\` as its arg.
+- \`require\` resolves only "react" and "remotion" (use Remotion hooks like
+  \`useCurrentFrame\`, \`interpolate\`, \`spring\`, \`AbsoluteFill\`).
+- A global \`Lyra = { assets, project, style, AssetVideo, AssetImg }\` is injected;
+  embed media with \`<Lyra.AssetVideo assetId="video_1" />\` / \`<Lyra.AssetImg
+  assetId="image_2" />\`. List referenced ids in \`assetRefs\`.
+- Compile/render errors show a red placeholder, never crash the composition.
+- Edit in place with \`editMotionGraphic({action})\`: "updateProps",
+  "updateCode", or "patchCode" (unique find/replace on the stored code).
+
+**Background removal.** \`removeBackground({assetId})\` runs a local matting model
+on an IMAGE asset and creates a NEW transparent-PNG asset (\`<orig>-nobg.png\`);
+add it with \`addMedia\`. Blend modes: set an item's \`blendMode\` (e.g. "screen",
+"multiply", "overlay") via \`editProperties({patch:{blendMode}})\` or the
+\`setBlendMode\` op — applied as CSS mix-blend-mode on the item.
 
 ---
 

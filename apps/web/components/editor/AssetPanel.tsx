@@ -9,9 +9,15 @@ import {
   Plus,
   Trash2,
   Type,
+  Search,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { engine, type EngineAsset } from "@/lib/engine-client";
+import {
+  engine,
+  type EngineAsset,
+  type SearchResult,
+} from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
 import { formatDuration } from "@/lib/format";
 import { itemFromAsset, newTextItem } from "@/lib/item-factory";
@@ -20,14 +26,91 @@ import { Button } from "@/components/ui/button";
 
 export function AssetPanel() {
   const projectId = useEditorStore((s) => s.projectId);
-  const assets = useEditorStore((s) => s.assets);
+  const allAssets = useEditorStore((s) => s.assets);
   const setAssets = useEditorStore((s) => s.setAssets);
   const runOp = useEditorStore((s) => s.runOp);
   const playhead = useEditorStore((s) => s.playhead);
+  const setPlayhead = useEditorStore((s) => s.setPlayhead);
+  const select = useEditorStore((s) => s.select);
+
+  // Footage tab hides reference assets (they live in the Reference tab).
+  const assets = React.useMemo(
+    () => allAssets.filter((a) => !a.isReference),
+    [allAssets],
+  );
 
   const [dragOver, setDragOver] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
+
+  // Semantic footage search (debounced GET /search).
+  const [query, setQuery] = React.useState("");
+  const [results, setResults] = React.useState<SearchResult[] | null>(null);
+  const [searchMode, setSearchMode] = React.useState<"semantic" | "substring">(
+    "semantic",
+  );
+  const [searching, setSearching] = React.useState(false);
+
+  React.useEffect(() => {
+    const q = query.trim();
+    if (!projectId || !q) {
+      setResults(null);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const handle = setTimeout(async () => {
+      try {
+        const r = await engine.search(projectId, q);
+        setResults(r.results);
+        setSearchMode(r.mode);
+      } catch {
+        setResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 300);
+    return () => clearTimeout(handle);
+  }, [query, projectId]);
+
+  const assetById = React.useMemo(
+    () => new Map(allAssets.map((a) => [a.id, a])),
+    [allAssets],
+  );
+
+  /** Click a result: seek to its timestamp + select+add the asset trimmed there. */
+  const openResult = async (r: SearchResult) => {
+    const asset = assetById.get(r.assetId);
+    if (!asset) return;
+    if (typeof r.timestamp === "number") setPlayhead(r.timestamp);
+    select([r.assetId]);
+    if (asset.status !== "ready") {
+      toast.message("Still processing…");
+      return;
+    }
+    try {
+      // Use the matched timestamp as the trimStart default where applicable.
+      const payload = itemFromAsset(asset, playhead);
+      const it = payload.item;
+      if (
+        typeof r.timestamp === "number" &&
+        (asset.kind === "video" || asset.kind === "audio")
+      ) {
+        const remaining = (asset.duration ?? 0) - r.timestamp;
+        if (remaining > 0.1) {
+          const clipLen = Math.min(remaining, 5);
+          it.start = playhead;
+          it.end = playhead + clipLen;
+          it.trimStart = r.timestamp;
+          it.trimEnd = r.timestamp + clipLen;
+        }
+      }
+      await runOp("addItem", payload);
+      toast.success(`Added ${asset.filename}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not add clip");
+    }
+  };
 
   const upload = async (files: File[]) => {
     if (!projectId || files.length === 0) return;
@@ -35,7 +118,7 @@ export function AssetPanel() {
     try {
       const created = await engine.uploadAssets(projectId, files);
       // Merge (WS will flip them to ready).
-      const map = new Map(assets.map((a) => [a.id, a]));
+      const map = new Map(allAssets.map((a) => [a.id, a]));
       for (const a of created) map.set(a.id, a);
       setAssets([...map.values()]);
       toast.success(`Uploaded ${created.length} file${created.length > 1 ? "s" : ""}`);
@@ -71,7 +154,7 @@ export function AssetPanel() {
     if (!projectId) return;
     try {
       await engine.deleteAsset(projectId, asset.id);
-      setAssets(assets.filter((a) => a.id !== asset.id));
+      setAssets(allAssets.filter((a) => a.id !== asset.id));
     } catch {
       toast.error("Delete failed");
     }
@@ -125,23 +208,128 @@ export function AssetPanel() {
         />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-        {assets.length === 0 && (
-          <p className="mt-6 text-center text-xs text-zinc-600">
-            No assets yet
-          </p>
-        )}
-        <div className="flex flex-col gap-2">
-          {assets.map((a) => (
-            <AssetCard
-              key={a.id}
-              asset={a}
-              onAdd={() => addToTimeline(a)}
-              onRemove={() => removeAsset(a)}
-            />
-          ))}
+      {/* Semantic footage search */}
+      <div className="px-3 pb-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search footage…"
+            className="h-8 w-full rounded-md border border-zinc-700 bg-zinc-900 pl-7 pr-7 text-xs text-zinc-100 outline-none focus:border-violet-500"
+          />
+          {query && (
+            <button
+              onClick={() => setQuery("")}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 hover:text-zinc-300"
+              aria-label="Clear search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        {results !== null ? (
+          <SearchResults
+            results={results}
+            searching={searching}
+            mode={searchMode}
+            assetById={assetById}
+            onOpen={openResult}
+          />
+        ) : (
+          <>
+            {assets.length === 0 && (
+              <p className="mt-6 text-center text-xs text-zinc-600">
+                No assets yet
+              </p>
+            )}
+            <div className="flex flex-col gap-2">
+              {assets.map((a) => (
+                <AssetCard
+                  key={a.id}
+                  asset={a}
+                  onAdd={() => addToTimeline(a)}
+                  onRemove={() => removeAsset(a)}
+                />
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SearchResults({
+  results,
+  searching,
+  mode,
+  assetById,
+  onOpen,
+}: {
+  results: SearchResult[];
+  searching: boolean;
+  mode: "semantic" | "substring";
+  assetById: Map<string, EngineAsset>;
+  onOpen: (r: SearchResult) => void;
+}) {
+  if (searching && results.length === 0) {
+    return (
+      <div className="mt-4 flex items-center justify-center gap-1.5 text-xs text-zinc-500">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" /> searching…
+      </div>
+    );
+  }
+  if (results.length === 0) {
+    return (
+      <p className="mt-6 text-center text-xs text-zinc-600">No matches</p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="text-[10px] uppercase tracking-wide text-zinc-600">
+        {results.length} result{results.length > 1 ? "s" : ""}
+        {mode === "substring" ? " · text match (analysis pending)" : " · semantic"}
+      </div>
+      {results.map((r, i) => {
+        const asset = assetById.get(r.assetId);
+        const thumb = absoluteUrl(r.thumbUrl ?? asset?.thumbUrl);
+        return (
+          <button
+            key={`${r.assetId}_${i}`}
+            onClick={() => onOpen(r)}
+            className="group flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-800/40 p-2 text-left hover:border-violet-600/60"
+            title="Seek + add at the matched moment"
+          >
+            <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded bg-zinc-900">
+              {thumb ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={thumb} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <Film className="h-4 w-4 text-zinc-400" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-medium text-zinc-200">
+                {r.filename}
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                {typeof r.timestamp === "number" && (
+                  <span className="rounded bg-zinc-700/60 px-1 text-[10px] text-zinc-300">
+                    {formatDuration(r.timestamp)}
+                  </span>
+                )}
+                <span className="truncate">
+                  {r.snippet ?? r.matchType}
+                </span>
+              </div>
+            </div>
+          </button>
+        );
+      })}
     </div>
   );
 }
