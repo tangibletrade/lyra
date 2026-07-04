@@ -369,6 +369,14 @@ export const Track = z.object({
   index: z.number().int().positive(),
   kind: TrackKind,
   items: z.array(Item).default([]),
+  /** Optional human name shown on the track header rail (UI only). */
+  name: z.string().optional(),
+  /** When true, the track's audible items render at volume 0. */
+  muted: z.boolean().optional(),
+  /** When true, the track (and all its items) is skipped at render. */
+  hidden: z.boolean().optional(),
+  /** When true, the UI rejects drags/edits that would move items on this track. */
+  locked: z.boolean().optional(),
 });
 export type Track = z.infer<typeof Track>;
 

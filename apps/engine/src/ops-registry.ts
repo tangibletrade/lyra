@@ -31,6 +31,7 @@ const WHITELIST = [
   "resizeCanvas",
   "setCaptionItems",
   "addTrack",
+  "setTrackProps",
   "removeRanges",
   "setReferenceVideo",
   "setProjectStyle",

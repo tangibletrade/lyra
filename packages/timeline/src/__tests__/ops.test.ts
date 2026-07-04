@@ -15,6 +15,7 @@ import {
   setReferenceVideo,
   setBlendMode,
   setProjectStyle,
+  setTrackProps,
   setTransform,
   splitItem,
   writeEffects,
@@ -646,5 +647,51 @@ describe("template presets", () => {
     const yt = getTemplatePreset("YouTube (16:9)");
     expect(yt?.canvas).toEqual({ width: 1920, height: 1080, fps: 30 });
     expect(getTemplatePreset("nope")).toBeUndefined();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* setTrackProps                                                              */
+/* -------------------------------------------------------------------------- */
+
+describe("setTrackProps", () => {
+  it("sets and clears muted/hidden/locked flags additively", () => {
+    let p = projectWithVideoTrack();
+    p = setTrackProps(p, { trackId: "track_v", muted: true, hidden: true, locked: true });
+    let t = p.tracks.find((x) => x.id === "track_v")!;
+    expect(t.muted).toBe(true);
+    expect(t.hidden).toBe(true);
+    expect(t.locked).toBe(true);
+
+    // Additive: only touch `muted`; hidden/locked stay.
+    p = setTrackProps(p, { trackId: "track_v", muted: false });
+    t = p.tracks.find((x) => x.id === "track_v")!;
+    expect(t.muted).toBeUndefined();
+    expect(t.hidden).toBe(true);
+    expect(t.locked).toBe(true);
+  });
+
+  it("sets and trims/clears the track name", () => {
+    let p = projectWithVideoTrack();
+    p = setTrackProps(p, { trackId: "track_v", name: "  Broll  " });
+    expect(p.tracks.find((x) => x.id === "track_v")!.name).toBe("Broll");
+    p = setTrackProps(p, { trackId: "track_v", name: "" });
+    expect(p.tracks.find((x) => x.id === "track_v")!.name).toBeUndefined();
+  });
+
+  it("leaves untouched fields alone when args omit them", () => {
+    let p = projectWithVideoTrack();
+    p = setTrackProps(p, { trackId: "track_v", locked: true });
+    // No mention of `muted` → stays undefined, and locked persists.
+    p = setTrackProps(p, { trackId: "track_v", name: "Main" });
+    const t = p.tracks.find((x) => x.id === "track_v")!;
+    expect(t.locked).toBe(true);
+    expect(t.name).toBe("Main");
+    expect(t.muted).toBeUndefined();
+  });
+
+  it("throws TRACK_NOT_FOUND for an unknown track", () => {
+    const p = projectWithVideoTrack();
+    expect(() => setTrackProps(p, { trackId: "nope", muted: true })).toThrow(OpError);
   });
 });

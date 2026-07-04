@@ -195,6 +195,49 @@ export function addTrack(project: Project, args: AddTrackArgs): Project {
   return finalize(p);
 }
 
+export interface SetTrackPropsArgs {
+  trackId: string;
+  /** Rename the track (UI label). Pass null/"" to clear back to the default. */
+  name?: string | null;
+  /** Mute the track's audible items (volume 0 at render). */
+  muted?: boolean;
+  /** Hide the track (skipped at render). */
+  hidden?: boolean;
+  /** Lock the track (UI rejects drags/edits). */
+  locked?: boolean;
+}
+
+/**
+ * Set track-level display/behaviour props (name / muted / hidden / locked).
+ * Additive: only the fields present in `args` are changed. Undefined-valued
+ * boolean flags are cleared (removed) so the doc stays minimal.
+ */
+export function setTrackProps(
+  project: Project,
+  args: SetTrackPropsArgs,
+): Project {
+  const p = clone(project);
+  const track = findTrack(p, args.trackId);
+  const next: Track = { ...track };
+
+  if ("name" in args) {
+    const name = args.name;
+    if (name == null || name.trim() === "") delete next.name;
+    else next.name = name.trim();
+  }
+  const setFlag = (key: "muted" | "hidden" | "locked") => {
+    if (key in args) {
+      if (args[key]) next[key] = true;
+      else delete next[key];
+    }
+  };
+  setFlag("muted");
+  setFlag("hidden");
+  setFlag("locked");
+
+  return finalize(replaceTrack(p, next));
+}
+
 /* -------------------------------------------------------------------------- */
 /* Add item                                                                   */
 /* -------------------------------------------------------------------------- */

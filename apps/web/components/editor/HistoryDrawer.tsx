@@ -43,23 +43,20 @@ export async function saveCheckpointNow(
   }
 }
 
-/** Global Ctrl+S / Cmd+S → manual checkpoint (browser save dialog suppressed). */
+/**
+ * Global "save checkpoint" trigger. The Ctrl/Cmd+S key chord itself lives in the
+ * central bindings registry, which emits `lyra:save-checkpoint`; the command
+ * palette emits the same event. This hook just performs the save so the drawer
+ * can stay closed.
+ */
 export function useCheckpointShortcut() {
   const projectId = useEditorStore((s) => s.projectId);
   React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.shiftKey &&
-        !e.altKey &&
-        (e.key === "s" || e.key === "S")
-      ) {
-        e.preventDefault();
-        if (projectId) void saveCheckpointNow(projectId);
-      }
+    const onSave = () => {
+      if (projectId) void saveCheckpointNow(projectId);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("lyra:save-checkpoint", onSave);
+    return () => window.removeEventListener("lyra:save-checkpoint", onSave);
   }, [projectId]);
 }
 

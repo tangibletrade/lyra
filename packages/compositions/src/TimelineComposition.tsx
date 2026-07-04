@@ -51,8 +51,16 @@ export const TimelineComposition: React.FC<{
   return (
     <LyraProvider value={runtime}>
       <AbsoluteFill style={{ backgroundColor: "#000000" }}>
-        {orderedTracks.map((track) =>
-          track.items.map((item) => {
+        {orderedTracks.map((track) => {
+          // Track-level hide: skip the whole track (items absent from render).
+          const t = track as typeof track & { hidden?: boolean; muted?: boolean };
+          if (t.hidden) return null;
+          return track.items.map((rawItem) => {
+            // Track-level mute: force audible items to volume 0 for this track.
+            const item =
+              t.muted && (rawItem.type === "video" || rawItem.type === "audio")
+                ? ({ ...rawItem, volume: 0 } as Item)
+                : rawItem;
             const from = Math.round(item.start * fps);
             const durationInFrames = Math.max(
               1,
@@ -69,8 +77,8 @@ export const TimelineComposition: React.FC<{
                 <ItemLayer item={item} assets={assets} fps={fps} />
               </Sequence>
             );
-          }),
-        )}
+          });
+        })}
       </AbsoluteFill>
     </LyraProvider>
   );
