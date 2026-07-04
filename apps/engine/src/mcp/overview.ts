@@ -138,13 +138,38 @@ ids — read them from \`context()\` or tool results.
 
 - **Read**: \`listProjects\`, \`openProject\`, \`context\`, \`viewProjectAssets\`,
   \`viewItemDetails\`, \`searchProjectAssets\`, \`listEffects\`, \`getEffectDetails\`,
-  \`captureFrame\`.
+  \`captureFrame\`, \`listCaptionTemplates\`, \`viewReferenceVideo\`, \`detectFillers\`.
 - **Create**: \`createProject\`, \`addMedia\`, \`addText\`, \`addShape\`, \`addCaptions\`,
   \`addMotionGraphic\`, \`importFromDir\`.
 - **Edit**: \`editProperties\`, \`transformItem\`, \`moveItem\`, \`changeTrack\`,
   \`splitItem\`, \`slipItem\`, \`trimItem\`, \`cloneItem\`, \`deleteItems\`,
-  \`editMotionGraphic\`, \`writeKeyframes\`, \`writeEffects\`, \`createMask\`,
-  \`editMaskProperties\`, \`removeMask\`, \`setTimeRemap\`, \`setVolume\`,
-  \`consolidateTracks\`, \`resizeCanvas\`.
+  \`removeRanges\`, \`editMotionGraphic\`, \`writeKeyframes\`, \`writeEffects\`,
+  \`createMask\`, \`editMaskProperties\`, \`removeMask\`, \`setTimeRemap\`,
+  \`setVolume\`, \`consolidateTracks\`, \`resizeCanvas\`, \`setReferenceVideo\`.
 - **Export**: \`exportProject\`, \`getExportStatus\`.
+
+---
+
+## Speech & understanding (Wave 3)
+
+Uploaded video/audio is analyzed locally (Whisper transcription, ffmpeg scene
+detection, CLIP tags + embeddings, MiniLM utterance embeddings) — all cached
+under \`data/models/\`, no API keys. Analysis runs in the background; poll
+\`viewProjectAssets\` and watch each asset's \`analysis\` map
+(\`transcription\`/\`scenes\`/\`vision\` → pending|done|failed|skipped).
+
+- **Captions**: \`addCaptions\` with NO \`utterances\` auto-builds captions from the
+  transcripts of media already on the timeline (word times mapped to timeline
+  time, chunked ≤5 words). \`style\` accepts a template name
+  (\`listCaptionTemplates\`) or an inline style object.
+- **Transcript**: \`context({include:["transcript"]})\` returns utterances mapped to
+  timeline time; \`transcript_words\` returns per-word timings (scope with
+  startSeconds/endSeconds).
+- **Cleanup**: \`detectFillers\` finds filler words + long silences (timeline
+  ranges); feed them to \`removeRanges\` (splits around + deletes, leaving gaps),
+  then \`moveItem\` to close gaps.
+- **Search**: \`searchProjectAssets({query})\` is semantic — CLIP visual + MiniLM
+  spoken-word, ranked, with a timestamp; substring fallback until analysis runs.
+- **Reference**: \`setReferenceVideo({assetId})\` marks a style reference (not
+  timeline footage); \`viewReferenceVideo\` returns a pacing/tags/gist report.
 `;

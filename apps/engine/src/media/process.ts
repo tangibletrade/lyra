@@ -6,6 +6,7 @@ import { getAsset, updateAsset, type AssetMeta } from "../db/repo.js";
 import { toAssetJson } from "./asset-json.js";
 import { broadcast } from "../ws.js";
 import { MEDIA_DIR } from "../paths.js";
+import { enqueueAnalysis } from "../ai/analyze.js";
 
 /**
  * Async media processing: probe + derive proxy / thumbnail / filmstrip /
@@ -77,6 +78,18 @@ async function processAsset(
     projectId,
     asset: toAssetJson(asset),
   });
+
+  // Wave 3: once the asset is usable, kick off local AI analysis (transcription
+  // + scene detection + tagging) on the separate concurrency-1 AI queue. It
+  // updates meta and broadcasts asset:update as each stage completes, and never
+  // blocks or fails the asset itself.
+  if (asset.status === "ready") {
+    try {
+      enqueueAnalysis(projectId, assetId);
+    } catch {
+      /* analysis is best-effort; ignore enqueue errors */
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */

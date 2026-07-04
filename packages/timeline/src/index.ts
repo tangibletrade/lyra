@@ -11,3 +11,4 @@ export * from "./ops.js";
 export * from "./query.js";
 export * from "./animation.js";
 export * from "./effects-registry.js";
+export * from "./caption-templates.js";

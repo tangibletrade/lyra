@@ -7,6 +7,8 @@ import {
   findItem,
   EFFECT_REGISTRY,
   listEffects as listEffectDefs,
+  CAPTION_TEMPLATES,
+  resolveCaptionStyle,
   type ContextInclude,
 } from "@lyra/timeline";
 import { nanoid } from "nanoid";
@@ -25,6 +27,13 @@ import { applyOps } from "../services/apply-ops.js";
 import { DATA_DIR } from "../paths.js";
 import { AGENT_OVERVIEW } from "./overview.js";
 import { MOTION_PRESETS, PRESET_NAMES, isKnownPreset } from "./presets.js";
+import {
+  timelineUtterances,
+  timelineWords,
+} from "../ai/transcript-map.js";
+import { detectFillers as detectFillersImpl } from "../ai/fillers.js";
+import { semanticSearch } from "../ai/search.js";
+import { buildReferenceReport } from "../ai/reference.js";
 import {
   jsonContent,
   errorContent,
@@ -280,29 +289,38 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
           ).filter((c) => set.has(c.type));
         }
 
-        // Transcript sections: read asset transcripts if present (Wave 3 fills
-        // them). Return an empty-but-well-formed structure otherwise.
+        // Transcript sections (Wave 3): map each media item's asset transcript
+        // onto timeline time. `transcript` returns utterances; `transcript_words`
+        // returns per-word timings (scoped by startSeconds/endSeconds).
         if (wants.has("transcript") || wants.has("transcript_words")) {
           const assets = await dbListAssets(id);
           const detail = (ctx.detail ?? {}) as Record<string, unknown>;
-          const segments: unknown[] = [];
-          const words: unknown[] = [];
-          for (const a of assets) {
-            const t = a.transcript as
-              | { segments?: unknown[]; words?: unknown[] }
-              | undefined;
-            if (t?.segments) {
-              for (const s of t.segments) segments.push({ assetId: a.id, ...(s as object) });
-            }
-            if (t?.words) {
-              for (const w of t.words) words.push({ assetId: a.id, ...(w as object) });
-            }
-          }
+          const range = { start: startSeconds, end: endSeconds };
           if (wants.has("transcript")) {
-            detail.transcript = { segments, available: segments.length > 0 };
+            const utts = timelineUtterances(project, assets, range);
+            detail.transcript = {
+              available: utts.length > 0,
+              utterances: utts.map((u) => ({
+                itemId: u.itemId,
+                assetId: u.assetId,
+                start: u.start,
+                end: u.end,
+                text: u.text,
+              })),
+            };
           }
           if (wants.has("transcript_words")) {
-            detail.transcript_words = { words, available: words.length > 0 };
+            const w = timelineWords(project, assets, range);
+            detail.transcript_words = {
+              available: w.length > 0,
+              words: w.map((x) => ({
+                itemId: x.itemId,
+                assetId: x.assetId,
+                text: x.text,
+                start: x.start,
+                end: x.end,
+              })),
+            };
           }
           ctx.detail = detail;
         }
@@ -356,6 +374,9 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
           if (asset) {
             out.assetAnalysis = {
               tags: asset.tags,
+              sceneCuts: asset.sceneCuts,
+              language: asset.language,
+              analysis: asset.analysis,
               transcript: asset.transcript,
               duration: asset.duration,
             };
@@ -589,7 +610,7 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
     "addCaptions",
     {
       description:
-        "Add caption items (one per utterance) from word-timed utterances: utterances:[{words:[{text,start,end}]}]. Optional style and trackId. If utterances are omitted, Lyra will use project asset transcripts when available (Wave 3).",
+        "Add caption items (one per chunk of up to 5 words) to an overlay track. Pass explicit utterances:[{words:[{text,start,end}]}], OR omit them to auto-build captions from the transcripts of video/audio items already on the timeline (word times are mapped to timeline time). style may be a template NAME (clean-bottom | karaoke-highlight | bold-center-word | subtle-lower — see listCaptionTemplates) or an inline style object. Optional trackId (defaults to an overlay track).",
       inputSchema: {
         ...projectIdParam,
         utterances: z
@@ -607,37 +628,98 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
             }),
           )
           .optional(),
-        style: z.record(z.unknown()).optional(),
+        style: z
+          .union([z.string(), z.record(z.unknown())])
+          .optional()
+          .describe("Template name or inline CaptionStyle object."),
         trackId: z.string().optional(),
+        maxWordsPerCaption: z
+          .number()
+          .int()
+          .positive()
+          .max(12)
+          .optional()
+          .describe("Words per caption chunk (default 5)."),
       },
     },
-    async ({ projectId, utterances, style, trackId }) =>
+    async ({ projectId, utterances, style, trackId, maxWordsPerCaption }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
-        let utts = utterances;
-        if (!utts || utts.length === 0) {
-          // Wave 3: pull from asset transcripts. Until then, none available.
-          throw new Error(
-            "NO_UTTERANCES: No utterances provided and no asset transcripts are available yet (Wave 3). Pass utterances explicitly.",
+        const project = await loadProject(id);
+        const chunkSize = maxWordsPerCaption ?? 5;
+
+        // Source utterances: explicit, or built from timeline transcripts.
+        type W = { text: string; start: number; end: number };
+        let wordGroups: W[][];
+        if (utterances && utterances.length > 0) {
+          wordGroups = utterances.map((u) => u.words);
+        } else {
+          const assets = await dbListAssets(id);
+          const utts = timelineUtterances(project, assets);
+          if (utts.length === 0) {
+            throw new Error(
+              "NO_UTTERANCES: No utterances provided and no timeline media has a transcript yet. Upload/place a video or audio clip and wait for analysis, or pass utterances explicitly.",
+            );
+          }
+          wordGroups = utts.map((u) =>
+            u.words.map((w) => ({ text: w.text.trim(), start: w.start, end: w.end })),
           );
         }
-        const ops = utts.map((u) => {
-          const start = Math.min(...u.words.map((w) => w.start));
-          const end = Math.max(...u.words.map((w) => w.end));
-          const item: Record<string, unknown> = {
-            type: "caption",
-            start,
-            end,
-            words: u.words,
-          };
-          if (style) item.style = style;
-          return { op: "addItem", args: { item, trackId } };
-        });
+
+        // Resolve style (template name or inline object) once.
+        const resolvedStyle = resolveCaptionStyle(
+          style as string | Record<string, unknown> | undefined,
+        );
+
+        // Chunk each utterance into <=chunkSize-word captions.
+        const ops: { op: string; args?: unknown }[] = [];
+        let count = 0;
+        for (const words of wordGroups) {
+          for (let i = 0; i < words.length; i += chunkSize) {
+            const chunk = words.slice(i, i + chunkSize);
+            if (chunk.length === 0) continue;
+            const start = Math.min(...chunk.map((w) => w.start));
+            const end = Math.max(...chunk.map((w) => w.end));
+            if (!(end > start)) continue; // skip degenerate
+            const item: Record<string, unknown> = {
+              type: "caption",
+              start,
+              end,
+              words: chunk,
+            };
+            if (resolvedStyle) item.style = resolvedStyle;
+            ops.push({ op: "addItem", args: { item, trackId } });
+            count++;
+          }
+        }
+        if (ops.length === 0) {
+          throw new Error("NO_CAPTIONS: nothing to caption (empty word set).");
+        }
         return mutate(id, ops, (before, after) => ({
-          summary: `Added ${ops.length} caption item(s).`,
+          summary: `Added ${count} caption item(s)${utterances ? "" : " from timeline transcripts"}.`,
           affectedItemIds: newItemIds(before, after),
         }));
       }),
+  );
+
+  server.registerTool(
+    "listCaptionTemplates",
+    {
+      description:
+        "List the built-in caption style templates (name, label, description, and full style). Pass a template name to addCaptions' style param to use one.",
+      inputSchema: {},
+    },
+    async () =>
+      guard(async () =>
+        jsonContent({
+          templates: CAPTION_TEMPLATES.map((t) => ({
+            name: t.name,
+            label: t.label,
+            description: t.description,
+            style: t.style,
+          })),
+        }),
+      ),
   );
 
   server.registerTool(
@@ -1304,28 +1386,167 @@ export function registerTools(server: McpServer, deps: ToolDeps = {}): void {
     "searchProjectAssets",
     {
       description:
-        "Search the project's assets by a substring query over filename and any meta tags/labels. v1 is substring match (semantic search arrives in Wave 3). Returns matching assets.",
+        "Semantic search over the project's assets. Ranks results by CLIP visual similarity (query vs stored frame embeddings) AND MiniLM transcript similarity (query vs spoken utterances), merged. Returns {assetId, matchType:'visual'|'transcript'|'substring', score, timestamp?, snippet?, thumbUrl?}. Falls back to substring match over filename/tags/transcript when embeddings are unavailable (analysis not finished).",
       inputSchema: {
         ...projectIdParam,
         query: z.string(),
+        limit: z.number().int().positive().max(50).optional(),
       },
     },
-    async ({ projectId, query }) =>
+    async ({ projectId, query, limit }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         await loadProject(id);
-        const q = query.toLowerCase();
         const assets = await dbListAssets(id);
-        const matches = assets.filter((a) => {
-          if (a.filename.toLowerCase().includes(q)) return true;
-          if (a.tags?.some((t) => t.toLowerCase().includes(q))) return true;
-          return false;
-        });
+        const { results, mode } = await semanticSearch(
+          query,
+          assets,
+          limit ?? 12,
+        );
         return jsonContent({
           query,
-          matches: matches.map(toAssetJson),
-          count: matches.length,
+          mode,
+          results,
+          count: results.length,
         });
+      }),
+  );
+
+  server.registerTool(
+    "detectFillers",
+    {
+      description:
+        "Scan the transcripts of timeline video/audio items for filler words (um, uh, like, you know, so, actually…) and dead-air silences (>1.5s gaps between words). Returns {itemId, kind:'filler'|'silence', text?, start, end} ranges in TIMELINE seconds, plus guidance. Pass the ranges to removeRanges (then close gaps with moveItem) to tighten the edit.",
+      inputSchema: {
+        ...projectIdParam,
+        startSeconds: z.number().optional(),
+        endSeconds: z.number().optional(),
+      },
+    },
+    async ({ projectId, startSeconds, endSeconds }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        const project = await loadProject(id);
+        const assets = await dbListAssets(id);
+        const hits = detectFillersImpl(project, assets, {
+          start: startSeconds,
+          end: endSeconds,
+        });
+        const fillers = hits.filter((h) => h.kind === "filler").length;
+        const silences = hits.filter((h) => h.kind === "silence").length;
+        return jsonContent({
+          count: hits.length,
+          fillers,
+          silences,
+          hits,
+          guidance:
+            hits.length === 0
+              ? "No fillers or long silences found (or no timeline transcript available yet)."
+              : "To cut these out: group ranges by itemId and call removeRanges({itemId, ranges}) for each item (this splits around and deletes the ranges, leaving gaps in place). Then close the gaps with moveItem, or consolidateTracks. Review before deleting — filler detection is heuristic.",
+        });
+      }),
+  );
+
+  server.registerTool(
+    "removeRanges",
+    {
+      description:
+        "Cut one or more TIMELINE-second ranges out of a single item: the item is split around each range and the in-range segments are deleted. NOTHING else shifts — gaps remain where segments were (close them with moveItem). Ranges must lie within the item's bounds and not overlap. Ideal follow-up to detectFillers. The leftmost surviving segment keeps the item's id; later segments get new ids (returned).",
+      inputSchema: {
+        ...projectIdParam,
+        itemId: z.string(),
+        ranges: z
+          .array(
+            z.object({
+              start: z.number().nonnegative(),
+              end: z.number().nonnegative(),
+            }),
+          )
+          .min(1),
+      },
+    },
+    async ({ projectId, itemId, ranges }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        return mutate(
+          id,
+          [{ op: "removeRanges", args: { itemId, ranges } }],
+          (before, after) => ({
+            summary: `Removed ${ranges.length} range(s) from ${itemId}.`,
+            affectedItemIds: [
+              ...(findItem(after, itemId) ? [itemId] : []),
+              ...newItemIds(before, after),
+            ],
+          }),
+        );
+      }),
+  );
+
+  server.registerTool(
+    "setReferenceVideo",
+    {
+      description:
+        "Designate a project asset as the style REFERENCE video (or pass assetId:null to clear it). A reference is inspiration for pacing/framing/tone — it is NOT placed on the timeline. Inspect it with viewReferenceVideo.",
+      inputSchema: {
+        ...projectIdParam,
+        assetId: z
+          .string()
+          .nullable()
+          .describe("Asset id to set as reference, or null to clear."),
+      },
+    },
+    async ({ projectId, assetId }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        if (assetId !== null) {
+          const assets = await dbListAssets(id);
+          if (!assets.some((a) => a.id === assetId)) {
+            throw new Error(`ASSET_NOT_FOUND: ${assetId}`);
+          }
+        }
+        return mutate(
+          id,
+          [{ op: "setReferenceVideo", args: { assetId } }],
+          () => ({
+            summary:
+              assetId === null
+                ? "Cleared the project reference video."
+                : `Set reference video to ${assetId}.`,
+            affectedItemIds: [],
+          }),
+        );
+      }),
+  );
+
+  server.registerTool(
+    "viewReferenceVideo",
+    {
+      description:
+        "Return a style report for the project's reference video (set via setReferenceVideo): shot rhythm (avg shot length + pace from scene cuts), a tag summary, and a transcript gist. Use it for STYLE guidance only — the reference is not timeline footage. Optionally pass assetId to report on a specific asset instead.",
+      inputSchema: {
+        ...projectIdParam,
+        assetId: z.string().optional(),
+      },
+    },
+    async ({ projectId, assetId }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        const project = await loadProject(id);
+        const targetId =
+          assetId ??
+          (project as { referenceAssetId?: string }).referenceAssetId;
+        if (!targetId) {
+          throw new Error(
+            "NO_REFERENCE: No reference video is set. Call setReferenceVideo({assetId}) first, or pass assetId.",
+          );
+        }
+        const assets = await dbListAssets(id);
+        const asset = assets.find((a) => a.id === targetId);
+        if (!asset) throw new Error(`ASSET_NOT_FOUND: ${targetId}`);
+        const report = buildReferenceReport(asset);
+        return {
+          content: [{ type: "text" as const, text: report.report }],
+        };
       }),
   );
 

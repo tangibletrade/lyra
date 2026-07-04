@@ -23,8 +23,20 @@ export interface AssetJson {
   waveformUrl?: string;
   transcript?: unknown;
   tags?: string[];
+  sceneCuts?: number[];
+  language?: string;
+  analysis?: Record<string, string>;
+  /** Short summary of the transcript (first ~200 chars) for quick scanning. */
+  transcriptSummary?: string;
   error?: string;
   createdAt: number;
+}
+
+/** First ~200 chars of the transcript text, if any. */
+function transcriptSummary(transcript: unknown): string | undefined {
+  const text = (transcript as { text?: string } | undefined)?.text;
+  if (typeof text !== "string" || text.length === 0) return undefined;
+  return text.length > 200 ? text.slice(0, 199) + "…" : text;
 }
 
 export function toAssetJson(a: AssetMeta): AssetJson {
@@ -46,6 +58,10 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     waveformUrl: a.waveformUrl,
     transcript: a.transcript,
     tags: a.tags,
+    sceneCuts: a.sceneCuts,
+    language: a.language,
+    analysis: a.analysis,
+    transcriptSummary: transcriptSummary(a.transcript),
     error: a.error,
     createdAt: a.createdAt,
   };

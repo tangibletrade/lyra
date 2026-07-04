@@ -47,6 +47,24 @@ export interface AssetMeta {
   waveformUrl?: string;
   transcript?: unknown;
   tags?: string[];
+  /** Wave 3b: ffmpeg scene-cut timestamps (seconds). */
+  sceneCuts?: number[];
+  /** Wave 3b: per-frame CLIP image embeddings [{t, embedding:number[512]}]. */
+  clipFrames?: Array<{ t: number; embedding: number[] }>;
+  /** Wave 3b: per-utterance MiniLM text embeddings for semantic search. */
+  textEmbeddings?: Array<{
+    start: number;
+    end: number;
+    text: string;
+    embedding: number[];
+  }>;
+  /** Detected transcript language (whisper). */
+  language?: string;
+  /**
+   * Per-stage AI analysis status, surfaced to the UI/agents. Each stage is one
+   * of "pending" | "done" | "failed" | "skipped".
+   */
+  analysis?: Record<string, string>;
   error?: string;
   createdAt: number;
 }

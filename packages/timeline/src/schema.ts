@@ -393,6 +393,13 @@ export const Project = z.object({
   durationOverride: z.number().nonnegative().optional(),
   tracks: z.array(Track).default([]),
   assets: z.array(Asset).default([]),
+  /**
+   * Optional asset id designated as the project's style reference video
+   * (Wave 3b). Its analysis (scene rhythm, tags, transcript gist) is surfaced
+   * by the `viewReferenceVideo` MCP tool for style guidance — it is inspiration,
+   * not timeline content.
+   */
+  referenceAssetId: z.string().optional(),
   /** Monotonic version, bumped by the engine on each op. */
   version: z.number().int().nonnegative().default(0),
 });

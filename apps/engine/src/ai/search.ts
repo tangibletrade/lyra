@@ -1,0 +1,161 @@
+import type { AssetMeta } from "../db/repo.js";
+import { cosine } from "./pipelines.js";
+import { embedClipText } from "./vision.js";
+import { embedQuery } from "./embeddings.js";
+
+/**
+ * Semantic project-asset search (Wave 3b). Blends two signals:
+ *   - visual:     CLIP text embedding of the query vs each stored frame embedding.
+ *   - transcript: MiniLM query embedding vs each stored utterance embedding.
+ * Results are merged and ranked by score. If no embeddings exist (analysis not
+ * run / failed), falls back to substring matching over filename + tags so the
+ * tool always returns something useful.
+ */
+
+export interface SearchResult {
+  assetId: string;
+  filename: string;
+  kind: string;
+  score: number;
+  matchType: "visual" | "transcript" | "substring";
+  /** For visual/transcript matches: the asset-time the match points at. */
+  timestamp?: number;
+  /** For transcript matches: the matched utterance text. */
+  snippet?: string;
+  thumbUrl?: string;
+}
+
+const VISUAL_FLOOR = 0.18;
+const TRANSCRIPT_FLOOR = 0.25;
+
+export async function semanticSearch(
+  query: string,
+  assets: AssetMeta[],
+  limit = 12,
+): Promise<{ results: SearchResult[]; mode: "semantic" | "substring" }> {
+  const hasEmbeddings = assets.some(
+    (a) =>
+      (a.clipFrames && a.clipFrames.length > 0) ||
+      (a.textEmbeddings && a.textEmbeddings.length > 0),
+  );
+
+  if (!hasEmbeddings) {
+    return { results: substringSearch(query, assets, limit), mode: "substring" };
+  }
+
+  const results: SearchResult[] = [];
+
+  // Visual: embed query in CLIP text space (best-effort).
+  let clipVec: number[] | null = null;
+  try {
+    clipVec = await embedClipText(query);
+  } catch {
+    clipVec = null;
+  }
+  if (clipVec) {
+    for (const a of assets) {
+      if (!a.clipFrames?.length) continue;
+      let best = -Infinity;
+      let bestT = 0;
+      for (const f of a.clipFrames) {
+        const sim = cosine(clipVec, f.embedding);
+        if (sim > best) {
+          best = sim;
+          bestT = f.t;
+        }
+      }
+      if (best >= VISUAL_FLOOR) {
+        results.push({
+          assetId: a.id,
+          filename: a.filename,
+          kind: a.kind,
+          score: round(best),
+          matchType: "visual",
+          timestamp: bestT,
+          thumbUrl: a.thumbUrl,
+        });
+      }
+    }
+  }
+
+  // Transcript: embed query with MiniLM (best-effort).
+  let textVec: number[] | null = null;
+  try {
+    textVec = await embedQuery(query);
+  } catch {
+    textVec = null;
+  }
+  if (textVec) {
+    for (const a of assets) {
+      if (!a.textEmbeddings?.length) continue;
+      let best = -Infinity;
+      let bestU: { start: number; text: string } | null = null;
+      for (const u of a.textEmbeddings) {
+        const sim = cosine(textVec, u.embedding);
+        if (sim > best) {
+          best = sim;
+          bestU = { start: u.start, text: u.text };
+        }
+      }
+      if (best >= TRANSCRIPT_FLOOR && bestU) {
+        results.push({
+          assetId: a.id,
+          filename: a.filename,
+          kind: a.kind,
+          score: round(best),
+          matchType: "transcript",
+          timestamp: bestU.start,
+          snippet: bestU.text,
+          thumbUrl: a.thumbUrl,
+        });
+      }
+    }
+  }
+
+  // Merge: keep the best per (asset, matchType); rank by score.
+  results.sort((a, b) => b.score - a.score);
+  const trimmed = results.slice(0, limit);
+
+  // If semantic yielded nothing, fall back to substring.
+  if (trimmed.length === 0) {
+    return { results: substringSearch(query, assets, limit), mode: "substring" };
+  }
+  return { results: trimmed, mode: "semantic" };
+}
+
+/** Substring fallback over filename + tags + transcript summary. */
+function substringSearch(
+  query: string,
+  assets: AssetMeta[],
+  limit: number,
+): SearchResult[] {
+  const q = query.toLowerCase();
+  const out: SearchResult[] = [];
+  for (const a of assets) {
+    let hit = false;
+    let snippet: string | undefined;
+    if (a.filename.toLowerCase().includes(q)) hit = true;
+    if (a.tags?.some((t) => t.toLowerCase().includes(q))) hit = true;
+    const text = (a.transcript as { text?: string } | undefined)?.text;
+    if (text && text.toLowerCase().includes(q)) {
+      hit = true;
+      snippet = text.slice(0, 160);
+    }
+    if (hit) {
+      out.push({
+        assetId: a.id,
+        filename: a.filename,
+        kind: a.kind,
+        score: 1,
+        matchType: "substring",
+        snippet,
+        thumbUrl: a.thumbUrl,
+      });
+    }
+  }
+  return out.slice(0, limit);
+}
+
+function round(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}

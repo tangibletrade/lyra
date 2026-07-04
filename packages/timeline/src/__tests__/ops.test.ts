@@ -10,7 +10,9 @@ import {
   interpolateKeyframes,
   moveItem,
   OpError,
+  removeRanges,
   resizeCanvas,
+  setReferenceVideo,
   setTransform,
   splitItem,
   writeEffects,
@@ -393,5 +395,131 @@ describe("misc ops", () => {
     const detailed = getContext(p, { include: ["effects", "content"] });
     expect(detailed.detail).toBeDefined();
     expect((detailed.detail!.effects as any[])[0]!.itemId).toBe("video_1_1");
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* removeRanges                                                                */
+/* -------------------------------------------------------------------------- */
+
+describe("removeRanges", () => {
+  it("removes a single interior range, splitting into two segments with correct trims", () => {
+    // Video occupies timeline [0,10), source trimStart 0..10.
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 10, trimStart: 0, trimEnd: 10 });
+    p = removeRanges(p, { itemId: "video_1_1", ranges: [{ start: 4, end: 6 }] });
+
+    const items = p.tracks[0]!.items;
+    expect(items).toHaveLength(2);
+    const [left, right] = items as any[];
+    // Left keeps original id, timeline [0,4), source [0,4).
+    expect(left.id).toBe("video_1_1");
+    expect(left.start).toBe(0);
+    expect(left.end).toBe(4);
+    expect(left.trimStart).toBe(0);
+    expect(left.trimEnd).toBe(4);
+    // Right is a new id, stays in place at [6,10) (no ripple), source [6,10).
+    expect(right.id).not.toBe("video_1_1");
+    expect(right.start).toBe(6);
+    expect(right.end).toBe(10);
+    expect(right.trimStart).toBe(6);
+    expect(right.trimEnd).toBe(10);
+  });
+
+  it("honors a non-zero trimStart offset when recomputing survivor trims", () => {
+    // Timeline [0,10) but the source window starts at trimStart=100.
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 10, trimStart: 100, trimEnd: 110 });
+    p = removeRanges(p, { itemId: "video_1_1", ranges: [{ start: 2, end: 5 }] });
+
+    const [left, right] = p.tracks[0]!.items as any[];
+    expect(left.start).toBe(0);
+    expect(left.end).toBe(2);
+    expect(left.trimStart).toBe(100);
+    expect(left.trimEnd).toBe(102);
+    expect(right.start).toBe(5);
+    expect(right.end).toBe(10);
+    expect(right.trimStart).toBe(105);
+    expect(right.trimEnd).toBe(110);
+  });
+
+  it("removes multiple ranges, yielding one segment per surviving gap", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 12, trimStart: 0, trimEnd: 12 });
+    p = removeRanges(p, {
+      itemId: "video_1_1",
+      ranges: [
+        { start: 2, end: 3 },
+        { start: 7, end: 9 },
+      ],
+    });
+    const items = p.tracks[0]!.items as any[];
+    // Survivors: [0,2), [3,7), [9,12).
+    expect(items.map((i) => [i.start, i.end])).toEqual([
+      [0, 2],
+      [3, 7],
+      [9, 12],
+    ]);
+    // Ids: first keeps original, others are fresh + unique.
+    const ids = items.map((i) => i.id);
+    expect(ids[0]).toBe("video_1_1");
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("drops the leading segment when a range starts at the item head", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 10, trimStart: 0, trimEnd: 10 });
+    p = removeRanges(p, { itemId: "video_1_1", ranges: [{ start: 0, end: 3 }] });
+    const items = p.tracks[0]!.items as any[];
+    expect(items).toHaveLength(1);
+    expect(items[0].start).toBe(3);
+    expect(items[0].end).toBe(10);
+    expect(items[0].trimStart).toBe(3);
+    // Sole survivor keeps the original id.
+    expect(items[0].id).toBe("video_1_1");
+  });
+
+  it("rejects an out-of-bounds range", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 10 });
+    expect(() =>
+      removeRanges(p, { itemId: "video_1_1", ranges: [{ start: 8, end: 12 }] }),
+    ).toThrowError(OpError);
+  });
+
+  it("rejects removing the entire item", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 10 });
+    expect(() =>
+      removeRanges(p, { itemId: "video_1_1", ranges: [{ start: 0, end: 10 }] }),
+    ).toThrowError(OpError);
+  });
+
+  it("rejects overlapping ranges", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 10 });
+    expect(() =>
+      removeRanges(p, {
+        itemId: "video_1_1",
+        ranges: [
+          { start: 2, end: 6 },
+          { start: 4, end: 8 },
+        ],
+      }),
+    ).toThrowError(OpError);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* setReferenceVideo                                                           */
+/* -------------------------------------------------------------------------- */
+
+describe("setReferenceVideo", () => {
+  it("sets and clears the project reference asset id", () => {
+    let p = projectWithVideoTrack();
+    p = setReferenceVideo(p, { assetId: "video_1" });
+    expect(p.referenceAssetId).toBe("video_1");
+    p = setReferenceVideo(p, { assetId: null });
+    expect(p.referenceAssetId).toBeUndefined();
   });
 });

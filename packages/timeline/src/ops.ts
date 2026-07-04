@@ -493,6 +493,150 @@ export function deleteItems(project: Project, args: DeleteItemsArgs): Project {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Remove ranges (split-out + delete in-range segments)                       */
+/* -------------------------------------------------------------------------- */
+
+export interface RemoveRangesArgs {
+  itemId: string;
+  /**
+   * Timeline-second ranges to cut OUT of the item. The item is split around
+   * each range and the in-range segments are deleted. NOTHING else on the
+   * timeline shifts — gaps remain where the removed segments were (close them
+   * afterwards with moveItem). Ranges must lie within the item's [start, end)
+   * and must not touch the item's exact head or tail wholesale in a way that
+   * would delete the entire item.
+   */
+  ranges: Array<{ start: number; end: number }>;
+}
+
+/**
+ * Split an item around each given timeline-second range and delete the
+ * in-range segments, keeping the surviving segments in place (no ripple).
+ * Trims for media items are recomputed from each surviving segment's timeline
+ * offset (respecting timeRemap speed), matching splitItem's math. The leftmost
+ * surviving segment keeps the original id; later segments get fresh ids.
+ */
+export function removeRanges(project: Project, args: RemoveRangesArgs): Project {
+  const p = clone(project);
+  const { track, item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+
+  if (!args.ranges || args.ranges.length === 0) {
+    throw new OpError("INVALID_ARGS", "removeRanges requires at least one range");
+  }
+
+  // Normalize + validate ranges against the item bounds.
+  const ranges = args.ranges
+    .map((r) => ({ start: r.start, end: r.end }))
+    .sort((a, b) => a.start - b.start);
+  for (const r of ranges) {
+    if (r.end <= r.start) {
+      throw new OpError(
+        "INVALID_ARGS",
+        `Range end (${r.end}) must be greater than start (${r.start})`,
+      );
+    }
+    if (r.start < item.start - 1e-9 || r.end > item.end + 1e-9) {
+      throw new OpError(
+        "TIME_OUT_OF_BOUNDS",
+        `Range [${r.start}, ${r.end}] is outside item bounds [${item.start}, ${item.end}]`,
+      );
+    }
+  }
+  // Reject overlapping ranges (ambiguous).
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i]!.start < ranges[i - 1]!.end - 1e-9) {
+      throw new OpError(
+        "INVALID_ARGS",
+        `Ranges overlap: [${ranges[i - 1]!.start}, ${ranges[i - 1]!.end}] and [${ranges[i]!.start}, ${ranges[i]!.end}]`,
+      );
+    }
+  }
+
+  // Compute the surviving segments (complement of the removed ranges within
+  // the item). Clamp to item bounds and drop zero/negative-width slivers.
+  const survivors: Array<{ start: number; end: number }> = [];
+  let cursor = item.start;
+  for (const r of ranges) {
+    const segEnd = Math.max(item.start, Math.min(r.start, item.end));
+    if (segEnd - cursor > 1e-6) survivors.push({ start: cursor, end: segEnd });
+    cursor = Math.max(cursor, Math.min(r.end, item.end));
+  }
+  if (item.end - cursor > 1e-6) survivors.push({ start: cursor, end: item.end });
+
+  if (survivors.length === 0) {
+    throw new OpError(
+      "INVALID_ARGS",
+      "removeRanges would delete the entire item; use deleteItems instead",
+    );
+  }
+
+  const speed =
+    "timeRemap" in item && (item as { timeRemap?: TimeRemap }).timeRemap
+      ? (item as { timeRemap: TimeRemap }).timeRemap.speed
+      : 1;
+
+  // Build a fresh item for each survivor. The first keeps the original id.
+  const newItems: Item[] = [];
+  survivors.forEach((seg, idx) => {
+    const seg2 = clone(item);
+    seg2.start = seg.start;
+    seg2.end = seg.end;
+    if (hasTrim(item) && hasTrim(seg2)) {
+      // Source seconds consumed from the item's own head to this segment.
+      const headOffset = (seg.start - item.start) * speed;
+      const tailOffset = (seg.end - item.start) * speed;
+      seg2.trimStart = item.trimStart + headOffset;
+      seg2.trimEnd = item.trimStart + tailOffset;
+    }
+    if (idx > 0) {
+      const base =
+        "assetId" in item && item.assetId
+          ? (item.assetId as string)
+          : idPrefixFor(item.type);
+      // Recompute id uniqueness against the project + already-minted ids.
+      const taken = new Set<string>();
+      for (const t of p.tracks) for (const i of t.items) taken.add(i.id);
+      for (const ni of newItems) taken.add(ni.id);
+      let n = 1;
+      while (taken.has(`${base}_${n}`)) n++;
+      seg2.id = `${base}_${n}`;
+    }
+    newItems.push(validateItem(seg2));
+  });
+
+  const newTrack: Track = {
+    ...track,
+    items: track.items
+      .flatMap((i) => (i.id === item.id ? newItems : [i]))
+      .sort((a, b) => a.start - b.start),
+  };
+  return finalize(replaceTrack(p, newTrack));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Set reference video (project-level style reference)                        */
+/* -------------------------------------------------------------------------- */
+
+export interface SetReferenceVideoArgs {
+  /** Asset id to mark as the style reference, or null to clear it. */
+  assetId: string | null;
+}
+
+export function setReferenceVideo(
+  project: Project,
+  args: SetReferenceVideoArgs,
+): Project {
+  const p = clone(project);
+  if (args.assetId === null) {
+    delete (p as { referenceAssetId?: string }).referenceAssetId;
+  } else {
+    p.referenceAssetId = args.assetId;
+  }
+  return finalize(p);
+}
+
+/* -------------------------------------------------------------------------- */
 /* Clone item                                                                 */
 /* -------------------------------------------------------------------------- */
 

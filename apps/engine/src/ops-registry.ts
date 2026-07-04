@@ -31,6 +31,8 @@ const WHITELIST = [
   "resizeCanvas",
   "setCaptionItems",
   "addTrack",
+  "removeRanges",
+  "setReferenceVideo",
 ] as const;
 
 export type OpName = (typeof WHITELIST)[number];
