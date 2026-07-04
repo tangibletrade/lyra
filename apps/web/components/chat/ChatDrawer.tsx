@@ -86,11 +86,11 @@ export function ChatDrawer() {
   if (!open) return null;
 
   return (
-    <aside className="flex h-full w-[360px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900">
+    <aside className="flex h-full w-[360px] shrink-0 flex-col border-l border-line-0 bg-bg-1">
       {/* Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-800 px-3">
-        <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
-          <Sparkles className="h-4 w-4 text-violet-400" /> AI Copilot
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-line-0 px-3">
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-ink-0">
+          <Sparkles className="h-4 w-4 text-ai" /> AI Copilot
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -124,8 +124,8 @@ export function ChatDrawer() {
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-            <Sparkles className="h-8 w-8 text-zinc-700" />
-            <p className="text-sm text-zinc-500">
+            <Sparkles className="h-8 w-8 text-ink-2" />
+            <p className="text-sm text-ink-2">
               Ask the copilot to edit this project.
             </p>
             <div className="flex flex-col gap-1.5">
@@ -136,7 +136,7 @@ export function ChatDrawer() {
                     if (busy) return;
                     void send(s);
                   }}
-                  className="rounded-full border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:border-violet-500 hover:text-violet-200"
+                  className="rounded-full border border-line-1 px-3 py-1.5 text-xs text-ink-1 hover:border-ai hover:text-ai"
                 >
                   {s}
                 </button>
@@ -149,7 +149,7 @@ export function ChatDrawer() {
           <div key={m.id}>
             {m.role === "user" ? (
               <div className="flex justify-end">
-                <div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-violet-600/90 px-3 py-2 text-[13px] text-white">
+                <div className="max-w-[85%] whitespace-pre-wrap rounded-card bg-bg-3 px-3 py-2 text-[13px] text-ink-0">
                   {m.text}
                 </div>
               </div>
@@ -160,8 +160,8 @@ export function ChatDrawer() {
                 ))}
                 {m.text && <Markdown text={m.text} />}
                 {m.streaming && !m.text && m.toolCalls.length === 0 && (
-                  <div className="flex items-center gap-1.5 text-xs text-zinc-500">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-400" />
+                  <div className="flex items-center gap-1.5 text-xs text-ink-2">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ai" />
                     Thinking…
                   </div>
                 )}
@@ -171,14 +171,14 @@ export function ChatDrawer() {
         ))}
 
         {error && (
-          <div className="flex items-start gap-2 rounded-md border border-amber-900/50 bg-amber-950/30 p-2 text-[12px] text-amber-200">
+          <div className="flex items-start gap-2 rounded-card border border-warn/50 bg-warn/10 p-2 text-[12px] text-warn">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <div className="space-y-1">
               <div>{error}</div>
               {notConfigured && (
                 <button
                   onClick={() => setSettingsOpen(true)}
-                  className="font-medium text-amber-100 underline"
+                  className="font-medium text-warn underline"
                 >
                   Open chat settings to add an API key
                 </button>
@@ -189,8 +189,8 @@ export function ChatDrawer() {
       </div>
 
       {/* Input */}
-      <div className="shrink-0 border-t border-zinc-800 p-2.5">
-        <div className="flex items-end gap-2 rounded-lg border border-zinc-700 bg-zinc-950 p-1.5 focus-within:border-violet-500">
+      <div className="shrink-0 border-t border-line-0 p-2.5">
+        <div className="flex items-end gap-2 rounded-card border border-line-1 bg-bg-2 p-1.5 focus-within:border-accent">
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -202,7 +202,7 @@ export function ChatDrawer() {
             }}
             rows={1}
             placeholder="Ask the copilot… (Enter to send, Shift+Enter for newline)"
-            className="max-h-32 min-h-[28px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[13px] text-zinc-100 outline-none placeholder:text-zinc-600"
+            className="max-h-32 min-h-[28px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[13px] text-ink-0 outline-none placeholder:text-ink-2"
           />
           {busy ? (
             <Button variant="destructive" size="icon" title="Stop" onClick={stop}>

@@ -37,16 +37,16 @@ export function LeftPanel() {
   }, [leftTab, clearLeftTabRequest]);
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-800 bg-zinc-900">
-      <div className="flex shrink-0 border-b border-zinc-800">
+    <aside className="flex w-64 shrink-0 flex-col border-r border-line-0 bg-bg-1">
+      <div className="flex shrink-0 border-b border-line-0">
         {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 px-1 py-2 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-500 ${
+            className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 px-1 py-2 text-[11px] font-medium transition-colors ${
               tab === t.id
-                ? "border-violet-500 text-zinc-100"
-                : "border-transparent text-zinc-500 hover:text-zinc-300"
+                ? "border-accent text-ink-0"
+                : "border-transparent text-ink-2 hover:text-ink-1"
             }`}
             title={t.label}
           >

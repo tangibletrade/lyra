@@ -32,7 +32,7 @@ export function SafeZoneOverlay({
           }}
         >
           <span
-            className="absolute left-1 top-1 rounded bg-red-600/80 px-1 py-0.5 font-medium text-white"
+            className="absolute left-1 top-1 rounded-control bg-danger/85 px-1 py-0.5 font-medium text-ink-0"
             style={{ fontSize: Math.max(8, Math.min(w, h) * 0.022) }}
           >
             {o.label}
@@ -52,7 +52,7 @@ export function SafeZoneOverlay({
         }}
       >
         <span
-          className="absolute left-1 top-1 rounded bg-emerald-600/80 px-1 py-0.5 font-medium text-white"
+          className="absolute left-1 top-1 rounded-control bg-accent-dim px-1 py-0.5 font-medium text-ink-0"
           style={{ fontSize: Math.max(8, Math.min(w, h) * 0.022) }}
         >
           title-safe

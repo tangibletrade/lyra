@@ -16,10 +16,10 @@ export function ToolChip({ call }: { call: ToolCall }) {
   return (
     <div
       className={cn(
-        "rounded-md border text-[12px]",
+        "rounded-card border text-[12px]",
         call.isError
-          ? "border-red-900/60 bg-red-950/30"
-          : "border-zinc-800 bg-zinc-900/70",
+          ? "border-danger/60 bg-danger/10"
+          : "border-ai/40 bg-ai-dim",
       )}
     >
       <button
@@ -28,35 +28,35 @@ export function ToolChip({ call }: { call: ToolCall }) {
       >
         <ChevronRight
           className={cn(
-            "h-3 w-3 shrink-0 text-zinc-500 transition-transform",
+            "h-3 w-3 shrink-0 text-ink-2 transition-transform",
             open && "rotate-90",
           )}
         />
         {!call.done ? (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-violet-400" />
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-ai" />
         ) : call.isError ? (
-          <AlertTriangle className="h-3 w-3 shrink-0 text-red-400" />
+          <AlertTriangle className="h-3 w-3 shrink-0 text-danger" />
         ) : (
-          <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+          <Check className="h-3 w-3 shrink-0 text-accent" />
         )}
-        <Wrench className="h-3 w-3 shrink-0 text-zinc-500" />
-        <span className="truncate font-mono text-zinc-200">{call.name}</span>
+        <Wrench className="h-3 w-3 shrink-0 text-ai" />
+        <span className="truncate font-mono text-ink-0">{call.name}</span>
         {!open && call.summary && (
-          <span className="ml-auto truncate text-[11px] text-zinc-500">
+          <span className="ml-auto truncate text-[11px] text-ink-2">
             {firstLine(call.summary)}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="space-y-2 border-t border-zinc-800 px-2 py-1.5">
+        <div className="space-y-2 border-t border-ai/40 px-2 py-1.5">
           {call.input != null && (
-            <pre className="overflow-x-auto rounded bg-zinc-950 p-1.5 text-[11px] text-zinc-400">
+            <pre className="overflow-x-auto rounded-control bg-bg-2 p-1.5 text-[11px] text-ink-1 font-mono">
               {safeJson(call.input)}
             </pre>
           )}
           {call.summary && (
-            <div className="whitespace-pre-wrap text-[11px] text-zinc-300">
+            <div className="whitespace-pre-wrap text-[11px] text-ink-1">
               {call.summary}
             </div>
           )}
@@ -68,7 +68,7 @@ export function ToolChip({ call }: { call: ToolCall }) {
                   key={i}
                   src={`data:image/png;base64,${b64}`}
                   alt="captured frame"
-                  className="h-20 rounded border border-zinc-700"
+                  className="h-20 rounded-control border border-line-1"
                 />
               ))}
             </div>

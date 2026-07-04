@@ -12,8 +12,8 @@ import { TimelineComposition } from "@lyra/compositions";
 import { projectDuration } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
 import { buildAssetMap } from "@/lib/assets";
-import { formatTimecode } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { Timecode } from "@/components/ui/timecode";
 import {
   PlatformPreview,
   PREVIEW_MODES,
@@ -179,7 +179,7 @@ export function PreviewPanel() {
   // The Player node, sized to a given box (letterbox handled by the box math).
   const player = (w: number, h: number) => (
     <div
-      className="relative shrink-0 shadow-lg shadow-black/50 ring-1 ring-zinc-800"
+      className="relative shrink-0 ring-1 ring-line-0"
       style={{ width: Math.max(1, w), height: Math.max(1, h) }}
     >
       <Player
@@ -208,10 +208,12 @@ export function PreviewPanel() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-zinc-950">
+    <div className="flex min-h-0 flex-1 flex-col bg-bg-0">
+      {/* Stage/letterbox behind the canvas must be pure black (rule 8) so warm-
+          black chrome never touches the image area. */}
       <div
         ref={containerRef}
-        className={`relative min-h-0 flex-1 ${
+        className={`relative min-h-0 flex-1 bg-black ${
           zoomMode === "fit" || platformActive ? "overflow-auto" : "overflow-auto"
         }`}
       >
@@ -239,7 +241,7 @@ export function PreviewPanel() {
         )}
       </div>
 
-      <div className="flex h-11 shrink-0 items-center justify-between border-t border-zinc-800 bg-zinc-900 px-3">
+      <div className="flex h-11 shrink-0 items-center justify-between border-t border-line-0 bg-bg-1 px-3">
         <div className="flex items-center gap-1">
           <Button size="icon" variant="ghost" onClick={() => step(-1)} title="Prev frame">
             <SkipBack className="h-4 w-4" />
@@ -261,10 +263,12 @@ export function PreviewPanel() {
           </Button>
         </div>
 
-        <div className="font-mono text-xs text-zinc-400">
-          {formatTimecode(displayTime, fps)}{" "}
-          <span className="text-zinc-600">/ {formatTimecode(durationSec, fps)}</span>
-          <span className="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-500">
+        <div className="flex items-center gap-1 text-xs text-ink-1">
+          <Timecode seconds={displayTime} fps={fps} />
+          <span className="text-ink-2">
+            / <Timecode seconds={durationSec} fps={fps} />
+          </span>
+          <span className="ml-2 rounded-control bg-bg-2 px-1.5 py-0.5 font-mono tabular-nums text-[11px] text-ink-2">
             F {currentFrame}
           </span>
         </div>
@@ -273,7 +277,7 @@ export function PreviewPanel() {
           <select
             value={platform}
             onChange={(e) => setPlatform(e.target.value as PlatformId)}
-            className="h-7 rounded border border-zinc-700 bg-zinc-950 px-1.5 text-[11px] text-zinc-300 outline-none focus:border-violet-500"
+            className="h-7 rounded-control border border-line-1 bg-bg-2 px-1.5 text-[11px] text-ink-1 outline-none"
             title="Preview on a social platform"
           >
             {PREVIEW_MODES.map((m) => (
@@ -285,10 +289,10 @@ export function PreviewPanel() {
           {platformActive && (
             <button
               onClick={() => setShowSafeZones((v) => !v)}
-              className={`h-7 rounded border px-2 text-[11px] outline-none transition-colors ${
+              className={`h-7 rounded-control border px-2 text-[11px] outline-none transition-colors ${
                 showSafeZones
-                  ? "border-emerald-500/60 bg-emerald-500/10 text-emerald-300"
-                  : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
+                  ? "border-accent bg-accent-dim text-accent"
+                  : "border-line-1 bg-bg-2 text-ink-1 hover:border-line-1"
               }`}
               title="Toggle safe zones (red occlusion / green title-safe)"
             >
@@ -301,7 +305,7 @@ export function PreviewPanel() {
               const v = e.target.value;
               setZoomMode(v === "fit" ? "fit" : (Number(v) as ZoomMode));
             }}
-            className="h-7 rounded border border-zinc-700 bg-zinc-950 px-1.5 text-[11px] text-zinc-300 outline-none focus:border-violet-500 disabled:opacity-40"
+            className="h-7 rounded-control border border-line-1 bg-bg-2 px-1.5 text-[11px] text-ink-1 outline-none disabled:opacity-40"
             title="Preview zoom"
             disabled={platformActive}
           >

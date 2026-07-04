@@ -21,9 +21,9 @@ import { useChatStore } from "../chat/chat-store";
 import { cn } from "@/lib/utils";
 
 const STATUS_COLOR: Record<string, string> = {
-  open: "bg-emerald-500",
-  connecting: "bg-amber-500",
-  closed: "bg-red-500",
+  open: "bg-accent",
+  connecting: "bg-warn",
+  closed: "bg-danger",
 };
 
 const CANVAS_PRESETS: Array<{ label: string; width: number; height: number }> = [
@@ -71,7 +71,7 @@ export function TopBar() {
   };
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3">
+    <header className="flex h-12 shrink-0 items-center justify-between border-b border-line-0 bg-bg-1 px-3">
       <div className="flex items-center gap-3">
         <Link href="/">
           <Button variant="ghost" size="icon" aria-label="Back to projects">
@@ -83,7 +83,7 @@ export function TopBar() {
           <Dropdown
             trigger={
               <button
-                className="flex items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
+                className="flex items-center gap-1 rounded-control bg-bg-2 px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-ink-1 transition-colors duration-[120ms] ease-out hover:bg-bg-3 hover:text-ink-0"
                 title="Canvas size"
               >
                 <Monitor className="h-3 w-3" />
@@ -104,7 +104,7 @@ export function TopBar() {
                     <span
                       className={
                         p.width === project.width && p.height === project.height
-                          ? "text-violet-400"
+                          ? "text-accent"
                           : undefined
                       }
                     >
@@ -119,16 +119,16 @@ export function TopBar() {
           {/* Template / style badges (Vyra-style). Click to reopen the picker. */}
           <button
             onClick={() => setPickerOpen(true)}
-            className="flex items-center gap-1.5 rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
+            className="flex items-center gap-1.5 rounded-control bg-bg-2 px-1.5 py-0.5 text-[11px] text-ink-1 transition-colors duration-[120ms] ease-out hover:bg-bg-3 hover:text-ink-0"
             title="Change template & style"
           >
             <LayoutTemplate className="h-3 w-3" />
-            <span className={templateName ? "text-zinc-200" : "text-zinc-500"}>
+            <span className={templateName ? "text-ink-0" : "text-ink-2"}>
               {templateName ?? "No template"}
             </span>
-            <span className="text-zinc-600">·</span>
+            <span className="text-ink-2">·</span>
             <Palette className="h-3 w-3" />
-            <span className={styleName ? "text-zinc-200" : "text-zinc-500"}>
+            <span className={styleName ? "text-ink-0" : "text-ink-2"}>
               {styleName ?? "No style"}
             </span>
           </button>
@@ -137,8 +137,8 @@ export function TopBar() {
 
       <div className="flex items-center gap-3">
         {agentActive && (
-          <div className="flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-100 shadow-[0_0_20px_rgba(139,92,246,0.22)]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-300" />
+          <div className="flex items-center gap-1.5 rounded-full border border-ai bg-ai-dim px-2 py-1 text-[11px] font-medium text-ai">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ai" />
             Claude is editing...
           </div>
         )}
@@ -150,9 +150,9 @@ export function TopBar() {
         >
           <Sparkles className="h-3.5 w-3.5" /> Follow Claude
         </Button>
-        <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+        <div className="flex items-center gap-1.5 text-[11px] text-ink-2">
           <span
-            className={`h-2 w-2 rounded-full ${STATUS_COLOR[wsStatus] ?? "bg-zinc-500"}`}
+            className={`h-2 w-2 rounded-full ${STATUS_COLOR[wsStatus] ?? "bg-ink-2"}`}
             title={`Engine: ${wsStatus}`}
           />
           {pending > 0 ? "Saving…" : wsStatus === "open" ? "All changes saved" : wsStatus}
@@ -181,7 +181,7 @@ export function TopBar() {
           <Plug className="h-3.5 w-3.5" /> Connect Claude
         </Button>
         <Button variant="primary" size="sm" onClick={() => setExportOpen(true)}>
-          <Download className="h-3.5 w-3.5" /> Export
+          <Download className="h-3.5 w-3.5" /> Export MP4
         </Button>
       </div>
 
@@ -212,7 +212,7 @@ function ChatToggleButton() {
       title="AI Copilot (C)"
       aria-label="AI Copilot"
     >
-      <MessageSquare className={cn("h-4 w-4", open && "text-violet-300")} />
+      <MessageSquare className={cn("h-4 w-4", open && "text-ai")} />
     </Button>
   );
 }
@@ -276,7 +276,7 @@ function TemplateStylePicker({
     >
       <div className="max-h-[70vh] space-y-5 overflow-y-auto">
         <div>
-          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+          <div className="micro-label mb-2">
             Format
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -289,16 +289,16 @@ function TemplateStylePicker({
                   key={t.name}
                   onClick={() => applyTemplate(t.name)}
                   className={cn(
-                    "rounded-lg border p-2.5 text-left transition-colors",
+                    "rounded-card border p-2.5 text-left transition-colors duration-[120ms] ease-out",
                     active
-                      ? "border-violet-500 bg-violet-500/10"
-                      : "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700",
+                      ? "border-accent bg-accent-dim"
+                      : "border-line-0 bg-bg-2 hover:border-line-1",
                   )}
                 >
-                  <div className="truncate text-xs font-medium text-zinc-100">
+                  <div className="truncate text-xs font-medium text-ink-0">
                     {t.name}
                   </div>
-                  <div className="text-[11px] text-zinc-500">
+                  <div className="text-[11px] font-mono tabular-nums text-ink-2">
                     {t.canvas.width}×{t.canvas.height} · {t.canvas.fps}fps
                   </div>
                 </button>
@@ -309,13 +309,13 @@ function TemplateStylePicker({
 
         <div>
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+            <span className="micro-label">
               Style
             </span>
             {project.style && (
               <button
                 onClick={() => applyStyle(null)}
-                className="text-[11px] text-zinc-500 hover:text-zinc-300"
+                className="text-[11px] text-ink-2 transition-colors hover:text-ink-0"
               >
                 Clear style
               </button>
@@ -331,10 +331,10 @@ function TemplateStylePicker({
                   onClick={() => applyStyle(s)}
                   title={s.description}
                   className={cn(
-                    "overflow-hidden rounded-lg border text-left transition-colors",
+                    "overflow-hidden rounded-card border text-left transition-colors duration-[120ms] ease-out",
                     active
-                      ? "border-violet-500 ring-1 ring-violet-500/40"
-                      : "border-zinc-800 hover:border-zinc-700",
+                      ? "border-accent ring-1 ring-accent"
+                      : "border-line-0 hover:border-line-1",
                   )}
                 >
                   <div
@@ -354,15 +354,15 @@ function TemplateStylePicker({
                       Caption word
                     </span>
                   </div>
-                  <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5">
-                    <span className="truncate text-[11px] font-medium text-zinc-200">
+                  <div className="flex items-center justify-between border-t border-line-0 bg-bg-1 px-2.5 py-1.5">
+                    <span className="truncate text-[11px] font-medium text-ink-0">
                       {s.name}
                     </span>
                     <span className="flex shrink-0 gap-1">
                       {[c.accent, c.captionHighlight].map((col, i) => (
                         <span
                           key={i}
-                          className="h-2.5 w-2.5 rounded-full border border-zinc-700"
+                          className="h-2.5 w-2.5 rounded-full border border-line-1"
                           style={{ background: col }}
                         />
                       ))}
@@ -411,14 +411,14 @@ function ProjectName() {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           if (e.key === "Escape") setEditing(false);
         }}
-        className="h-6 w-44 rounded border border-violet-500 bg-zinc-950 px-1.5 text-sm text-zinc-100 outline-none"
+        className="h-6 w-44 rounded-control border border-accent bg-bg-0 px-1.5 text-sm text-ink-0 outline-none"
       />
     );
   }
 
   return (
     <button
-      className="max-w-56 truncate text-sm font-semibold text-zinc-100 hover:text-violet-300"
+      className="max-w-56 truncate text-sm font-semibold text-ink-0 transition-colors hover:text-accent"
       onClick={() => {
         setDraft(project.name);
         setEditing(true);
@@ -444,14 +444,14 @@ function ConnectClaudeDialog({
   return (
     <Dialog open={open} onClose={onClose} title="Connect Claude">
       <div className="flex flex-col gap-4">
-        <p className="text-xs leading-relaxed text-zinc-400">
+        <p className="text-xs leading-relaxed text-ink-1">
           Lyra&apos;s engine exposes an MCP server. Point Claude (or any MCP
           client) at it and ask it to edit this project — changes appear live in
           this editor.
         </p>
         <CopyRow label="MCP endpoint" value={mcpUrl} />
         <CopyRow label="Claude Code" value={command} mono />
-        <p className="text-[11px] text-zinc-600">
+        <p className="text-[11px] text-ink-2">
           Run the command in a terminal, then start a Claude Code session and
           ask it to list your Lyra projects.
         </p>
@@ -481,12 +481,12 @@ function CopyRow({
   };
   return (
     <div>
-      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+      <div className="micro-label mb-1">
         {label}
       </div>
       <div className="flex items-center gap-2">
         <code
-          className={`min-w-0 flex-1 truncate rounded border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-200 ${
+          className={`min-w-0 flex-1 truncate rounded-control border border-line-0 bg-bg-0 px-2 py-1.5 text-xs text-ink-0 ${
             mono ? "font-mono" : ""
           }`}
           title={value}
@@ -495,7 +495,7 @@ function CopyRow({
         </code>
         <Button size="icon" variant="ghost" onClick={() => void copy()} title="Copy">
           {copied ? (
-            <Check className="h-3.5 w-3.5 text-emerald-400" />
+            <Check className="h-3.5 w-3.5 text-accent" />
           ) : (
             <Copy className="h-3.5 w-3.5" />
           )}

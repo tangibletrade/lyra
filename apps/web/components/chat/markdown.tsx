@@ -10,7 +10,7 @@ import * as React from "react";
 export function Markdown({ text }: { text: string }) {
   const blocks = React.useMemo(() => parseBlocks(text), [text]);
   return (
-    <div className="space-y-2 text-[13px] leading-relaxed text-zinc-200">
+    <div className="space-y-2 text-[13px] leading-relaxed text-ink-0">
       {blocks.map((b, i) => renderBlock(b, i))}
     </div>
   );
@@ -91,7 +91,7 @@ function renderBlock(b: Block, key: number): React.ReactNode {
       return (
         <pre
           key={key}
-          className="overflow-x-auto rounded-md border border-zinc-800 bg-zinc-950 p-2 text-[12px] text-zinc-300"
+          className="overflow-x-auto rounded-card border border-line-0 bg-bg-2 p-2 text-[12px] text-ink-1 font-mono"
         >
           <code>{b.code}</code>
         </pre>
@@ -132,14 +132,14 @@ function inline(text: string): React.ReactNode {
       parts.push(
         <code
           key={key++}
-          className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-[12px] text-violet-200"
+          className="rounded-control bg-bg-2 px-1 py-0.5 font-mono text-[12px] text-ink-0"
         >
           {tok.slice(1, -1)}
         </code>,
       );
     } else if (tok.startsWith("**")) {
       parts.push(
-        <strong key={key++} className="font-semibold text-zinc-100">
+        <strong key={key++} className="font-semibold text-ink-0">
           {tok.slice(2, -2)}
         </strong>,
       );

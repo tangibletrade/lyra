@@ -17,12 +17,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore, MIN_ZOOM, MAX_ZOOM } from "@/state/editor-store";
-import { formatTimecode } from "@/lib/format";
 import { absoluteUrl } from "@/lib/config";
 import { findAsset } from "@/lib/assets";
 import { useTimelineActions, findItemById } from "./timeline-actions";
 import { filmstripStyle, WaveformCanvas } from "./clip-visuals";
 import { Button } from "@/components/ui/button";
+import { Timecode } from "@/components/ui/timecode";
 
 const TRACK_HEIGHT = 56;
 const RULER_HEIGHT = 28;
@@ -185,12 +185,12 @@ export function Timeline() {
   if (!project) return null;
 
   return (
-    <div className="relative flex h-[320px] shrink-0 flex-col border-t border-zinc-800 bg-zinc-900">
+    <div className="relative flex h-[320px] shrink-0 flex-col border-t border-line-0 bg-bg-1">
       {followClaude && agentFeed.length > 0 && (
         <AgentActivityFeed rows={agentFeed} onSelect={focusAgentFeedRow} />
       )}
       {/* Toolbar */}
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 px-2">
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line-0 px-2">
         <Button size="sm" variant="ghost" onClick={() => void actions.splitAtPlayhead()} title="Split (S)">
           <Scissors className="h-3.5 w-3.5" /> Split
         </Button>
@@ -212,7 +212,7 @@ export function Timeline() {
         >
           <Copy className="h-3.5 w-3.5" /> Duplicate
         </Button>
-        <div className="mx-1 h-4 w-px bg-zinc-800" />
+        <div className="mx-1 h-4 w-px bg-line-0" />
         <Button size="sm" variant="ghost" onClick={() => void actions.undo()} title="Undo (Ctrl+Z)">
           <Undo2 className="h-3.5 w-3.5" />
         </Button>
@@ -223,7 +223,7 @@ export function Timeline() {
           <Button size="icon" variant="ghost" onClick={() => setZoom(zoom * 0.85)} title="Zoom out">
             <ZoomOut className="h-3.5 w-3.5" />
           </Button>
-          <span className="w-14 text-center font-mono text-[11px] text-zinc-500">
+          <span className="w-14 text-center font-mono tabular-nums text-[11px] text-ink-2">
             {Math.round(zoom)}px/s
           </span>
           <Button size="icon" variant="ghost" onClick={() => setZoom(zoom * 1.15)} title="Zoom in">
@@ -236,18 +236,18 @@ export function Timeline() {
       <div className="flex min-h-0 flex-1">
         {/* Track gutter */}
         <div
-          className="w-28 shrink-0 border-r border-zinc-800 bg-zinc-900"
+          className="w-28 shrink-0 border-r border-line-1 bg-bg-1"
           style={{ paddingTop: RULER_HEIGHT }}
         >
           {tracks.map((t) => (
             <div
               key={t.id}
-              className="flex items-center gap-1.5 border-b border-zinc-800/60 px-2 text-[11px] text-zinc-400"
+              className="flex items-center gap-1.5 border-b border-line-0 px-2 text-[11px] text-ink-1"
               style={{ height: TRACK_HEIGHT }}
             >
               {KIND_ICON[t.kind]}
               <span className="capitalize">{t.kind}</span>
-              <span className="ml-auto text-zinc-600">{t.index}</span>
+              <span className="ml-auto font-mono tabular-nums text-ink-2">{t.index}</span>
             </div>
           ))}
         </div>
@@ -324,7 +324,7 @@ export function Timeline() {
                 />
               ))}
               {tracks.length === 0 && (
-                <div className="flex h-40 items-center justify-center text-sm text-zinc-600">
+                <div className="flex h-40 items-center justify-center text-sm text-ink-2">
                   Drop media here or ask Claude
                 </div>
               )}
@@ -333,7 +333,7 @@ export function Timeline() {
             {/* Snap guide (imperative — flashes on snap during a drag) */}
             <div
               ref={snapGuideRef}
-              className="pointer-events-none absolute top-0 left-0 z-30 w-px bg-cyan-300 opacity-0 shadow-[0_0_8px_rgba(103,232,249,0.9)]"
+              className="pointer-events-none absolute top-0 left-0 z-30 w-px bg-accent opacity-0"
               style={{
                 height: RULER_HEIGHT + tracks.length * TRACK_HEIGHT,
                 transform: "translateX(0px)",
@@ -355,8 +355,8 @@ export function Timeline() {
                   transform: "translate(10px, -10px)",
                 }}
               >
-                <div className="h-0 w-0 border-l-[9px] border-r-[3px] border-t-[14px] border-l-violet-300 border-r-transparent border-t-transparent drop-shadow-[0_0_8px_rgba(167,139,250,0.9)]" />
-                <div className="rounded bg-violet-500 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-lg">
+                <div className="h-0 w-0 border-l-[9px] border-r-[3px] border-t-[14px] border-l-ai border-r-transparent border-t-transparent" />
+                <div className="rounded-control bg-ai px-1.5 py-0.5 text-[11px] font-semibold text-ink-0 shadow-float">
                   Claude
                 </div>
               </div>
@@ -388,14 +388,14 @@ const PlayheadLine = React.memo(function PlayheadLine({
   const playhead = useEditorStore((s) => s.playhead);
   return (
     <div
-      className="pointer-events-none absolute top-0 left-0 z-20 w-px bg-violet-500"
+      className="pointer-events-none absolute top-0 left-0 z-20 w-px bg-accent"
       style={{
         height,
         transform: `translateX(${playhead * zoom}px)`,
         willChange: "transform",
       }}
     >
-      <div className="absolute -left-1.5 -top-0 h-3 w-3 rotate-45 bg-violet-500" />
+      <div className="absolute -left-[3px] top-0 h-2.5 w-1.5 rounded-b-[1px] bg-accent" />
     </div>
   );
 });
@@ -429,7 +429,7 @@ function Ruler({
   const dragging = React.useRef(false);
   return (
     <div
-      className="relative select-none border-b border-zinc-800 bg-zinc-900"
+      className="relative select-none border-b border-line-0 bg-bg-1"
       style={{ height }}
       onMouseDown={(e) => {
         dragging.current = true;
@@ -447,10 +447,12 @@ function Ruler({
           className="absolute top-0 flex h-full flex-col justify-end"
           style={{ left: t * zoom }}
         >
-          <div className="h-2 w-px bg-zinc-700" />
-          <span className="absolute bottom-0.5 left-1 font-mono text-[10px] text-zinc-500">
-            {formatTimecode(t, fps)}
-          </span>
+          <div className="h-2 w-px bg-line-0" />
+          <Timecode
+            seconds={t}
+            fps={fps}
+            className="absolute bottom-0.5 left-1 text-[11px] text-ink-2"
+          />
         </div>
       ))}
     </div>
@@ -494,7 +496,7 @@ function TrackLane({
 }) {
   return (
     <div
-      className="relative border-b border-zinc-800/60"
+      className="relative border-b border-line-0"
       style={{ height }}
       data-track-id={track.id}
       onMouseDown={(e) => {
@@ -526,17 +528,23 @@ function TrackLane({
 }
 
 function clipColor(type: Item["type"], selected: boolean): string {
+  // Kind-tinted headers (Darkroom "instrument" spec):
+  //  - video/image: neutral raised (filmstrip / thumb carries the identity)
+  //  - audio: neutral base (waveform is phosphor-tinted in WaveformCanvas)
+  //  - caption/text: ink chip (bg-bg-3, ink-0)
+  //  - shape: neutral raised
+  //  - motionGraphic: neutral (ai-tint reserved for agent-generated only)
   const base: Record<string, string> = {
-    video: "bg-sky-600/80 border-sky-400",
-    audio: "bg-emerald-600/80 border-emerald-400",
-    image: "bg-indigo-600/80 border-indigo-400",
-    text: "bg-amber-600/80 border-amber-400",
-    shape: "bg-pink-600/80 border-pink-400",
-    caption: "bg-fuchsia-600/80 border-fuchsia-400",
-    motionGraphic: "bg-violet-600/80 border-violet-400",
+    video: "bg-bg-2 border-line-1 text-ink-0",
+    audio: "bg-bg-2 border-line-1 text-ink-0",
+    image: "bg-bg-2 border-line-1 text-ink-0",
+    text: "bg-bg-3 border-line-1 text-ink-0",
+    shape: "bg-bg-2 border-line-1 text-ink-0",
+    caption: "bg-bg-3 border-line-1 text-ink-0",
+    motionGraphic: "bg-bg-2 border-line-1 text-ink-0",
   };
-  const ring = selected ? "ring-2 ring-white" : "";
-  return `${base[type] ?? "bg-zinc-600 border-zinc-400"} ${ring}`;
+  const sel = selected ? "lyra-clip-selected" : "";
+  return `${base[type] ?? "bg-bg-2 border-line-1 text-ink-0"} ${sel}`;
 }
 
 type DragMode =
@@ -728,11 +736,11 @@ function ClipView({
 
   return (
     <div
-      className={`absolute top-1 flex flex-col overflow-hidden rounded-md border text-[11px] text-white ${clipColor(
+      className={`absolute top-1 flex flex-col overflow-hidden rounded-clip border text-[11px] ${clipColor(
         item.type,
         selected,
       )} ${item.locked ? "opacity-60" : "cursor-grab active:cursor-grabbing"} ${
-        glow && !highlighted ? "lyra-selglow" : ""
+        glow && !highlighted ? "lyra-flash" : ""
       }`}
       style={{
         left: dispLeft,
@@ -741,11 +749,9 @@ function ClipView({
         transform: preview?.dy ? `translateY(${preview.dy}px)` : undefined,
         zIndex: preview ? 30 : 10,
         boxShadow: highlighted
-          ? "0 0 0 2px rgba(196,181,253,0.95), 0 0 22px rgba(139,92,246,0.85)"
+          ? "inset 0 0 0 1.5px var(--ai)"
           : undefined,
-        transition: highlighted ? "box-shadow 600ms ease-out" : undefined,
-        animation:
-          glow && !highlighted ? "lyra-selglow-kf 700ms ease-out" : undefined,
+        transition: highlighted ? "box-shadow 200ms ease-out" : undefined,
       }}
       onPointerDown={onPointerDownBody}
       onPointerMove={onPointerMove}
@@ -798,7 +804,7 @@ function ClipView({
           {kfTimes.map((t) => (
             <div
               key={t}
-              className="absolute bottom-[3px] h-[7px] w-[7px] rotate-45 rounded-[1px] border border-violet-300 bg-white"
+              className="absolute bottom-[3px] h-[7px] w-[7px] rotate-45 rounded-[1px] border border-accent bg-accent"
               style={{ left: t * zoom - 3.5 }}
             />
           ))}
@@ -817,20 +823,20 @@ function AgentActivityFeed({
 }) {
   const [collapsed, setCollapsed] = React.useState(false);
   return (
-    <div className="absolute bottom-3 left-32 z-50 w-72 overflow-hidden rounded-md border border-violet-400/20 bg-zinc-950/92 shadow-2xl backdrop-blur">
+    <div className="absolute bottom-3 left-32 z-50 w-72 overflow-hidden rounded-card border border-ai/20 bg-bg-1 shadow-float backdrop-blur">
       <button
-        className="flex h-7 w-full items-center justify-between border-b border-zinc-800 px-2 text-left text-[11px] font-semibold text-violet-200"
+        className="flex h-7 w-full items-center justify-between border-b border-line-0 px-2 text-left text-[11px] font-semibold text-ai"
         onClick={() => setCollapsed((v) => !v)}
       >
         <span>Claude activity</span>
-        <span className="text-zinc-500">{collapsed ? "+" : "-"}</span>
+        <span className="text-ink-2">{collapsed ? "+" : "-"}</span>
       </button>
       {!collapsed && (
         <div className="max-h-32 overflow-y-auto py-1">
           {rows.map((row) => (
             <button
               key={row.id}
-              className="block w-full truncate px-2 py-1 text-left text-[11px] text-zinc-300 hover:bg-violet-500/10 hover:text-violet-100"
+              className="block w-full truncate px-2 py-1 text-left text-[11px] text-ink-1 hover:bg-ai-dim/20 hover:text-ai"
               onClick={() => onSelect(row.id)}
               title={row.label}
             >

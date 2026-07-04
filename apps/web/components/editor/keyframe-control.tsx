@@ -101,10 +101,10 @@ export function KeyframeControl({
             : "Add keyframe at playhead"
         }
         aria-label={`Toggle ${property} keyframe`}
-        className={`flex h-6 w-6 items-center justify-center rounded transition-colors disabled:opacity-30 ${
+        className={`flex h-6 w-6 items-center justify-center rounded-control transition-colors duration-[120ms] ease-out disabled:opacity-30 ${
           atPlayhead
-            ? "text-violet-400 hover:text-violet-300"
-            : "text-zinc-600 hover:text-zinc-300"
+            ? "text-accent hover:brightness-110"
+            : "text-ink-2 hover:text-ink-1"
         }`}
       >
         <Diamond
@@ -113,7 +113,7 @@ export function KeyframeControl({
         />
       </button>
       {propKfs.length > 0 && (
-        <span className="rounded bg-zinc-800 px-1 font-mono text-[10px] leading-4 text-zinc-400">
+        <span className="rounded-control bg-bg-2 px-1 font-mono tabular-nums text-[11px] leading-4 text-ink-1">
           ×{propKfs.length}
         </span>
       )}
@@ -121,7 +121,7 @@ export function KeyframeControl({
         <select
           value={currentEasing}
           onChange={(e) => void setEasing(e.target.value as NamedEasing)}
-          className="h-6 rounded border border-zinc-700 bg-zinc-950 px-1 text-[10px] text-zinc-300 outline-none focus:border-violet-500"
+          className="h-6 rounded-control border border-line-1 bg-bg-0 px-1 text-[11px] text-ink-1"
           title="Keyframe easing"
         >
           {EASINGS.map((e) => (

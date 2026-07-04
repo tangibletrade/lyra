@@ -5,6 +5,7 @@ import { engine, type EngineAsset } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import { Timecode } from "@/components/ui/timecode";
 
 /**
  * Grab-frame picker: choose a video (or image) asset, scrub to a time, and
@@ -72,7 +73,7 @@ export function FramePicker({
 
   if (grabbable.length === 0) {
     return (
-      <p className="text-xs text-zinc-500">
+      <p className="text-xs text-ink-2">
         No video/image assets in this project. Upload footage in the editor first.
       </p>
     );
@@ -87,7 +88,7 @@ export function FramePicker({
           setT(0);
           setLastFrame(null);
         }}
-        className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-200"
+        className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-xs text-ink-1"
       >
         {grabbable.map((a) => (
           <option key={a.id} value={a.id}>
@@ -100,15 +101,13 @@ export function FramePicker({
         <FrameThumb url={previewUrl} t={t} duration={duration} />
       ) : previewUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={previewUrl} alt="" className="max-h-32 w-full rounded object-contain" />
+        <img src={previewUrl} alt="" className="max-h-32 w-full rounded-control object-contain" />
       ) : null}
 
       {selected?.kind === "video" && duration > 0 && (
         <div className="flex items-center gap-2">
           <Slider value={t} min={0} max={duration} step={0.05} onChange={setT} />
-          <span className="w-12 text-right text-[11px] tabular-nums text-zinc-400">
-            {t.toFixed(1)}s
-          </span>
+          <Timecode seconds={t} className="w-12 text-right text-[11px] text-ink-1" />
         </div>
       )}
 

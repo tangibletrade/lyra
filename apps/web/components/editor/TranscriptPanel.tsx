@@ -3,8 +3,8 @@ import * as React from "react";
 import { FileText } from "lucide-react";
 import type { Item } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
-import { formatTimecode } from "@/lib/format";
 import type { EngineAsset } from "@/lib/engine-client";
+import { Timecode } from "@/components/ui/timecode";
 
 /**
  * "Transcript" tab. Asset meta may contain
@@ -74,9 +74,9 @@ export function TranscriptPanel() {
   if (withTranscript.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-        <FileText className="h-6 w-6 text-zinc-700" />
-        <p className="text-xs text-zinc-500">No transcript yet</p>
-        <p className="text-[11px] text-zinc-600">
+        <FileText className="h-6 w-6 text-ink-2" />
+        <p className="text-xs text-ink-1">No transcript yet</p>
+        <p className="text-[11px] text-ink-2">
           Upload a video or audio file — transcripts appear here once the AI
           pipeline has processed the speech.
         </p>
@@ -113,11 +113,11 @@ export function TranscriptPanel() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {withTranscript.length > 1 && (
-        <div className="shrink-0 border-b border-zinc-800 p-2">
+        <div className="shrink-0 border-b border-line-0 p-2">
           <select
             value={selected?.asset.id ?? ""}
             onChange={(e) => setSelectedId(e.target.value)}
-            className="h-7 w-full rounded border border-zinc-700 bg-zinc-950 px-2 text-xs text-zinc-200 outline-none focus:border-violet-500"
+            className="h-7 w-full rounded-control border border-line-1 bg-bg-2 px-2 text-xs text-ink-0 outline-none"
           >
             {withTranscript.map((x) => (
               <option key={x.asset.id} value={x.asset.id}>
@@ -130,7 +130,7 @@ export function TranscriptPanel() {
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {selected && selected.transcript.utterances.length === 0 && (
-          <p className="p-2 text-xs text-zinc-500">
+          <p className="p-2 text-xs text-ink-1">
             {selected.transcript.text ?? "Transcript has no utterances."}
           </p>
         )}
@@ -139,13 +139,15 @@ export function TranscriptPanel() {
             <button
               key={i}
               onClick={() => seekTo(u)}
-              className="group rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:border-zinc-700 hover:bg-zinc-800/60"
+              className="group rounded-control border border-transparent px-2 py-1.5 text-left transition-colors hover:border-line-1 hover:bg-bg-2"
               title="Seek playhead here"
             >
-              <span className="mr-2 font-mono text-[10px] text-violet-400/80">
-                {formatTimecode(u.start, fps)}
-              </span>
-              <span className="text-xs leading-snug text-zinc-300 group-hover:text-zinc-100">
+              <Timecode
+                seconds={u.start}
+                fps={fps}
+                className="mr-2 text-[11px] text-accent"
+              />
+              <span className="text-xs leading-snug text-ink-1 group-hover:text-ink-0">
                 {u.text}
               </span>
             </button>

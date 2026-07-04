@@ -89,7 +89,7 @@ export function ChatSettingsDialog({
   return (
     <Dialog open={open} onClose={onClose} title="Chat settings" className="max-w-lg">
       <div className="flex flex-col gap-4">
-        <p className="text-xs leading-relaxed text-zinc-400">
+        <p className="text-xs leading-relaxed text-ink-1">
           Bring your own key. The key is stored locally on this self-hosted
           engine and is never sent anywhere but Anthropic. Leave the field blank
           to keep the existing key.
@@ -101,7 +101,7 @@ export function ChatSettingsDialog({
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             placeholder="sk-ant-…"
-            className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-violet-500"
+            className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
           />
         </Field>
 
@@ -113,12 +113,12 @@ export function ChatSettingsDialog({
             value={model}
             onChange={(e) => setModel(e.target.value)}
             placeholder={settings?.defaultModel ?? "claude-sonnet-5"}
-            className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-violet-500"
+            className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
           />
         </Field>
 
-        <details className="rounded border border-zinc-800 bg-zinc-900/60 p-2">
-          <summary className="cursor-pointer text-xs font-medium text-zinc-400">
+        <details className="rounded-card border border-line-0 bg-bg-2 p-2">
+          <summary className="cursor-pointer text-xs font-medium text-ink-1">
             Ollama fallback (optional)
           </summary>
           <div className="mt-2 flex flex-col gap-3">
@@ -127,7 +127,7 @@ export function ChatSettingsDialog({
                 value={ollamaUrl}
                 onChange={(e) => setOllamaUrl(e.target.value)}
                 placeholder="http://localhost:11434"
-                className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-violet-500"
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
               />
             </Field>
             <Field label="Ollama model" hint="requires tool support (llama3.1+)">
@@ -135,28 +135,28 @@ export function ChatSettingsDialog({
                 value={ollamaModel}
                 onChange={(e) => setOllamaModel(e.target.value)}
                 placeholder="llama3.1"
-                className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-violet-500"
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
               />
             </Field>
           </div>
         </details>
 
-        <div className="rounded border border-zinc-800 bg-zinc-900/60 p-3">
+        <div className="rounded-card border border-line-0 bg-bg-2 p-3">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+            <span className="micro-label">
               Trend scout
             </span>
-            <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <label className="flex items-center gap-1.5 text-[11px] text-ink-1">
               <input
                 type="checkbox"
                 checked={trendEnabled}
                 onChange={(e) => setTrendEnabled(e.target.checked)}
-                className="h-3.5 w-3.5 accent-orange-500"
+                className="h-3.5 w-3.5 accent-accent"
               />
               Enabled
             </label>
           </div>
-          <p className="mb-2 text-[11px] leading-relaxed text-zinc-500">
+          <p className="mb-2 text-[11px] leading-relaxed text-ink-2">
             Periodically discovers currently-viral short-form formats and adds
             them to the Trending tab in Graphics. Needs an Anthropic API key.
             {trend?.lastRun
@@ -169,7 +169,7 @@ export function ChatSettingsDialog({
               min={1}
               value={trendInterval}
               onChange={(e) => setTrendInterval(e.target.value)}
-              className="w-24 rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-violet-500"
+              className="w-24 rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent tabular-nums font-mono"
             />
           </Field>
         </div>
@@ -199,10 +199,10 @@ function Field({
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+        <span className="micro-label">
           {label}
         </span>
-        {hint && <span className="text-[10px] text-zinc-600">{hint}</span>}
+        {hint && <span className="text-[11px] text-ink-2">{hint}</span>}
       </div>
       {children}
     </div>

@@ -98,10 +98,10 @@ export function Inspector() {
     return (
       <aside
         ref={asideRef}
-        className="flex w-72 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900"
+        className="flex w-72 shrink-0 flex-col border-l border-line-0 bg-bg-1"
       >
         <Header>Inspector</Header>
-        <div className="p-4 text-center text-xs text-zinc-600">
+        <div className="p-4 text-center text-xs text-ink-2">
           {selection.length > 1
             ? `${selection.length} items selected`
             : "Select a clip to edit its properties"}
@@ -138,11 +138,11 @@ export function Inspector() {
   return (
     <aside
       ref={asideRef}
-      className="lyra-scroll flex w-72 shrink-0 flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-900"
+      className="lyra-scroll flex w-72 shrink-0 flex-col overflow-y-auto border-l border-line-0 bg-bg-1"
     >
       <Header>
         <span className="capitalize">{item.type}</span>
-        <span className="ml-2 font-mono text-[11px] text-zinc-500">{item.id}</span>
+        <span className="ml-2 font-mono tabular-nums text-[11px] text-ink-2">{item.id}</span>
       </Header>
 
       {hasTransform && transform && (
@@ -209,7 +209,7 @@ export function Inspector() {
           <textarea
             value={item.text}
             onChange={(e) => updateProp({ text: e.target.value })}
-            className="h-16 w-full resize-none rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+            className="h-16 w-full resize-none rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-xs text-ink-0 outline-none"
           />
           <div className="grid grid-cols-2 gap-2">
             <ScrubNumber
@@ -275,7 +275,7 @@ export function Inspector() {
             />
           </div>
           <PositionPreset item={item} project={project} />
-          <label className="flex items-center gap-2 text-[11px] text-zinc-400">
+          <label className="flex items-center gap-2 text-[11px] text-ink-1">
             <input
               type="checkbox"
               checked={item.style.uppercase}
@@ -284,7 +284,7 @@ export function Inspector() {
                   style: { ...item.style, uppercase: e.target.checked },
                 })
               }
-              className="accent-violet-500"
+              className="accent-accent"
             />
             Uppercase
           </label>
@@ -342,14 +342,14 @@ function BlendModeSection({
   return (
     <Section title="Blend">
       <label className="flex flex-col gap-1">
-        <span className="text-[11px] text-zinc-500">Blend mode</span>
+        <span className="text-[11px] text-ink-2">Blend mode</span>
         <select
           value={current}
           onChange={(e) => {
             const v = e.target.value;
             onUpdate({ blendMode: v === "normal" ? null : v });
           }}
-          className="h-8 w-full rounded border border-zinc-700 bg-zinc-950 px-2 text-xs capitalize text-zinc-100 outline-none focus:border-violet-500"
+          className="h-8 w-full rounded-control border border-line-1 bg-bg-2 px-2 text-xs capitalize text-ink-0 outline-none"
         >
           {BLEND_MODES.map((m) => (
             <option key={m} value={m}>
@@ -401,7 +401,7 @@ function ImageSection({ item }: { item: Item & { type: "image" } }) {
       <button
         onClick={removeBg}
         disabled={busy || !asset}
-        className="flex w-full items-center justify-center gap-1.5 rounded-md border border-zinc-700 py-1.5 text-xs text-zinc-200 hover:border-violet-500 disabled:opacity-50"
+        className="flex w-full items-center justify-center gap-1.5 rounded-control border border-line-1 py-1.5 text-xs text-ink-0 hover:border-accent disabled:opacity-50"
       >
         {busy ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -411,11 +411,11 @@ function ImageSection({ item }: { item: Item & { type: "image" } }) {
         Remove background
       </button>
       {alreadyRemoved && (
-        <p className="text-[11px] text-zinc-600">
+        <p className="text-[11px] text-ink-2">
           A transparent version already exists in your assets.
         </p>
       )}
-      <p className="text-[11px] text-zinc-600">
+      <p className="text-[11px] text-ink-2">
         Creates a new transparent PNG asset — the original stays untouched.
       </p>
     </Section>
@@ -461,21 +461,21 @@ function CaptionQuickPicks({
 
   return (
     <div>
-      <div className="mb-1 text-[11px] text-zinc-500">Quick styles</div>
+      <div className="mb-1 text-[11px] text-ink-2">Quick styles</div>
       <div className="grid grid-cols-2 gap-1">
         {CAPTION_TEMPLATES.map((t) => (
           <button
             key={t.name}
             onClick={() => applyTemplate(t.style as unknown as Record<string, unknown>)}
             title={t.description}
-            className="truncate rounded border border-zinc-700 px-1.5 py-1 text-[11px] text-zinc-300 hover:border-violet-500 hover:text-zinc-100"
+            className="truncate rounded-control border border-line-1 px-1.5 py-1 text-[11px] text-ink-1 hover:border-accent hover:text-ink-0"
           >
             {t.label}
           </button>
         ))}
         <button
           onClick={matchProjectStyle}
-          className="col-span-2 rounded border border-dashed border-zinc-700 px-1.5 py-1 text-[11px] text-zinc-400 hover:border-violet-500 hover:text-zinc-200"
+          className="col-span-2 rounded-control border border-dashed border-line-1 px-1.5 py-1 text-[11px] text-ink-1 hover:border-accent hover:text-ink-0"
         >
           Match project style
         </button>
@@ -506,16 +506,16 @@ function PositionPreset({ item, project }: { item: Item; project: Project }) {
 
   return (
     <div>
-      <div className="mb-1 text-[11px] text-zinc-500">Position</div>
+      <div className="mb-1 text-[11px] text-ink-2">Position</div>
       <div className="grid grid-cols-3 gap-1">
         {(["top", "middle", "bottom"] as const).map((pos) => (
           <button
             key={pos}
             onClick={() => setPos(pos)}
-            className={`rounded border px-1.5 py-1 text-[11px] capitalize transition-colors ${
+            className={`rounded-control border px-1.5 py-1 text-[11px] capitalize transition-colors ${
               current === pos
-                ? "border-violet-500 bg-violet-500/15 text-violet-300"
-                : "border-zinc-700 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+                ? "border-accent bg-accent-dim text-accent"
+                : "border-line-1 text-ink-1 hover:border-line-1 hover:text-ink-0"
             }`}
           >
             {pos}
@@ -697,7 +697,7 @@ function MotionGraphicSection({
   return (
     <Section title={`Graphic${title ? ` · ${title}` : ""}`}>
       {!fields && !assetSlots && (
-        <p className="text-[11px] text-zinc-600">
+        <p className="text-[11px] text-ink-2">
           {preset ? `"${preset}" — edit via Claude` : "Custom code graphic"}
         </p>
       )}
@@ -739,11 +739,11 @@ function MotionGraphicSection({
         if (f.type === "textarea") {
           return (
             <label key={f.key} className="flex flex-col gap-1">
-              <span className="text-[11px] text-zinc-500">{f.label}</span>
+              <span className="text-[11px] text-ink-2">{f.label}</span>
               <textarea
                 value={typeof raw === "string" ? raw : ""}
                 onChange={(e) => update(f.key, e.target.value)}
-                className="h-14 w-full resize-none rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+                className="h-14 w-full resize-none rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-xs text-ink-0 outline-none"
               />
             </label>
           );
@@ -754,7 +754,7 @@ function MotionGraphicSection({
             : [];
           return (
             <label key={f.key} className="flex flex-col gap-1">
-              <span className="text-[11px] text-zinc-500">
+              <span className="text-[11px] text-ink-2">
                 {f.label} (one per line)
               </span>
               <textarea
@@ -765,18 +765,18 @@ function MotionGraphicSection({
                     e.target.value.split("\n").map((s) => s).filter((s) => s.length > 0),
                   )
                 }
-                className="h-20 w-full resize-none rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+                className="h-20 w-full resize-none rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-xs text-ink-0 outline-none"
               />
             </label>
           );
         }
         return (
           <label key={f.key} className="flex flex-col gap-1">
-            <span className="text-[11px] text-zinc-500">{f.label}</span>
+            <span className="text-[11px] text-ink-2">{f.label}</span>
             <input
               value={typeof raw === "string" ? raw : ""}
               onChange={(e) => update(f.key, e.target.value)}
-              className="h-7 w-full rounded border border-zinc-700 bg-zinc-950 px-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+              className="h-7 w-full rounded-control border border-line-1 bg-bg-2 px-2 text-xs text-ink-0 outline-none"
             />
           </label>
         );
@@ -845,7 +845,7 @@ function AssetSlots({
 
   if (media.length === 0) {
     return (
-      <p className="rounded border border-dashed border-zinc-700 px-2 py-2 text-[11px] text-zinc-500">
+      <p className="rounded-control border border-dashed border-line-1 px-2 py-2 text-[11px] text-ink-2">
         Upload an image or video in the Footage panel, then pick it here.
       </p>
     );
@@ -853,7 +853,7 @@ function AssetSlots({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-[11px] font-medium text-zinc-500">
+      <span className="text-[11px] font-medium text-ink-2">
         {multi ? `Media (${slots} slots)` : "Media"}
       </span>
       {Array.from({ length: slots }).map((_, i) => (
@@ -861,7 +861,7 @@ function AssetSlots({
           key={i}
           value={current[i] ?? ""}
           onChange={(e) => setSlot(i, e.target.value)}
-          className="h-8 w-full rounded border border-zinc-700 bg-zinc-950 px-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+          className="h-8 w-full rounded-control border border-line-1 bg-bg-2 px-2 text-xs text-ink-0 outline-none"
         >
           <option value="">
             {multi ? `Slot ${i + 1} — none` : "Select media"}
@@ -942,13 +942,13 @@ function MaskSection({ item }: { item: Item }) {
         <div className="grid grid-cols-2 gap-2">
           <button
             onClick={() => addMask("rect")}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-dashed border-zinc-700 py-1.5 text-xs text-zinc-400 hover:border-violet-500 hover:text-zinc-200"
+            className="flex items-center justify-center gap-1.5 rounded-control border border-dashed border-line-1 py-1.5 text-xs text-ink-1 hover:border-accent hover:text-ink-0"
           >
             <Square className="h-3.5 w-3.5" /> Rect
           </button>
           <button
             onClick={() => addMask("ellipse")}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-dashed border-zinc-700 py-1.5 text-xs text-zinc-400 hover:border-violet-500 hover:text-zinc-200"
+            className="flex items-center justify-center gap-1.5 rounded-control border border-dashed border-line-1 py-1.5 text-xs text-ink-1 hover:border-accent hover:text-ink-0"
           >
             <Circle className="h-3.5 w-3.5" /> Ellipse
           </button>
@@ -977,10 +977,10 @@ function MaskSection({ item }: { item: Item }) {
   return (
     <Section title="Mask">
       <div className="flex items-center justify-between">
-        <span className="text-xs capitalize text-zinc-300">{mask.shape}</span>
+        <span className="text-xs capitalize text-ink-1">{mask.shape}</span>
         <button
           onClick={remove}
-          className="flex items-center gap-1 text-[11px] text-zinc-500 hover:text-red-400"
+          className="flex items-center gap-1 text-[11px] text-ink-2 hover:text-danger"
         >
           <X className="h-3 w-3" /> Remove
         </button>
@@ -1026,7 +1026,7 @@ function MaskSection({ item }: { item: Item }) {
         </div>
       )}
       {mask.shape === "path" && (
-        <p className="text-[11px] text-zinc-600">
+        <p className="text-[11px] text-ink-2">
           Path mask ({mask.points?.length ?? 0} points) — edit points via Claude.
         </p>
       )}
@@ -1038,12 +1038,12 @@ function MaskSection({ item }: { item: Item }) {
         step={1}
         onChange={(v) => apply({ ...mask, feather: v })}
       />
-      <label className="flex items-center gap-2 text-[11px] text-zinc-400">
+      <label className="flex items-center gap-2 text-[11px] text-ink-1">
         <input
           type="checkbox"
           checked={mask.inverted}
           onChange={(e) => apply({ ...mask, inverted: e.target.checked })}
-          className="accent-violet-500"
+          className="accent-accent"
         />
         Invert
       </label>
@@ -1065,18 +1065,18 @@ function EffectsSection({ item }: { item: Item }) {
     <Section title="Effects" marker="effects-section">
       <div className="flex flex-col gap-2">
         {item.effects.length === 0 && (
-          <p className="text-[11px] text-zinc-600">No effects</p>
+          <p className="text-[11px] text-ink-2">No effects</p>
         )}
         {item.effects.map((fx) => {
           const def = EFFECT_REGISTRY[fx.name];
           return (
             <div
               key={fx.id}
-              className="rounded-lg border border-zinc-800 bg-zinc-950/50 p-2"
+              className="rounded-card border border-line-0 bg-bg-2 p-2"
             >
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
-                  <Wand2 className="h-3 w-3 text-violet-400" />
+                <span className="flex items-center gap-1.5 text-xs font-medium text-ink-0">
+                  <Wand2 className="h-3 w-3 text-accent" />
                   {def?.label ?? fx.name}
                 </span>
                 <button
@@ -1086,7 +1086,7 @@ function EffectsSection({ item }: { item: Item }) {
                       remove: [fx.id],
                     })
                   }
-                  className="text-zinc-500 hover:text-red-400"
+                  className="text-ink-2 hover:text-danger"
                   aria-label="Remove effect"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -1143,7 +1143,7 @@ function EffectsSection({ item }: { item: Item }) {
       {supported.length > 0 && (
         <Dropdown
           trigger={
-            <button className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-zinc-700 py-1.5 text-xs text-zinc-400 hover:border-violet-500 hover:text-zinc-200">
+            <button className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-control border border-dashed border-line-1 py-1.5 text-xs text-ink-1 hover:border-accent hover:text-ink-0">
               <Plus className="h-3.5 w-3.5" /> Add effect
             </button>
           }
@@ -1174,7 +1174,7 @@ function EffectsSection({ item }: { item: Item }) {
 
 function Header({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-9 shrink-0 items-center border-b border-zinc-800 px-3 text-xs font-semibold uppercase tracking-wide text-zinc-400">
+    <div className="micro-label flex h-9 shrink-0 items-center border-b border-line-0 px-3">
       {children}
     </div>
   );
@@ -1192,10 +1192,10 @@ function Section({
 }) {
   return (
     <div
-      className="border-b border-zinc-800/70 p-3 transition-colors"
+      className="border-b border-line-0 p-3 transition-colors"
       {...(marker ? { [`data-${marker}`]: "" } : {})}
     >
-      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+      <div className="micro-label mb-2">
         {title}
       </div>
       <div className="flex flex-col gap-2">{children}</div>
@@ -1220,9 +1220,9 @@ function LabeledSlider({
 }) {
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-500">
+      <div className="mb-1 flex items-center justify-between text-[11px] text-ink-2">
         <span>{label}</span>
-        <span className="font-mono text-zinc-400">{value.toFixed(2)}</span>
+        <span className="font-mono tabular-nums text-ink-1">{value.toFixed(2)}</span>
       </div>
       <Slider value={value} min={min} max={max} step={step} onChange={onChange} />
     </div>
@@ -1240,12 +1240,12 @@ function ColorInput({
 }) {
   return (
     <label className="flex items-center gap-2">
-      {label && <span className="text-[11px] text-zinc-500">{label}</span>}
+      {label && <span className="text-[11px] text-ink-2">{label}</span>}
       <input
         type="color"
         value={/^#[0-9a-fA-F]{6}$/.test(value) ? value : "#ffffff"}
         onChange={(e) => onChange(e.target.value)}
-        className="h-7 w-full cursor-pointer rounded border border-zinc-700 bg-zinc-950"
+        className="h-7 w-full cursor-pointer rounded-control border border-line-1 bg-bg-2"
       />
     </label>
   );

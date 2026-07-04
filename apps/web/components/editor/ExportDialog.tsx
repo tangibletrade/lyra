@@ -80,31 +80,31 @@ export function ExportDialog({
     <Dialog open={open} onClose={onClose} title="Export video">
       {state.phase === "idle" && (
         <div className="space-y-4">
-          <p className="text-sm text-zinc-400">
+          <p className="text-sm text-ink-1">
             Render this project to an MP4 (H.264) using the same composition you
             see in the preview.
           </p>
           <Button variant="primary" onClick={start}>
-            <Download className="h-4 w-4" /> Start export
+            <Download className="h-4 w-4" /> Export MP4
           </Button>
         </div>
       )}
 
       {state.phase === "starting" && (
-        <div className="flex items-center gap-2 text-sm text-zinc-400">
+        <div className="flex items-center gap-2 text-sm text-ink-1">
           <Loader2 className="h-4 w-4 animate-spin" /> Queuing…
         </div>
       )}
 
       {state.phase === "running" && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between text-sm text-zinc-300">
+          <div className="flex items-center justify-between text-sm text-ink-0">
             <span className="capitalize">{state.status}</span>
-            <span>{Math.round(state.progress * 100)}%</span>
+            <span className="font-mono tabular-nums">{Math.round(state.progress * 100)}%</span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-bg-2">
             <div
-              className="h-full bg-violet-500 transition-all"
+              className="h-full bg-accent transition-all"
               style={{ width: `${Math.round(state.progress * 100)}%` }}
             />
           </div>
@@ -113,7 +113,7 @@ export function ExportDialog({
 
       {state.phase === "done" && (
         <div className="space-y-4">
-          <div className="flex items-center gap-2 text-sm text-emerald-400">
+          <div className="flex items-center gap-2 text-sm text-accent">
             <CheckCircle2 className="h-4 w-4" /> Export complete
           </div>
           {state.url && (
@@ -127,9 +127,9 @@ export function ExportDialog({
       )}
 
       {state.phase === "unavailable" && (
-        <div className="space-y-2 text-sm text-zinc-400">
+        <div className="space-y-2 text-sm text-ink-1">
           <p>The renderer isn’t available yet (Wave 2b).</p>
-          <p className="text-zinc-500">
+          <p className="text-ink-2">
             Export will light up once the engine’s render queue is running.
           </p>
         </div>
@@ -137,7 +137,7 @@ export function ExportDialog({
 
       {state.phase === "error" && (
         <div className="space-y-3">
-          <div className="flex items-center gap-2 text-sm text-red-400">
+          <div className="lyra-error-stripe flex items-center gap-2 text-sm text-danger">
             <XCircle className="h-4 w-4" /> {state.message}
           </div>
           <Button variant="outline" onClick={() => setState({ phase: "idle" })}>

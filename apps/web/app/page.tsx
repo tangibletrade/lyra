@@ -5,8 +5,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Film, Plus, Trash2, Loader2, PlugZap, Pencil, Copy } from "lucide-react";
 import { toast } from "sonner";
 import { engine, type ProjectSummary } from "@/lib/engine-client";
-import { formatDuration, timeAgo } from "@/lib/format";
+import { timeAgo } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { Timecode } from "@/components/ui/timecode";
 import { NewProjectWizard } from "@/components/NewProjectWizard";
 
 export default function HomePage() {
@@ -52,12 +53,12 @@ export default function HomePage() {
     <main className="mx-auto max-w-6xl px-6 py-10">
       <header className="mb-8 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-violet-600">
-            <Film className="h-5 w-5 text-white" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-card bg-accent">
+            <Film className="h-5 w-5 text-accent-ink" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Lyra</h1>
-            <p className="text-sm text-zinc-500">Self-hosted AI video editor</p>
+            <h1 className="text-2xl font-bold tracking-tight text-ink-0">Lyra</h1>
+            <p className="text-sm text-ink-2">Self-hosted AI video editor</p>
           </div>
         </div>
         <Button variant="primary" onClick={openWizard}>
@@ -73,17 +74,17 @@ export default function HomePage() {
       />
 
       {projects.isLoading && (
-        <div className="flex items-center gap-2 text-zinc-500">
+        <div className="flex items-center gap-2 text-ink-2">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading projects…
         </div>
       )}
 
       {projects.isError && (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 py-16 text-center">
-          <PlugZap className="h-8 w-8 text-zinc-600" />
-          <p className="text-zinc-300">Can’t reach the engine</p>
-          <p className="text-sm text-zinc-500">
-            Start it on <code className="text-zinc-400">:3333</code>, then retry.
+        <div className="flex flex-col items-center gap-3 rounded-card border border-hairline bg-bg-1 py-16 text-center">
+          <PlugZap className="h-8 w-8 text-ink-2" />
+          <p className="text-ink-1">Can’t reach the engine</p>
+          <p className="text-sm text-ink-2">
+            Start it on <code className="font-mono text-ink-1">:3333</code>, then retry.
           </p>
           <Button variant="outline" onClick={() => projects.refetch()}>
             Retry
@@ -92,9 +93,9 @@ export default function HomePage() {
       )}
 
       {projects.data && projects.data.length === 0 && (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-zinc-800 py-20 text-center">
-          <Film className="h-8 w-8 text-zinc-700" />
-          <p className="text-zinc-400">No projects yet</p>
+        <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-hairline py-20 text-center">
+          <Film className="h-8 w-8 text-ink-2" />
+          <p className="text-ink-1">Drop footage here — or ask Claude to search your library</p>
           <Button variant="primary" onClick={openWizard}>
             <Plus className="h-4 w-4" /> Create your first project
           </Button>
@@ -143,11 +144,11 @@ function ProjectCard({
 
   return (
     <div
-      className="group relative cursor-pointer overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/60 transition-colors hover:border-zinc-700"
+      className="group relative cursor-pointer overflow-hidden rounded-card border border-hairline bg-bg-1 transition-colors duration-[120ms] ease-out hover:border-line-1"
       onClick={onOpen}
     >
-      <div className="flex aspect-video items-center justify-center bg-gradient-to-br from-zinc-800/60 to-zinc-900">
-        <Film className="h-8 w-8 text-zinc-700" />
+      <div className="flex aspect-video items-center justify-center bg-bg-2">
+        <Film className="h-8 w-8 text-ink-2" />
       </div>
       <div className="flex items-center justify-between p-3">
         <div className="min-w-0 flex-1">
@@ -165,16 +166,25 @@ function ProjectCard({
                   setEditing(false);
                 }
               }}
-              className="h-6 w-full rounded border border-violet-500 bg-zinc-950 px-1.5 text-sm text-zinc-100 outline-none"
+              className="h-6 w-full rounded-control border border-accent bg-bg-0 px-1.5 text-sm text-ink-0 outline-none"
             />
           ) : (
-            <div className="truncate text-sm font-medium text-zinc-100">
+            <div className="truncate text-sm font-medium text-ink-0">
               {project.name}
             </div>
           )}
-          <div className="mt-0.5 text-xs text-zinc-500">
-            {project.width}×{project.height} · {formatDuration(project.duration)}
-            {project.updatedAt ? ` · ${timeAgo(project.updatedAt)}` : ""}
+          <div className="mt-0.5 flex items-center gap-1 text-xs text-ink-2">
+            <span className="font-mono tabular-nums">
+              {project.width}×{project.height}
+            </span>
+            <span>·</span>
+            <Timecode seconds={project.duration} />
+            {project.updatedAt ? (
+              <>
+                <span>·</span>
+                <span>{timeAgo(project.updatedAt)}</span>
+              </>
+            ) : null}
           </div>
         </div>
         <div className="flex shrink-0 items-center">
@@ -184,7 +194,7 @@ function ProjectCard({
               setDraft(project.name);
               setEditing(true);
             }}
-            className="rounded p-1.5 text-zinc-500 opacity-0 transition hover:bg-zinc-700/60 hover:text-zinc-200 group-hover:opacity-100"
+            className="rounded-control p-1.5 text-ink-2 opacity-0 transition duration-[120ms] ease-out hover:bg-bg-3 hover:text-ink-0 group-hover:opacity-100"
             aria-label="Rename project"
             title="Rename"
           >
@@ -195,7 +205,7 @@ function ProjectCard({
               e.stopPropagation();
               onDuplicate();
             }}
-            className="rounded p-1.5 text-zinc-500 opacity-0 transition hover:bg-zinc-700/60 hover:text-zinc-200 group-hover:opacity-100"
+            className="rounded-control p-1.5 text-ink-2 opacity-0 transition duration-[120ms] ease-out hover:bg-bg-3 hover:text-ink-0 group-hover:opacity-100"
             aria-label="Duplicate project"
             title="Duplicate (timeline only — assets are not copied)"
           >
@@ -206,7 +216,7 @@ function ProjectCard({
               e.stopPropagation();
               onDelete();
             }}
-            className="rounded p-1.5 text-zinc-500 opacity-0 transition hover:bg-red-600/20 hover:text-red-400 group-hover:opacity-100"
+            className="rounded-control p-1.5 text-ink-2 opacity-0 transition duration-[120ms] ease-out hover:bg-danger/20 hover:text-danger group-hover:opacity-100"
             aria-label="Delete project"
             title="Delete"
           >

@@ -217,14 +217,14 @@ export function VoiceOverDrawer() {
   };
 
   return (
-    <div className="flex h-full w-[320px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900">
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-zinc-800 px-3">
-        <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-300">
-          <Mic className="h-3.5 w-3.5 text-violet-400" /> Voice Over
+    <div className="flex h-full w-[320px] shrink-0 flex-col border-l border-line-0 bg-bg-1">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-line-0 px-3">
+        <span className="micro-label flex items-center gap-1.5">
+          <Mic className="h-3.5 w-3.5 text-accent" /> Voice Over
         </span>
         <button
           onClick={() => setRailDrawer(null)}
-          className="rounded p-1 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          className="rounded-control p-1 text-ink-2 transition-colors duration-[120ms] ease-out hover:bg-bg-2 hover:text-ink-0"
           aria-label="Close voice over"
         >
           <X className="h-4 w-4" />
@@ -233,7 +233,7 @@ export function VoiceOverDrawer() {
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         {!supported && (
-          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-200">
+          <div className="flex items-start gap-2 rounded-card border border-warn bg-warn/10 p-3 text-[11px] text-warn">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             Recording isn&apos;t supported in this browser (no MediaRecorder /
             Opus). You can still upload an audio file from the Assets panel.
@@ -242,14 +242,14 @@ export function VoiceOverDrawer() {
 
         {/* Mic picker */}
         <label className="flex flex-col gap-1">
-          <span className="text-[11px] font-medium text-zinc-500">
+          <span className="text-[11px] font-medium text-ink-2">
             Microphone
           </span>
           <select
             value={deviceId}
             onChange={(e) => setDeviceId(e.target.value)}
             disabled={phase === "recording"}
-            className="h-8 w-full rounded border border-zinc-700 bg-zinc-950 px-2 text-xs text-zinc-100 outline-none focus:border-violet-500 disabled:opacity-50"
+            className="h-8 w-full rounded-control border border-line-1 bg-bg-0 px-2 text-xs text-ink-0 outline-none focus:border-accent disabled:opacity-50"
           >
             {devices.length === 0 && <option value="">Default microphone</option>}
             {devices.map((d, i) => (
@@ -261,15 +261,15 @@ export function VoiceOverDrawer() {
         </label>
 
         {permError && (
-          <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-[11px] text-red-200">
+          <div className="lyra-error-stripe flex items-start gap-2 rounded-card border border-danger bg-danger/10 p-3 text-[11px] text-danger">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             {permError}
           </div>
         )}
 
         {/* Level meter + timer */}
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
-          <div className="mb-3 text-center font-mono text-2xl tabular-nums text-zinc-100">
+        <div className="rounded-card border border-line-0 bg-bg-2 p-4">
+          <div className="timecode mb-3 text-center text-2xl text-ink-0">
             {formatElapsed(elapsed)}
           </div>
           <LevelMeter level={level} active={phase === "recording"} />
@@ -335,7 +335,7 @@ export function VoiceOverDrawer() {
           </div>
         )}
 
-        <p className="text-[11px] leading-relaxed text-zinc-600">
+        <p className="text-[11px] leading-relaxed text-ink-2">
           The recording is placed at the playhead as an audio clip. Lyra
           transcribes it automatically once it&apos;s uploaded.
         </p>
@@ -347,10 +347,10 @@ export function VoiceOverDrawer() {
 function LevelMeter({ level, active }: { level: number; active: boolean }) {
   const pct = Math.min(100, Math.round(level * 140));
   return (
-    <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
+    <div className="h-2.5 w-full overflow-hidden rounded-full bg-bg-2">
       <div
         className={`h-full rounded-full transition-[width] duration-75 ${
-          active ? "bg-gradient-to-r from-emerald-500 to-violet-500" : "bg-zinc-700"
+          active ? "bg-accent" : "bg-bg-3"
         }`}
         style={{ width: `${active ? pct : 0}%` }}
       />

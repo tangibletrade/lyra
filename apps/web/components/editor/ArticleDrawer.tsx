@@ -95,15 +95,15 @@ export function ArticleDrawer({
         onMouseDown={onClose}
         aria-hidden
       />
-      <aside className="fixed inset-y-0 right-0 z-50 flex w-[420px] max-w-[92vw] flex-col border-l border-zinc-800 bg-zinc-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <PenLine className="h-4 w-4 text-violet-300" />
+      <aside className="fixed inset-y-0 right-0 z-50 flex w-[420px] max-w-[92vw] flex-col border-l border-line-0 bg-bg-1 shadow-float">
+        <div className="flex items-center justify-between border-b border-line-0 px-4 py-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ink-0">
+            <PenLine className="h-4 w-4 text-accent" />
             LinkedIn Article
           </div>
           <button
             onClick={onClose}
-            className="text-zinc-400 hover:text-zinc-200"
+            className="text-ink-1 transition-colors hover:text-ink-0"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -113,7 +113,7 @@ export function ArticleDrawer({
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
           {/* tone picker */}
           <div>
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+            <div className="micro-label mb-1.5">
               Tone
             </div>
             <div className="grid grid-cols-3 gap-1.5">
@@ -122,10 +122,10 @@ export function ArticleDrawer({
                   key={t.id}
                   onClick={() => setTone(t.id)}
                   className={cn(
-                    "rounded-lg border px-2 py-1.5 text-[12px] font-medium transition-colors",
+                    "rounded-control border px-2 py-1.5 text-[12px] font-medium transition-colors duration-[120ms] ease-out",
                     tone === t.id
-                      ? "border-violet-500 bg-violet-500/10 text-violet-200"
-                      : "border-zinc-800 bg-zinc-950/40 text-zinc-400 hover:border-zinc-700",
+                      ? "border-accent bg-accent-dim text-accent"
+                      : "border-line-0 bg-bg-2 text-ink-1 hover:border-line-1",
                   )}
                 >
                   {t.label}
@@ -136,7 +136,7 @@ export function ArticleDrawer({
 
           {/* length picker */}
           <div>
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+            <div className="micro-label mb-1.5">
               Length
             </div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -145,21 +145,21 @@ export function ArticleDrawer({
                   key={l.id}
                   onClick={() => setLength(l.id)}
                   className={cn(
-                    "flex flex-col rounded-lg border px-3 py-1.5 text-left transition-colors",
+                    "flex flex-col rounded-control border px-3 py-1.5 text-left transition-colors duration-[120ms] ease-out",
                     length === l.id
-                      ? "border-violet-500 bg-violet-500/10"
-                      : "border-zinc-800 bg-zinc-950/40 hover:border-zinc-700",
+                      ? "border-accent bg-accent-dim"
+                      : "border-line-0 bg-bg-2 hover:border-line-1",
                   )}
                 >
                   <span
                     className={cn(
                       "text-[12px] font-medium",
-                      length === l.id ? "text-violet-200" : "text-zinc-300",
+                      length === l.id ? "text-accent" : "text-ink-1",
                     )}
                   >
                     {l.label}
                   </span>
-                  <span className="text-[10px] text-zinc-500">{l.hint}</span>
+                  <span className="text-[11px] text-ink-2">{l.hint}</span>
                 </button>
               ))}
             </div>
@@ -169,7 +169,7 @@ export function ArticleDrawer({
           <button
             onClick={generate}
             disabled={loading || !projectId}
-            className="flex items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex items-center justify-center gap-2 rounded-control bg-accent px-3 py-2 text-[13px] font-semibold text-accent-ink transition-colors duration-[120ms] ease-out hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {loading ? (
               <>
@@ -187,7 +187,7 @@ export function ArticleDrawer({
           </button>
 
           {error && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] leading-relaxed text-amber-200">
+            <div className="rounded-card border border-warn bg-warn/10 px-3 py-2 text-[12px] leading-relaxed text-warn">
               {error}
             </div>
           )}
@@ -196,16 +196,16 @@ export function ArticleDrawer({
           {(hasGenerated || markdown) && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                <span className="micro-label">
                   Result (editable)
                 </span>
                 <button
                   onClick={copy}
-                  className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                  className="flex items-center gap-1 text-[11px] text-ink-1 transition-colors hover:text-ink-0"
                 >
                   {copied ? (
                     <>
-                      <Check className="h-3 w-3 text-emerald-400" /> Copied
+                      <Check className="h-3 w-3 text-accent" /> Copied
                     </>
                   ) : (
                     <>
@@ -218,14 +218,14 @@ export function ArticleDrawer({
                 value={markdown}
                 onChange={(e) => setMarkdown(e.target.value)}
                 spellCheck={false}
-                className="min-h-[280px] flex-1 resize-none rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-[12px] leading-relaxed text-zinc-200 outline-none focus:border-violet-500"
+                className="min-h-[280px] flex-1 resize-none rounded-card border border-line-0 bg-bg-0 p-3 font-mono text-[12px] leading-relaxed text-ink-0 outline-none focus:border-accent"
                 placeholder="Your generated article will appear here…"
               />
             </div>
           )}
 
           {!hasGenerated && !markdown && !error && (
-            <p className="text-[12px] leading-relaxed text-zinc-500">
+            <p className="text-[12px] leading-relaxed text-ink-2">
               Turn this project&apos;s video into a LinkedIn post or article. We
               use the timeline transcript, content tags, and title to draft a
               hook, narrative, key takeaways, a call-to-action, and hashtags.

@@ -27,7 +27,7 @@ export function Slider({
       step={step}
       onChange={(e) => onChange(parseFloat(e.target.value))}
       className={cn(
-        "h-1.5 w-full cursor-pointer appearance-none rounded-full bg-zinc-700 accent-violet-500",
+        "h-1.5 w-full cursor-pointer appearance-none rounded-full bg-bg-3 [accent-color:var(--accent)]",
         className,
       )}
     />

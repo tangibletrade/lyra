@@ -17,7 +17,7 @@ export default function ThumbnailPage({ params }: { params: { id: string } }) {
 
   if (q.isLoading) {
     return (
-      <div className="flex h-screen items-center justify-center gap-2 text-zinc-500">
+      <div className="flex h-screen items-center justify-center gap-2 bg-bg-0 text-ink-2">
         <Loader2 className="h-5 w-5 animate-spin" /> Loading thumbnail studio…
       </div>
     );
@@ -25,9 +25,9 @@ export default function ThumbnailPage({ params }: { params: { id: string } }) {
 
   if (q.isError || !q.data) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 text-center">
-        <PlugZap className="h-8 w-8 text-zinc-600" />
-        <p className="text-zinc-300">Couldn’t load this project</p>
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-bg-0 text-center">
+        <PlugZap className="h-8 w-8 text-ink-2" />
+        <p className="text-ink-1">Couldn’t load this project</p>
         <Link href="/">
           <Button variant="ghost">
             <ArrowLeft className="h-4 w-4" /> Projects

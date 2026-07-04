@@ -73,7 +73,7 @@ function RailButton({
 function Avatar({ size, ring }: { size: number; ring?: string }) {
   return (
     <div
-      className="flex items-center justify-center rounded-full bg-gradient-to-br from-fuchsia-500 to-violet-600 font-bold text-white"
+      className="flex items-center justify-center rounded-full bg-gradient-to-br from-accent to-accent-dim font-bold text-white"
       style={{
         width: size,
         height: size,

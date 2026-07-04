@@ -10,44 +10,100 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        border: "hsl(var(--border))",
-        input: "hsl(var(--input))",
-        ring: "hsl(var(--ring))",
-        background: "hsl(var(--background))",
-        foreground: "hsl(var(--foreground))",
+        // --- Ground steps ---
+        "bg-0": "var(--bg-0)",
+        "bg-1": "var(--bg-1)",
+        "bg-2": "var(--bg-2)",
+        "bg-3": "var(--bg-3)",
+        // Semantic aliases for panels/cards/inputs
+        panel: "var(--bg-1)",
+        raised: "var(--bg-2)",
+        "raised-hover": "var(--bg-3)",
+
+        // --- Hairlines ---
+        "line-0": "var(--line-0)",
+        "line-1": "var(--line-1)",
+        hairline: "var(--line-0)",
+
+        // --- Ink ---
+        "ink-0": "var(--ink-0)",
+        "ink-1": "var(--ink-1)",
+        "ink-2": "var(--ink-2)",
+        "ink-strong": "var(--ink-0)",
+        "ink-muted": "var(--ink-2)",
+
+        // --- Accent (phosphor) ---
+        accent: {
+          DEFAULT: "var(--accent)",
+          ink: "var(--accent-ink)",
+          dim: "var(--accent-dim)",
+          foreground: "var(--accent-ink)",
+        },
+
+        // --- AI presence (Claude) ---
+        ai: {
+          DEFAULT: "var(--ai)",
+          dim: "var(--ai-dim)",
+        },
+
+        // --- Semantic ---
+        danger: "var(--danger)",
+        warn: "var(--warn)",
+        info: "var(--info)",
+        sel: "var(--sel)",
+
+        // --- shadcn/ui bridge ---
+        border: "var(--border)",
+        input: "var(--input)",
+        ring: "var(--ring)",
+        background: "var(--bg-0)",
+        foreground: "var(--ink-0)",
         primary: {
-          DEFAULT: "hsl(var(--primary))",
-          foreground: "hsl(var(--primary-foreground))",
+          DEFAULT: "var(--accent)",
+          foreground: "var(--accent-ink)",
         },
         secondary: {
-          DEFAULT: "hsl(var(--secondary))",
-          foreground: "hsl(var(--secondary-foreground))",
+          DEFAULT: "var(--bg-2)",
+          foreground: "var(--ink-0)",
         },
         muted: {
-          DEFAULT: "hsl(var(--muted))",
-          foreground: "hsl(var(--muted-foreground))",
-        },
-        accent: {
-          DEFAULT: "hsl(var(--accent))",
-          foreground: "hsl(var(--accent-foreground))",
+          DEFAULT: "var(--bg-2)",
+          foreground: "var(--ink-2)",
         },
         destructive: {
-          DEFAULT: "hsl(var(--destructive))",
-          foreground: "hsl(var(--destructive-foreground))",
+          DEFAULT: "var(--danger)",
+          foreground: "var(--ink-0)",
         },
         card: {
-          DEFAULT: "hsl(var(--card))",
-          foreground: "hsl(var(--card-foreground))",
+          DEFAULT: "var(--bg-1)",
+          foreground: "var(--ink-0)",
         },
         popover: {
-          DEFAULT: "hsl(var(--popover))",
-          foreground: "hsl(var(--popover-foreground))",
+          DEFAULT: "var(--bg-1)",
+          foreground: "var(--ink-0)",
         },
       },
+      fontFamily: {
+        sans: ["var(--font-ui)"],
+        mono: ["var(--font-mono)"],
+      },
+      fontSize: {
+        micro: ["11px", { lineHeight: "1.3", letterSpacing: "0.06em" }],
+        ui: ["12.5px", { lineHeight: "1.45" }],
+        "ui-lg": ["14px", { lineHeight: "1.45" }],
+      },
       borderRadius: {
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+        control: "var(--r-control)",
+        card: "var(--r-card)",
+        modal: "var(--r-modal)",
+        clip: "var(--r-clip)",
+        // shadcn bridge
+        lg: "var(--r-card)",
+        md: "var(--r-control)",
+        sm: "var(--r-control)",
+      },
+      boxShadow: {
+        float: "var(--shadow-float)",
       },
     },
   },

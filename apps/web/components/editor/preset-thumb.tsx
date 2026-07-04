@@ -80,7 +80,7 @@ function PresetThumbInner({
   return (
     <div
       ref={ref}
-      className="relative aspect-video w-full overflow-hidden rounded-md bg-zinc-950"
+      className="relative aspect-video w-full overflow-hidden rounded-card bg-bg-0"
     >
       {visible ? (
         <Thumbnail
@@ -96,7 +96,7 @@ function PresetThumbInner({
           style={{ width: "100%", height: "100%" }}
         />
       ) : (
-        <div className="h-full w-full animate-pulse bg-zinc-800/50" />
+        <div className="h-full w-full animate-pulse bg-bg-2" />
       )}
     </div>
   );

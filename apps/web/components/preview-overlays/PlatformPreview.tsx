@@ -148,7 +148,7 @@ function WarningChip({ w }: { w: CollisionWarning }): React.ReactElement {
     <button
       onClick={() => select([w.itemId])}
       title={`${w.itemLabel} is under the ${w.regionLabel} (${Math.round(w.coverage * 100)}% covered). Click to select.`}
-      className="flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-200 transition-colors hover:bg-amber-500/20"
+      className="flex items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-2 py-1 text-[11px] font-medium text-warn transition-colors hover:bg-warn/20"
     >
       <AlertTriangle className="h-3 w-3 shrink-0" />
       <span className="max-w-[220px] truncate">

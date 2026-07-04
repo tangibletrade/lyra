@@ -91,7 +91,7 @@ export function RightRail() {
   };
 
   return (
-    <div className="flex w-14 shrink-0 flex-col items-center gap-1 border-l border-zinc-800 bg-zinc-900 py-2">
+    <div className="flex w-14 shrink-0 flex-col items-center gap-1 border-l border-line-0 bg-bg-1 py-2">
       <RailButton icon={<Type />} label="Text" onClick={() => void addText()} />
       <RailButton
         icon={<Sparkles />}
@@ -128,7 +128,7 @@ export function RightRail() {
         }
       />
 
-      <div className="my-1 h-px w-7 bg-zinc-800" />
+      <div className="my-1 h-px w-7 bg-line-0" />
 
       <div className="relative">
         <RailButton
@@ -165,17 +165,17 @@ function RailButton({
       title={label}
       aria-label={label}
       className={cn(
-        "group relative flex h-10 w-10 items-center justify-center rounded-lg transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500",
+        "group relative flex h-10 w-10 items-center justify-center rounded-control transition-all duration-150",
         disabled
-          ? "cursor-not-allowed text-zinc-700"
+          ? "cursor-not-allowed text-ink-2"
           : active
-            ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-500/40"
-            : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100",
+            ? "bg-accent-dim text-accent ring-1 ring-accent"
+            : "text-ink-1 hover:bg-bg-3 hover:text-ink-0",
       )}
     >
       <span className="[&>svg]:h-[18px] [&>svg]:w-[18px]">{icon}</span>
       {/* Tooltip */}
-      <span className="pointer-events-none absolute right-full mr-2 whitespace-nowrap rounded bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200 opacity-0 shadow-lg ring-1 ring-zinc-800 transition-opacity duration-150 group-hover:opacity-100">
+      <span className="pointer-events-none absolute right-full mr-2 whitespace-nowrap rounded-control bg-bg-2 px-2 py-1 text-[11px] text-ink-0 opacity-0 shadow-float ring-1 ring-line-0 transition-opacity duration-150 group-hover:opacity-100">
         {label}
       </span>
     </button>
@@ -210,9 +210,9 @@ function ResizePopover({
   return (
     <div
       ref={ref}
-      className="absolute right-full top-0 z-50 mr-2 w-48 overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 py-1 shadow-2xl"
+      className="absolute right-full top-0 z-50 mr-2 w-48 overflow-hidden rounded-modal border border-line-1 bg-bg-1 py-1 shadow-float"
     >
-      <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+      <div className="micro-label px-3 py-1.5">
         Canvas size
       </div>
       {CANVAS_PRESETS.map((p) => {
@@ -222,15 +222,15 @@ function ResizePopover({
           <button
             key={p.label}
             onClick={() => resize(p.width, p.height)}
-            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-ink-1 transition-colors hover:bg-bg-3 hover:text-ink-0"
           >
             <span>
               {p.label}
-              <span className="ml-1 text-[10px] text-zinc-600">
+              <span className="ml-1 font-mono tabular-nums text-[11px] text-ink-2">
                 {p.width}×{p.height}
               </span>
             </span>
-            {active && <Check className="h-3.5 w-3.5 text-violet-400" />}
+            {active && <Check className="h-3.5 w-3.5 text-accent" />}
           </button>
         );
       })}

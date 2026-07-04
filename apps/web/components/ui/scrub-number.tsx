@@ -71,7 +71,7 @@ export function ScrubNumber({
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          className="w-8 cursor-ew-resize select-none text-[11px] font-medium uppercase tracking-wide text-zinc-500"
+          className="w-8 cursor-ew-resize select-none text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-2"
         >
           {label}
         </span>
@@ -88,7 +88,7 @@ export function ScrubNumber({
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         }}
-        className="h-7 w-full min-w-0 rounded border border-zinc-700 bg-zinc-900 px-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+        className="h-7 w-full min-w-0 rounded-control border border-line-1 bg-bg-2 px-2 font-mono text-[12px] tabular-nums text-ink-0 outline-none transition-colors focus:border-accent"
       />
     </div>
   );

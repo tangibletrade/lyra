@@ -114,14 +114,14 @@ export function PresetBrowser() {
   );
 
   return (
-    <div className="flex h-full w-[360px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900">
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-zinc-800 px-3">
-        <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-300">
-          <Sparkles className="h-3.5 w-3.5 text-violet-400" /> Graphics
+    <div className="flex h-full w-[360px] shrink-0 flex-col border-l border-line-0 bg-bg-1">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-line-0 px-3">
+        <span className="micro-label flex items-center gap-1.5">
+          <Sparkles className="h-3.5 w-3.5 text-accent" /> Graphics
         </span>
         <button
           onClick={() => setRailDrawer(null)}
-          className="rounded p-1 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          className="rounded-control p-1 text-ink-2 transition-colors duration-[120ms] ease-out hover:bg-bg-2 hover:text-ink-0"
           aria-label="Close graphics"
         >
           <X className="h-4 w-4" />
@@ -129,20 +129,20 @@ export function PresetBrowser() {
       </div>
 
       {/* Category tabs */}
-      <div className="flex shrink-0 flex-wrap gap-1 border-b border-zinc-800 p-2">
+      <div className="flex shrink-0 flex-wrap gap-1 border-b border-line-0 p-2">
         {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
+            className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors duration-[120ms] ease-out ${
               tab === t.id
-                ? "bg-violet-500/20 text-violet-200 ring-1 ring-violet-500/40"
-                : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
+                ? "bg-accent-dim text-accent ring-1 ring-accent"
+                : "text-ink-2 hover:bg-bg-2 hover:text-ink-0"
             }`}
           >
             {t.id === "trending" && (
               <Flame
-                className={`h-3 w-3 ${tab === "trending" ? "text-orange-400" : "text-orange-500/70"}`}
+                className={`h-3 w-3 ${tab === "trending" ? "text-ai" : "text-ai-dim"}`}
               />
             )}
             {t.label}
@@ -154,7 +154,7 @@ export function PresetBrowser() {
         <TrendingSection style={style} />
       ) : (
         <>
-          <p className="shrink-0 px-3 pb-1 pt-2 text-[11px] text-zinc-600">
+          <p className="shrink-0 px-3 pb-1 pt-2 text-[11px] text-ink-2">
             Click to add at the playhead. Edit text, colors &amp; media in the
             Inspector.
           </p>
@@ -162,7 +162,7 @@ export function PresetBrowser() {
           {/* Grid */}
           <div className="lyra-scroll min-h-0 flex-1 overflow-y-auto p-2">
             {visible.length === 0 ? (
-              <div className="mt-10 text-center text-xs text-zinc-600">
+              <div className="mt-10 text-center text-xs text-ink-2">
                 No presets in this category yet.
               </div>
             ) : (
@@ -292,12 +292,12 @@ function TrendingSection({ style }: { style?: ProjectStyle }) {
   if (status && !status.hasApiKey) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-        <Flame className="h-8 w-8 text-orange-500/60" />
-        <p className="text-sm text-zinc-300">
+        <Flame className="h-8 w-8 text-ai" />
+        <p className="text-sm text-ink-0">
           Connect an Anthropic API key in chat settings to enable the trend
           scout.
         </p>
-        <p className="text-[11px] leading-relaxed text-zinc-500">
+        <p className="text-[11px] leading-relaxed text-ink-2">
           The scout discovers currently-viral short-form formats and authors them
           as ready-to-use motion graphics.
         </p>
@@ -305,7 +305,7 @@ function TrendingSection({ style }: { style?: ProjectStyle }) {
           href="https://console.anthropic.com/settings/keys"
           target="_blank"
           rel="noreferrer"
-          className="text-[11px] font-medium text-violet-400 underline hover:text-violet-300"
+          className="text-[11px] font-medium text-ai underline transition-colors hover:text-ai-dim"
         >
           Get an API key →
         </a>
@@ -316,13 +316,13 @@ function TrendingSection({ style }: { style?: ProjectStyle }) {
   return (
     <>
       <div className="flex shrink-0 items-center justify-between px-3 pb-1 pt-2">
-        <p className="text-[11px] text-zinc-600">
+        <p className="text-[11px] text-ink-2">
           Auto-discovered viral formats. Code is copied onto the clip on add.
         </p>
         <button
           onClick={() => void refresh()}
           disabled={refreshing}
-          className="flex items-center gap-1 rounded-full bg-orange-500/15 px-2 py-0.5 text-[11px] font-medium text-orange-300 ring-1 ring-orange-500/30 transition-colors hover:bg-orange-500/25 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+          className="flex items-center gap-1 rounded-full bg-ai-dim px-2 py-0.5 text-[11px] font-medium text-ai ring-1 ring-ai transition-colors duration-[120ms] ease-out hover:brightness-110 disabled:opacity-60"
           title="Run the trend scout now"
         >
           <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
@@ -336,14 +336,14 @@ function TrendingSection({ style }: { style?: ProjectStyle }) {
             {[0, 1, 2, 3].map((i) => (
               <div
                 key={i}
-                className="aspect-[9/16] w-full animate-pulse rounded-md bg-zinc-800/50"
+                className="aspect-[9/16] w-full animate-pulse rounded-card bg-bg-2"
               />
             ))}
           </div>
         ) : presets.length === 0 ? (
-          <div className="mt-10 px-4 text-center text-xs text-zinc-500">
+          <div className="mt-10 px-4 text-center text-xs text-ink-2">
             No trending presets yet. Hit{" "}
-            <span className="text-orange-300">Refresh trends</span> to scout the
+            <span className="text-ai">Refresh trends</span> to scout the
             latest viral formats.
           </div>
         ) : (
@@ -403,31 +403,31 @@ const TrendingCard = React.memo(function TrendingCard({
   });
 
   return (
-    <div className="group relative flex flex-col gap-1 rounded-lg border border-zinc-800 bg-zinc-800/40 p-1.5 transition-all duration-150 hover:border-orange-500/50">
+    <div className="group relative flex flex-col gap-1 rounded-card border border-line-0 bg-bg-2 p-1.5 transition-all duration-[120ms] ease-out hover:border-ai">
       <button
         onClick={onAdd}
         disabled={busy}
         title={preset.description || preset.title}
-        className="block text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 disabled:opacity-60"
+        className="block text-left disabled:opacity-60"
       >
         <CommunityThumb preset={preset} style={style} />
       </button>
       <div className="flex items-start justify-between gap-1 px-0.5">
         <div className="min-w-0">
-          <div className="truncate text-[11px] font-medium text-zinc-300 group-hover:text-zinc-100">
+          <div className="truncate text-[11px] font-medium text-ink-1 group-hover:text-ink-0">
             {preset.title}
           </div>
           {preset.sourceNote && (
-            <div className="truncate text-[9px] text-zinc-500" title={preset.sourceNote}>
+            <div className="truncate text-[11px] text-ink-2" title={preset.sourceNote}>
               {preset.sourceNote}
             </div>
           )}
-          <div className="text-[9px] text-zinc-600">{date}</div>
+          <div className="text-[11px] font-mono tabular-nums text-ink-2">{date}</div>
         </div>
         <div className="relative shrink-0">
           <button
             onClick={() => setMenuOpen((o) => !o)}
-            className="rounded p-0.5 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+            className="rounded-control p-0.5 text-ink-2 transition-colors hover:bg-bg-3 hover:text-ink-0"
             aria-label="Preset menu"
           >
             <MoreVertical className="h-3.5 w-3.5" />
@@ -438,13 +438,13 @@ const TrendingCard = React.memo(function TrendingCard({
                 className="fixed inset-0 z-10"
                 onClick={() => setMenuOpen(false)}
               />
-              <div className="absolute right-0 z-20 mt-1 w-28 overflow-hidden rounded-md border border-zinc-700 bg-zinc-900 shadow-lg">
+              <div className="absolute right-0 z-20 mt-1 w-28 overflow-hidden rounded-card border border-line-1 bg-bg-1 shadow-float">
                 <button
                   onClick={() => {
                     setMenuOpen(false);
                     onArchive();
                   }}
-                  className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-[11px] text-zinc-300 hover:bg-zinc-800"
+                  className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-[11px] text-ink-1 transition-colors hover:bg-bg-2"
                 >
                   <Archive className="h-3 w-3" /> Archive
                 </button>
@@ -454,7 +454,7 @@ const TrendingCard = React.memo(function TrendingCard({
         </div>
       </div>
       {busy && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-zinc-950/50 text-[11px] text-orange-200">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-card bg-bg-0/50 text-[11px] text-ai">
           Adding…
         </div>
       )}
@@ -478,16 +478,16 @@ const PresetCard = React.memo(function PresetCard({
       onClick={onAdd}
       disabled={busy}
       title={def.description}
-      className="group relative flex flex-col gap-1 rounded-lg border border-zinc-800 bg-zinc-800/40 p-1.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-violet-500/60 hover:shadow-lg hover:shadow-violet-500/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-60"
+      className="group relative flex flex-col gap-1 rounded-card border border-line-0 bg-bg-2 p-1.5 text-left transition-all duration-[120ms] ease-out hover:-translate-y-0.5 hover:border-accent disabled:opacity-60"
     >
       <PresetThumb def={def} style={style} />
       <div className="flex items-center justify-between gap-1 px-0.5">
-        <span className="truncate text-[11px] font-medium text-zinc-300 group-hover:text-zinc-100">
+        <span className="truncate text-[11px] font-medium text-ink-1 group-hover:text-ink-0">
           {def.title}
         </span>
         {def.usesAssets && (
           <span
-            className="shrink-0 rounded bg-zinc-700/70 px-1 text-[9px] font-semibold uppercase tracking-wide text-zinc-400"
+            className="shrink-0 rounded-control bg-bg-3 px-1 text-[11px] font-semibold uppercase tracking-wide text-ink-2"
             title="Embeds your footage — pick media in the Inspector"
           >
             media
@@ -495,7 +495,7 @@ const PresetCard = React.memo(function PresetCard({
         )}
       </div>
       {busy && (
-        <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-zinc-950/50 text-[11px] text-violet-200">
+        <div className="absolute inset-0 flex items-center justify-center rounded-card bg-bg-0/50 text-[11px] text-accent">
           Adding…
         </div>
       )}

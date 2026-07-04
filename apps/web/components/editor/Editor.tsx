@@ -63,15 +63,21 @@ export function Editor({
   if (!project) return null;
 
   return (
-    <div className="editor-root flex h-screen w-screen flex-col overflow-hidden bg-zinc-950">
+    <div className="editor-root flex h-screen w-screen flex-col overflow-hidden bg-bg-0">
       <TopBar />
       <div className="flex min-h-0 flex-1">
-        <LeftPanel />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <PreviewPanel />
-          <Timeline />
+        <div className="lyra-settle lyra-settle-1 flex min-h-0">
+          <LeftPanel />
         </div>
-        <Inspector />
+        <div className="lyra-settle lyra-settle-2 flex min-w-0 flex-1 flex-col">
+          <PreviewPanel />
+          <div className="lyra-settle lyra-settle-4 flex min-h-0 flex-col">
+            <Timeline />
+          </div>
+        </div>
+        <div className="lyra-settle lyra-settle-3 flex min-h-0">
+          <Inspector />
+        </div>
         {railDrawer === "presets" && <PresetBrowser />}
         {railDrawer === "voiceover" && <VoiceOverDrawer />}
         <RightRail />

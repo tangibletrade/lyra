@@ -36,15 +36,15 @@ export function Dialog({
     >
       <div
         className={cn(
-          "w-full max-w-md rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl",
+          "w-full max-w-md rounded-modal border border-line-1 bg-bg-1 shadow-float",
           className,
         )}
       >
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
-          <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
+        <div className="flex items-center justify-between border-b border-line-0 px-5 py-3">
+          <h2 className="text-[13px] font-semibold text-ink-0">{title}</h2>
           <button
             onClick={onClose}
-            className="text-zinc-400 hover:text-zinc-200"
+            className="rounded-control text-ink-2 transition-colors hover:text-ink-0"
             aria-label="Close"
           >
             <X className="h-4 w-4" />

@@ -196,24 +196,24 @@ export function ThumbnailStudio({
   );
 
   return (
-    <div className="flex h-screen flex-col bg-zinc-950 text-zinc-100">
+    <div className="editor-root flex h-screen flex-col bg-bg-0 text-ink-0">
       {/* top bar */}
-      <header className="flex items-center gap-3 border-b border-zinc-800 px-4 py-2">
+      <header className="flex items-center gap-3 border-b border-hairline px-4 py-2">
         <Link href={`/project/${projectId}`}>
           <Button variant="ghost" size="sm">
             <ArrowLeft className="h-4 w-4" /> Editor
           </Button>
         </Link>
-        <span className="text-sm font-semibold">Thumbnail Studio</span>
+        <span className="text-sm font-semibold text-ink-0">Thumbnail Studio</span>
         <div className="ml-2 flex gap-1">
           {CANVAS_SIZES.map((s) => (
             <button
               key={s.key}
               onClick={() => setSizeKey(s.key)}
-              className={`rounded px-2 py-1 text-[11px] ${
+              className={`rounded-control px-2 py-1 text-[11px] transition-colors duration-[120ms] ease-out ${
                 sizeKey === s.key
-                  ? "bg-violet-600 text-white"
-                  : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                  ? "bg-accent text-accent-ink"
+                  : "bg-bg-2 text-ink-1 hover:bg-bg-3"
               }`}
             >
               {s.label.split(" ")[0]}
@@ -221,7 +221,7 @@ export function ThumbnailStudio({
           ))}
         </div>
         <div className="ml-auto flex items-center gap-2">
-          {status && <span className="text-[11px] text-zinc-400">{status}</span>}
+          {status && <span className="text-[11px] text-ink-1">{status}</span>}
           <Button variant="outline" size="sm" onClick={() => exportPng(true)} disabled={!!busy}>
             {busy === "save" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
             Save asset
@@ -235,12 +235,12 @@ export function ThumbnailStudio({
 
       <div className="flex min-h-0 flex-1">
         {/* left tools */}
-        <aside className="w-72 shrink-0 space-y-4 overflow-y-auto border-r border-zinc-800 p-3">
+        <aside className="lyra-scroll w-72 shrink-0 space-y-4 overflow-y-auto border-r border-hairline bg-bg-1 p-3">
           <Section title="Quick preset" icon={<Sparkles className="h-3.5 w-3.5" />}>
             <select
               value={presetName}
               onChange={(e) => setPresetName(e.target.value)}
-              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs"
+              className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-xs text-ink-0"
             >
               {PRESET_STYLES.map((p) => (
                 <option key={p.name} value={p.name}>{p.label}</option>
@@ -250,19 +250,19 @@ export function ThumbnailStudio({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Title"
-              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs"
+              className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-xs text-ink-0"
             />
             <input
               value={subtitle}
               onChange={(e) => setSubtitle(e.target.value)}
               placeholder="Subtitle (optional)"
-              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs"
+              className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-xs text-ink-0"
             />
             <Button size="sm" variant="primary" className="w-full" onClick={composePreset} disabled={!!busy}>
               {busy === "compose" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
               Build from preset
             </Button>
-            <p className="text-[10px] text-zinc-500">
+            <p className="text-[11px] text-ink-2">
               Pick a frame source below first for an auto subject cutout.
             </p>
           </Section>
@@ -289,8 +289,8 @@ export function ThumbnailStudio({
                 <button
                   key={m.key}
                   onClick={() => setBgMode(m.key)}
-                  className={`rounded px-2 py-1 text-[11px] ${
-                    bgMode === m.key ? "bg-violet-600 text-white" : "bg-zinc-800 text-zinc-300"
+                  className={`rounded-control px-2 py-1 text-[11px] transition-colors duration-[120ms] ease-out ${
+                    bgMode === m.key ? "bg-accent text-accent-ink" : "bg-bg-2 text-ink-1 hover:bg-bg-3"
                   }`}
                 >
                   {m.label}
@@ -304,7 +304,7 @@ export function ThumbnailStudio({
               </div>
             )}
             {(bgMode === "frame" || bgMode === "blurred-frame") && (
-              <p className="text-[10px] text-zinc-500">
+              <p className="text-[11px] text-ink-2">
                 {bgFrameId ? `Using frame ${bgFrameId}.` : "Grab a frame above to use as background."}
               </p>
             )}
@@ -320,7 +320,7 @@ export function ThumbnailStudio({
                 <button
                   key={p.key}
                   onClick={() => addAndSelect(makeText(doc, title || "HEADLINE", p.key, accent))}
-                  className="rounded bg-zinc-800 px-2 py-1.5 text-[11px] hover:bg-zinc-700"
+                  className="rounded-control bg-bg-2 px-2 py-1.5 text-[11px] text-ink-1 transition-colors duration-[120ms] ease-out hover:bg-bg-3"
                 >
                   {p.label}
                 </button>
@@ -342,7 +342,7 @@ export function ThumbnailStudio({
                 <button
                   key={e}
                   onClick={() => addAndSelect(makeEmoji(doc, e))}
-                  className="rounded bg-zinc-800 px-2 py-1 text-base hover:bg-zinc-700"
+                  className="rounded-control bg-bg-2 px-2 py-1 text-base transition-colors duration-[120ms] ease-out hover:bg-bg-3"
                 >
                   {e}
                 </button>
@@ -352,9 +352,9 @@ export function ThumbnailStudio({
         </aside>
 
         {/* center preview */}
-        <main className="flex min-w-0 flex-1 items-center justify-center overflow-auto bg-[#0d0d10] p-6">
+        <main className="flex min-w-0 flex-1 items-center justify-center overflow-auto bg-black p-6">
           <div
-            className="max-h-full max-w-full overflow-hidden rounded-lg shadow-2xl ring-1 ring-zinc-800"
+            className="max-h-full max-w-full overflow-hidden rounded-card ring-1 ring-hairline"
             style={{ aspectRatio: `${size.width} / ${size.height}`, width: previewWidth(size) }}
           >
             <Thumbnail
@@ -371,13 +371,13 @@ export function ThumbnailStudio({
         </main>
 
         {/* right: layer list + selected transform */}
-        <aside className="w-64 shrink-0 space-y-3 overflow-y-auto border-l border-zinc-800 p-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+        <aside className="lyra-scroll w-64 shrink-0 space-y-3 overflow-y-auto border-l border-hairline bg-bg-1 p-3">
+          <h3 className="micro-label">
             Layers ({list.length})
           </h3>
           <div className="space-y-1">
             {list.length === 0 && (
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-ink-2">
                 No layers yet. Add a background, text, or build from a preset.
               </p>
             )}
@@ -386,18 +386,18 @@ export function ThumbnailStudio({
               <div
                 key={it.id}
                 onClick={() => setSelected(it.id)}
-                className={`flex items-center gap-1 rounded px-2 py-1.5 text-[11px] cursor-pointer ${
-                  selected === it.id ? "bg-violet-600/30 ring-1 ring-violet-500" : "bg-zinc-900 hover:bg-zinc-800"
+                className={`flex items-center gap-1 rounded-control px-2 py-1.5 text-[11px] cursor-pointer transition-colors duration-[120ms] ease-out ${
+                  selected === it.id ? "bg-sel ring-1 ring-accent text-ink-0" : "bg-bg-2 text-ink-1 hover:bg-bg-3"
                 }`}
               >
                 <span className="min-w-0 flex-1 truncate">{layerLabel(it)}</span>
-                <button onClick={(e) => { e.stopPropagation(); push(moveLayer(doc, it.id, 1)); }} className="text-zinc-400 hover:text-white">
+                <button onClick={(e) => { e.stopPropagation(); push(moveLayer(doc, it.id, 1)); }} className="text-ink-1 hover:text-ink-0">
                   <ChevronUp className="h-3.5 w-3.5" />
                 </button>
-                <button onClick={(e) => { e.stopPropagation(); push(moveLayer(doc, it.id, -1)); }} className="text-zinc-400 hover:text-white">
+                <button onClick={(e) => { e.stopPropagation(); push(moveLayer(doc, it.id, -1)); }} className="text-ink-1 hover:text-ink-0">
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
-                <button onClick={(e) => { e.stopPropagation(); push(deleteLayer(doc, it.id)); if (selected === it.id) setSelected(null); }} className="text-red-400 hover:text-red-300">
+                <button onClick={(e) => { e.stopPropagation(); push(deleteLayer(doc, it.id)); if (selected === it.id) setSelected(null); }} className="text-danger hover:brightness-110">
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -434,7 +434,7 @@ function previewWidth(size: { width: number; height: number }): number {
 function Section({ title, icon, children }: { title: string; icon?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+      <div className="micro-label flex items-center gap-1.5">
         {icon} {title}
       </div>
       {children}
@@ -444,7 +444,7 @@ function Section({ title, icon, children }: { title: string; icon?: React.ReactN
 
 function IconBtn({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} className="flex h-9 w-9 items-center justify-center rounded bg-zinc-800 hover:bg-zinc-700">
+    <button onClick={onClick} className="flex h-9 w-9 items-center justify-center rounded-control bg-bg-2 text-ink-1 transition-colors duration-[120ms] ease-out hover:bg-bg-3">
       {children}
     </button>
   );
@@ -452,9 +452,9 @@ function IconBtn({ onClick, children }: { onClick: () => void; children: React.R
 
 function ColorInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
   return (
-    <label className="flex items-center gap-1 text-[11px] text-zinc-400">
+    <label className="flex items-center gap-1 text-[11px] text-ink-1">
       {label}
-      <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-6 w-8 rounded border border-zinc-700 bg-transparent" />
+      <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-6 w-8 rounded-control border border-line-1 bg-transparent" />
     </label>
   );
 }
@@ -467,13 +467,13 @@ function SelectedControls({ doc, itemId, onChange }: { doc: StudioDoc; itemId: s
   const w = doc.width;
   const h = doc.height;
   return (
-    <div className="space-y-2 rounded-md border border-zinc-800 p-2">
-      <h4 className="text-[11px] font-semibold text-zinc-300">Selected · {item.type}</h4>
+    <div className="space-y-2 rounded-card border border-hairline bg-bg-2 p-2">
+      <h4 className="text-[11px] font-semibold text-ink-1">Selected · {item.type}</h4>
       {item.type === "text" && (
         <input
           value={item.text}
           onChange={(e) => onChange({ ...doc, tracks: [{ ...doc.tracks[0]!, items: docItems(doc).map((it: any) => it.id === itemId ? { ...it, text: e.target.value } : it) }] })}
-          className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px]"
+          className="w-full rounded-control border border-line-1 bg-bg-1 px-2 py-1 text-[11px] text-ink-0"
         />
       )}
       <Range label="X" value={t.x} min={-w / 2} max={w / 2} onChange={(v) => onChange(updateTransform(doc, itemId, { x: v }))} />
@@ -487,8 +487,8 @@ function SelectedControls({ doc, itemId, onChange }: { doc: StudioDoc; itemId: s
 function Range({ label, value, min, max, step = 1, onChange }: { label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="w-12 text-[10px] text-zinc-500">{label}</span>
-      <input type="range" value={value} min={min} max={max} step={step} onChange={(e) => onChange(parseFloat(e.target.value))} className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-zinc-700 accent-violet-500" />
+      <span className="w-12 text-[11px] text-ink-2">{label}</span>
+      <input type="range" value={value} min={min} max={max} step={step} onChange={(e) => onChange(parseFloat(e.target.value))} className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-bg-3 accent-accent" />
     </div>
   );
 }

@@ -100,19 +100,19 @@ export function NewProjectWizard({
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-modal border border-hairline bg-bg-1 shadow-float">
         {/* header */}
-        <div className="flex items-center justify-between border-b border-zinc-800 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-hairline px-6 py-4">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-100">New project</h2>
-            <p className="text-xs text-zinc-500">
+            <h2 className="text-lg font-semibold text-ink-0">New project</h2>
+            <p className="text-xs text-ink-2">
               Both a template and a style are optional — pick what fits, or skip
               entirely.
             </p>
           </div>
           <button
             onClick={() => !busy && onClose()}
-            className="text-zinc-400 hover:text-zinc-200"
+            className="text-ink-1 hover:text-ink-0"
             aria-label="Close"
           >
             <X className="h-5 w-5" />
@@ -129,10 +129,11 @@ export function NewProjectWizard({
               onClear={templateName ? () => setTemplateName(null) : undefined}
             />
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {TEMPLATE_PRESETS.map((t) => (
+              {TEMPLATE_PRESETS.map((t, i) => (
                 <TemplateCard
                   key={t.name}
                   template={t}
+                  index={i}
                   selected={templateName === t.name}
                   onSelect={() =>
                     setTemplateName(templateName === t.name ? null : t.name)
@@ -181,23 +182,23 @@ export function NewProjectWizard({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !busy) create();
               }}
-              className="h-9 w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 text-sm text-zinc-100 outline-none focus:border-violet-500"
+              className="h-9 w-full rounded-control border border-line-1 bg-bg-2 px-3 text-sm text-ink-0 outline-none"
               placeholder="Project name"
             />
           </section>
 
           {error && (
-            <p className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+            <p className="rounded-control border border-danger/60 bg-danger/10 px-3 py-2 text-xs text-danger">
               {error}
             </p>
           )}
         </div>
 
         {/* footer */}
-        <div className="flex items-center justify-between border-t border-zinc-800 px-6 py-4">
-          <div className="text-xs text-zinc-500">
+        <div className="flex items-center justify-between border-t border-hairline px-6 py-4">
+          <div className="text-xs text-ink-2">
             {style ? (
-              <>Preview reflects <span className="text-zinc-300">{style.name}</span></>
+              <>Preview reflects <span className="text-ink-1">{style.name}</span></>
             ) : (
               "No style selected — Lyra's default look will be used."
             )}
@@ -229,13 +230,13 @@ function SectionHeading({
   return (
     <div className="mb-2 flex items-baseline justify-between">
       <div className="flex items-baseline gap-2">
-        <h3 className="text-sm font-medium text-zinc-200">{title}</h3>
-        {hint && <span className="text-xs text-zinc-500">{hint}</span>}
+        <h3 className="text-sm font-medium text-ink-1">{title}</h3>
+        {hint && <span className="text-xs text-ink-2">{hint}</span>}
       </div>
       {onClear && (
         <button
           onClick={onClear}
-          className="text-xs text-zinc-500 hover:text-zinc-300"
+          className="text-xs text-ink-2 hover:text-ink-1"
         >
           Clear
         </button>
@@ -246,10 +247,12 @@ function SectionHeading({
 
 function TemplateCard({
   template,
+  index,
   selected,
   onSelect,
 }: {
   template: TTemplate;
+  index: number;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -258,33 +261,37 @@ function TemplateCard({
   // Mini aspect-ratio swatch.
   const swW = ratio >= 1 ? 40 : 40 * ratio;
   const swH = ratio >= 1 ? 40 / ratio : 40;
+  // THE ONE BOLD MOMENT — the first row of format cards settles in on open.
+  const settle =
+    index < 4 ? `lyra-settle lyra-settle-${index + 1}` : "";
   return (
     <button
       onClick={onSelect}
       className={cn(
-        "relative flex items-center gap-3 rounded-lg border p-3 text-left transition-colors",
+        "relative flex items-center gap-3 rounded-card border p-3 text-left transition-colors duration-[120ms] ease-out",
+        settle,
         selected
-          ? "border-violet-500 bg-violet-500/10"
-          : "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700",
+          ? "border-[1.5px] border-accent bg-accent-dim"
+          : "border-hairline bg-bg-2 hover:border-line-1",
       )}
     >
       {selected && (
-        <Check className="absolute right-2 top-2 h-3.5 w-3.5 text-violet-400" />
+        <Check className="absolute right-2 top-2 h-3.5 w-3.5 text-accent" />
       )}
       <div
-        className="flex shrink-0 items-center justify-center rounded border border-zinc-600 bg-zinc-800"
+        className="flex shrink-0 items-center justify-center rounded-control border border-line-1 bg-bg-3"
         style={{ width: 40, height: 40 }}
       >
         <div
-          className="rounded-sm bg-zinc-500"
+          className="rounded-sm bg-ink-2"
           style={{ width: swW, height: swH }}
         />
       </div>
       <div className="min-w-0">
-        <div className="truncate text-sm font-medium text-zinc-100">
+        <div className="truncate text-sm font-medium text-ink-0">
           {template.name}
         </div>
-        <div className="text-[11px] text-zinc-500">
+        <div className="text-[11px] text-ink-2 font-mono tabular-nums">
           {width}×{height} · {fps}fps
         </div>
       </div>
@@ -308,14 +315,14 @@ function StyleCard({
       onClick={onSelect}
       title={style.description}
       className={cn(
-        "relative flex flex-col overflow-hidden rounded-lg border text-left transition-colors",
+        "relative flex flex-col overflow-hidden rounded-card border text-left transition-colors duration-[120ms] ease-out",
         selected
-          ? "border-violet-500 ring-1 ring-violet-500/40"
-          : "border-zinc-800 hover:border-zinc-700",
+          ? "border-[1.5px] border-accent"
+          : "border-hairline hover:border-line-1",
       )}
     >
       {selected && (
-        <Check className="absolute right-2 top-2 z-10 h-3.5 w-3.5 text-violet-400" />
+        <Check className="absolute right-2 top-2 z-10 h-3.5 w-3.5 text-accent" />
       )}
       {/* live preview */}
       <div
@@ -346,15 +353,15 @@ function StyleCard({
         </div>
       </div>
       {/* meta row */}
-      <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-900/80 px-3 py-2">
-        <span className="truncate text-xs font-medium text-zinc-200">
+      <div className="flex items-center justify-between border-t border-hairline bg-bg-2 px-3 py-2">
+        <span className="truncate text-xs font-medium text-ink-1">
           {style.name}
         </span>
         <span className="flex shrink-0 gap-1">
           {[c.background, c.text, c.accent, c.captionHighlight].map((col, i) => (
             <span
               key={i}
-              className="h-3 w-3 rounded-full border border-zinc-700"
+              className="h-3 w-3 rounded-full border border-line-1"
               style={{ background: col }}
             />
           ))}
@@ -391,8 +398,8 @@ function ReferenceDropzone({
       }}
       onClick={() => inputRef.current?.click()}
       className={cn(
-        "flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors",
-        drag ? "border-violet-500 bg-violet-500/5" : "border-zinc-700 hover:border-zinc-600",
+        "flex cursor-pointer flex-col items-center gap-2 rounded-card border border-dashed px-4 py-6 text-center transition-colors duration-[120ms] ease-out",
+        drag ? "border-accent bg-accent-dim" : "border-line-1 hover:border-line-1",
       )}
     >
       <input
@@ -403,9 +410,9 @@ function ReferenceDropzone({
         className="hidden"
         onChange={(e) => add(e.target.files)}
       />
-      <Upload className="h-5 w-5 text-zinc-500" />
+      <Upload className="h-5 w-5 text-ink-2" />
       {files.length === 0 ? (
-        <p className="text-xs text-zinc-500">
+        <p className="text-xs text-ink-2">
           Drop a reference video, or click to browse
         </p>
       ) : (
@@ -413,7 +420,7 @@ function ReferenceDropzone({
           {files.map((f, i) => (
             <span
               key={i}
-              className="flex items-center gap-1 rounded-full bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-300"
+              className="flex items-center gap-1 rounded-full bg-bg-2 px-2.5 py-1 text-[11px] text-ink-1"
             >
               <FileVideo className="h-3 w-3" /> {f.name}
               <button
@@ -421,7 +428,7 @@ function ReferenceDropzone({
                   e.stopPropagation();
                   onChange(files.filter((_, j) => j !== i));
                 }}
-                className="ml-1 text-zinc-500 hover:text-zinc-200"
+                className="ml-1 text-ink-2 hover:text-ink-0"
               >
                 <X className="h-3 w-3" />
               </button>

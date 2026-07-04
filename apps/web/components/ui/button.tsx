@@ -6,16 +6,16 @@ type Variant = "default" | "primary" | "ghost" | "outline" | "destructive";
 type Size = "sm" | "md" | "icon";
 
 const variants: Record<Variant, string> = {
-  default: "bg-zinc-800 text-zinc-100 hover:bg-zinc-700",
-  primary: "bg-violet-600 text-white hover:bg-violet-500",
-  ghost: "bg-transparent text-zinc-300 hover:bg-zinc-800",
-  outline: "border border-zinc-700 bg-transparent text-zinc-200 hover:bg-zinc-800",
-  destructive: "bg-red-600/90 text-white hover:bg-red-600",
+  default: "bg-bg-2 text-ink-0 hover:bg-bg-3",
+  primary: "bg-accent text-accent-ink hover:brightness-110",
+  ghost: "bg-transparent text-ink-1 hover:bg-bg-2 hover:text-ink-0",
+  outline: "border border-line-1 bg-transparent text-ink-0 hover:bg-bg-2",
+  destructive: "bg-danger/90 text-ink-0 hover:bg-danger",
 };
 
 const sizes: Record<Size, string> = {
-  sm: "h-7 px-2.5 text-xs gap-1",
-  md: "h-9 px-4 text-sm gap-2",
+  sm: "h-7 px-2.5 text-[12px] gap-1",
+  md: "h-9 px-4 text-[13px] gap-2",
   icon: "h-8 w-8 p-0",
 };
 
@@ -30,7 +30,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     <button
       ref={ref}
       className={cn(
-        "inline-flex items-center justify-center rounded-md font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/60",
+        "inline-flex items-center justify-center rounded-control font-medium transition-colors duration-[120ms] ease-out disabled:pointer-events-none disabled:opacity-50",
         variants[variant],
         sizes[size],
         className,

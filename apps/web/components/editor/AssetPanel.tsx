@@ -23,6 +23,7 @@ import { formatDuration } from "@/lib/format";
 import { itemFromAsset, newTextItem } from "@/lib/item-factory";
 import { useEditorStore } from "@/state/editor-store";
 import { Button } from "@/components/ui/button";
+import { Timecode } from "@/components/ui/timecode";
 
 export function AssetPanel() {
   const projectId = useEditorStore((s) => s.projectId);
@@ -162,8 +163,8 @@ export function AssetPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+      <div className="flex items-center justify-between border-b border-line-0 px-3 py-2">
+        <span className="micro-label">
           Assets
         </span>
         <Button size="sm" variant="ghost" onClick={addText} title="Add text">
@@ -172,8 +173,8 @@ export function AssetPanel() {
       </div>
 
       <div
-        className={`m-3 flex flex-col items-center gap-2 rounded-lg border border-dashed p-4 text-center transition-colors ${
-          dragOver ? "border-violet-500 bg-violet-500/10" : "border-zinc-700"
+        className={`m-3 flex flex-col items-center gap-2 rounded-card border border-dashed p-4 text-center transition-colors ${
+          dragOver ? "border-accent bg-accent-dim" : "border-line-1"
         }`}
         onDragOver={(e) => {
           e.preventDefault();
@@ -187,11 +188,11 @@ export function AssetPanel() {
         }}
       >
         {uploading ? (
-          <Loader2 className="h-5 w-5 animate-spin text-zinc-400" />
+          <Loader2 className="h-5 w-5 animate-spin text-ink-1" />
         ) : (
-          <Upload className="h-5 w-5 text-zinc-500" />
+          <Upload className="h-5 w-5 text-ink-2" />
         )}
-        <p className="text-xs text-zinc-500">Drop media here</p>
+        <p className="text-xs text-ink-2">Drop media here</p>
         <Button size="sm" variant="outline" onClick={() => inputRef.current?.click()}>
           <Plus className="h-3.5 w-3.5" /> Upload
         </Button>
@@ -211,17 +212,17 @@ export function AssetPanel() {
       {/* Semantic footage search */}
       <div className="px-3 pb-2">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-2" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search footage…"
-            className="h-8 w-full rounded-md border border-zinc-700 bg-zinc-900 pl-7 pr-7 text-xs text-zinc-100 outline-none focus:border-violet-500"
+            className="h-8 w-full rounded-control border border-line-1 bg-bg-2 pl-7 pr-7 text-xs text-ink-0 outline-none"
           />
           {query && (
             <button
               onClick={() => setQuery("")}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 hover:text-zinc-300"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-control p-0.5 text-ink-2 hover:text-ink-0"
               aria-label="Clear search"
             >
               <X className="h-3.5 w-3.5" />
@@ -242,7 +243,7 @@ export function AssetPanel() {
         ) : (
           <>
             {assets.length === 0 && (
-              <p className="mt-6 text-center text-xs text-zinc-600">
+              <p className="mt-6 text-center text-xs text-ink-2">
                 No assets yet
               </p>
             )}
@@ -278,19 +279,19 @@ function SearchResults({
 }) {
   if (searching && results.length === 0) {
     return (
-      <div className="mt-4 flex items-center justify-center gap-1.5 text-xs text-zinc-500">
+      <div className="mt-4 flex items-center justify-center gap-1.5 text-xs text-ink-2">
         <Loader2 className="h-3.5 w-3.5 animate-spin" /> searching…
       </div>
     );
   }
   if (results.length === 0) {
     return (
-      <p className="mt-6 text-center text-xs text-zinc-600">No matches</p>
+      <p className="mt-6 text-center text-xs text-ink-2">No matches</p>
     );
   }
   return (
     <div className="flex flex-col gap-2">
-      <div className="text-[10px] uppercase tracking-wide text-zinc-600">
+      <div className="micro-label">
         {results.length} result{results.length > 1 ? "s" : ""}
         {mode === "substring" ? " · text match (analysis pending)" : " · semantic"}
       </div>
@@ -301,26 +302,27 @@ function SearchResults({
           <button
             key={`${r.assetId}_${i}`}
             onClick={() => onOpen(r)}
-            className="group flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-800/40 p-2 text-left hover:border-violet-600/60"
+            className="group flex items-center gap-2 rounded-card border border-line-0 bg-bg-2 p-2 text-left hover:border-accent"
             title="Seek + add at the matched moment"
           >
-            <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded bg-zinc-900">
+            <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-control bg-bg-1">
               {thumb ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={thumb} alt="" className="h-full w-full object-cover" />
               ) : (
-                <Film className="h-4 w-4 text-zinc-400" />
+                <Film className="h-4 w-4 text-ink-1" />
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-medium text-zinc-200">
+              <div className="truncate text-xs font-medium text-ink-0">
                 {r.filename}
               </div>
-              <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+              <div className="flex items-center gap-1.5 text-[11px] text-ink-2">
                 {typeof r.timestamp === "number" && (
-                  <span className="rounded bg-zinc-700/60 px-1 text-[10px] text-zinc-300">
-                    {formatDuration(r.timestamp)}
-                  </span>
+                  <Timecode
+                    seconds={r.timestamp}
+                    className="rounded-control bg-bg-3 px-1 text-[11px] text-ink-1"
+                  />
                 )}
                 <span className="truncate">
                   {r.snippet ?? r.matchType}
@@ -335,9 +337,9 @@ function SearchResults({
 }
 
 function KindIcon({ kind }: { kind: EngineAsset["kind"] }) {
-  if (kind === "audio") return <Music className="h-4 w-4 text-zinc-400" />;
-  if (kind === "image") return <ImageIcon className="h-4 w-4 text-zinc-400" />;
-  return <Film className="h-4 w-4 text-zinc-400" />;
+  if (kind === "audio") return <Music className="h-4 w-4 text-ink-1" />;
+  if (kind === "image") return <ImageIcon className="h-4 w-4 text-ink-1" />;
+  return <Film className="h-4 w-4 text-ink-1" />;
 }
 
 function AssetCard({
@@ -353,11 +355,11 @@ function AssetCard({
   const processing = asset.status !== "ready";
   return (
     <div
-      className="group relative flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-800/40 p-2 hover:border-zinc-700"
+      className="group relative flex cursor-pointer items-center gap-2 rounded-card border border-line-0 bg-bg-2 p-2 hover:border-line-1"
       onClick={onAdd}
       title={processing ? "Processing…" : "Click to add at playhead"}
     >
-      <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded bg-zinc-900">
+      <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-control bg-bg-1">
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={thumb} alt="" className="h-full w-full object-cover" />
@@ -366,18 +368,25 @@ function AssetCard({
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-xs font-medium text-zinc-200">
+        <div className="truncate text-xs font-medium text-ink-0">
           {asset.filename}
         </div>
-        <div className="text-[11px] text-zinc-500">
+        <div className="text-[11px] text-ink-2">
           {processing ? (
-            <span className="flex items-center gap-1 text-amber-400">
+            <span className="flex items-center gap-1 text-warn">
               <Loader2 className="h-3 w-3 animate-spin" /> processing
             </span>
           ) : (
             <>
               {asset.kind}
-              {asset.duration ? ` · ${formatDuration(asset.duration)}` : ""}
+              {asset.duration ? (
+                <span className="font-mono tabular-nums">
+                  {" · "}
+                  {formatDuration(asset.duration)}
+                </span>
+              ) : (
+                ""
+              )}
             </>
           )}
         </div>
@@ -387,7 +396,7 @@ function AssetCard({
           e.stopPropagation();
           onRemove();
         }}
-        className="rounded p-1 text-zinc-500 opacity-0 hover:bg-red-600/20 hover:text-red-400 group-hover:opacity-100"
+        className="rounded-control p-1 text-ink-2 opacity-0 hover:bg-danger/20 hover:text-danger group-hover:opacity-100"
         aria-label="Remove asset"
       >
         <Trash2 className="h-3.5 w-3.5" />

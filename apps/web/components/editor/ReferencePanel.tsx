@@ -64,19 +64,19 @@ export function ReferencePanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b border-zinc-800 px-3 py-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+      <div className="border-b border-line-0 px-3 py-2">
+        <span className="micro-label">
           Reference
         </span>
-        <p className="mt-1 text-[11px] leading-snug text-zinc-500">
+        <p className="mt-1 text-[11px] leading-snug text-ink-2">
           Reference videos guide the AI&apos;s style — they never appear on your
           timeline.
         </p>
       </div>
 
       <div
-        className={`m-3 flex flex-col items-center gap-2 rounded-lg border border-dashed p-4 text-center transition-colors ${
-          dragOver ? "border-violet-500 bg-violet-500/10" : "border-zinc-700"
+        className={`m-3 flex flex-col items-center gap-2 rounded-card border border-dashed p-4 text-center transition-colors ${
+          dragOver ? "border-accent bg-accent-dim" : "border-line-1"
         }`}
         onDragOver={(e) => {
           e.preventDefault();
@@ -90,11 +90,11 @@ export function ReferencePanel() {
         }}
       >
         {uploading ? (
-          <Loader2 className="h-5 w-5 animate-spin text-zinc-400" />
+          <Loader2 className="h-5 w-5 animate-spin text-ink-1" />
         ) : (
-          <Upload className="h-5 w-5 text-zinc-500" />
+          <Upload className="h-5 w-5 text-ink-2" />
         )}
-        <p className="text-xs text-zinc-500">Drop a reference video</p>
+        <p className="text-xs text-ink-2">Drop a reference video</p>
         <Button size="sm" variant="outline" onClick={() => inputRef.current?.click()}>
           Upload reference
         </Button>
@@ -113,7 +113,7 @@ export function ReferencePanel() {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {references.length === 0 && (
-          <p className="mt-2 text-center text-xs text-zinc-600">
+          <p className="mt-2 text-center text-xs text-ink-2">
             No references yet
           </p>
         )}
@@ -130,7 +130,7 @@ export function ReferencePanel() {
 
         {nonReferences.length > 0 && (
           <div className="mt-4">
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-600">
+            <div className="micro-label mb-1.5">
               Mark existing footage as reference
             </div>
             <div className="flex flex-col gap-1.5">
@@ -138,13 +138,13 @@ export function ReferencePanel() {
                 <button
                   key={a.id}
                   onClick={() => toggleReference(a, true)}
-                  className="flex items-center gap-2 rounded-md border border-zinc-800 bg-zinc-800/40 px-2 py-1.5 text-left hover:border-zinc-700"
+                  className="flex items-center gap-2 rounded-control border border-line-0 bg-bg-2 px-2 py-1.5 text-left hover:border-line-1"
                 >
-                  <Film className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                  <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-300">
+                  <Film className="h-3.5 w-3.5 shrink-0 text-ink-2" />
+                  <span className="min-w-0 flex-1 truncate text-[11px] text-ink-1">
                     {a.filename}
                   </span>
-                  <Sparkles className="h-3 w-3 shrink-0 text-zinc-600" />
+                  <Sparkles className="h-3 w-3 shrink-0 text-ai" />
                 </button>
               ))}
             </div>
@@ -187,30 +187,30 @@ function ReferenceCard({
   };
 
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-800/40">
+    <div className="rounded-card border border-line-0 bg-bg-2">
       <div className="flex items-center gap-2 p-2">
-        <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded bg-zinc-900">
+        <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-control bg-bg-1">
           {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={thumb} alt="" className="h-full w-full object-cover" />
           ) : (
-            <Film className="h-4 w-4 text-zinc-400" />
+            <Film className="h-4 w-4 text-ink-1" />
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-medium text-zinc-200">
+          <div className="truncate text-xs font-medium text-ink-0">
             {asset.filename}
           </div>
           <button
             onClick={loadReport}
-            className="text-[11px] text-violet-400 hover:text-violet-300"
+            className="text-[11px] text-ai hover:text-ai-dim"
           >
             {open ? "Hide style report" : "View AI style report"}
           </button>
         </div>
         <button
           onClick={onUnmark}
-          className="rounded p-1 text-zinc-500 hover:bg-red-600/20 hover:text-red-400"
+          className="rounded-control p-1 text-ink-2 hover:bg-danger/20 hover:text-danger"
           aria-label="Unmark reference"
           title="Remove from references"
         >
@@ -218,13 +218,13 @@ function ReferenceCard({
         </button>
       </div>
       {open && (
-        <div className="border-t border-zinc-800 px-2.5 py-2">
+        <div className="border-t border-line-0 px-2.5 py-2">
           {loading ? (
-            <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+            <div className="flex items-center gap-1.5 text-[11px] text-ink-2">
               <Loader2 className="h-3 w-3 animate-spin" /> building report…
             </div>
           ) : (
-            <pre className="whitespace-pre-wrap break-words text-[11px] leading-snug text-zinc-400">
+            <pre className="whitespace-pre-wrap break-words text-[11px] leading-snug text-ink-1">
               {report}
             </pre>
           )}
