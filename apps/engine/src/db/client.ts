@@ -1,0 +1,68 @@
+import { createClient, type Client } from "@libsql/client";
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { DATA_DIR } from "../paths.js";
+
+/**
+ * libsql client for the engine's single SQLite database (`data/lyra.db`).
+ * The engine is the only writer. WAL mode is enabled at boot for concurrent
+ * reads during long-running media/render work.
+ */
+
+let _client: Client | null = null;
+
+export function getClient(): Client {
+  if (_client) return _client;
+  mkdirSync(DATA_DIR, { recursive: true });
+  const dbPath = resolve(DATA_DIR, "lyra.db");
+  // libsql wants a file: URL. Normalize Windows backslashes to forward slashes.
+  const url = `file:${dbPath.replace(/\\/g, "/")}`;
+  _client = createClient({ url });
+  return _client;
+}
+
+/** Create tables (CONTRACT.md schema) + enable WAL. Idempotent. */
+export async function initDb(): Promise<void> {
+  const db = getClient();
+  await db.execute("PRAGMA journal_mode=WAL;");
+  await db.batch(
+    [
+      `CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        doc TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS assets (
+        id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        status TEXT NOT NULL,
+        meta TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (project_id, id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS op_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        op TEXT NOT NULL,
+        args TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS exports (
+        job_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        progress REAL NOT NULL DEFAULT 0,
+        output_path TEXT,
+        error TEXT,
+        created_at INTEGER NOT NULL
+      )`,
+    ],
+    "write",
+  );
+}

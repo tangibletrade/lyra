@@ -1,0 +1,330 @@
+import { Project, type Asset, projectDuration } from "@lyra/timeline";
+import { getClient } from "./client.js";
+
+/**
+ * Thin repository functions over the 4 tables. Project docs are stored as JSON
+ * text; the timeline `version` lives both in the doc and the `version` column
+ * (kept in sync on save).
+ */
+
+/* -------------------------------------------------------------------------- */
+/* Types                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export interface ProjectRow {
+  project: Project;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  updatedAt: number;
+}
+
+/** Persisted asset metadata (superset of @lyra/timeline Asset with URLs). */
+export interface AssetMeta {
+  id: string;
+  projectId: string;
+  kind: Asset["kind"];
+  filename: string;
+  status: Asset["status"] | "error";
+  duration?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  hasAudio?: boolean;
+  originalUrl: string;
+  proxyUrl?: string;
+  thumbUrl?: string;
+  stripUrl?: string;
+  waveformUrl?: string;
+  transcript?: unknown;
+  tags?: string[];
+  error?: string;
+  createdAt: number;
+}
+
+export interface ExportRow {
+  jobId: string;
+  projectId: string;
+  status: "queued" | "rendering" | "done" | "error";
+  progress: number;
+  outputPath?: string;
+  error?: string;
+  createdAt: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Projects                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export async function createProject(project: Project): Promise<ProjectRow> {
+  const db = getClient();
+  const now = Date.now();
+  await db.execute({
+    sql: `INSERT INTO projects (id, name, doc, version, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [
+      project.id,
+      project.name,
+      JSON.stringify(project),
+      project.version,
+      now,
+      now,
+    ],
+  });
+  return { project, version: project.version, createdAt: now, updatedAt: now };
+}
+
+export async function getProject(id: string): Promise<ProjectRow | null> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT doc, version, created_at, updated_at FROM projects WHERE id = ?`,
+    args: [id],
+  });
+  const row = res.rows[0];
+  if (!row) return null;
+  const project = Project.parse(JSON.parse(row.doc as string));
+  return {
+    project,
+    version: Number(row.version),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+/** Persist a project doc; bumps updated_at and syncs the version column. */
+export async function saveProject(project: Project): Promise<void> {
+  const db = getClient();
+  await db.execute({
+    sql: `UPDATE projects SET name = ?, doc = ?, version = ?, updated_at = ?
+          WHERE id = ?`,
+    args: [
+      project.name,
+      JSON.stringify(project),
+      project.version,
+      Date.now(),
+      project.id,
+    ],
+  });
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  const db = getClient();
+  await db.batch(
+    [
+      { sql: `DELETE FROM projects WHERE id = ?`, args: [id] },
+      { sql: `DELETE FROM assets WHERE project_id = ?`, args: [id] },
+      { sql: `DELETE FROM op_log WHERE project_id = ?`, args: [id] },
+      { sql: `DELETE FROM exports WHERE project_id = ?`, args: [id] },
+    ],
+    "write",
+  );
+}
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  const db = getClient();
+  const res = await db.execute(
+    `SELECT id, name, doc, updated_at FROM projects ORDER BY updated_at DESC`,
+  );
+  return res.rows.map((row) => {
+    const project = Project.parse(JSON.parse(row.doc as string));
+    return {
+      id: project.id,
+      name: project.name,
+      width: project.width,
+      height: project.height,
+      fps: project.fps,
+      duration: projectDuration(project),
+      updatedAt: Number(row.updated_at),
+    };
+  });
+}
+
+/** Next asset id for a project, per kind: video_1, audio_2, image_1... */
+export async function nextAssetId(
+  projectId: string,
+  kind: Asset["kind"],
+): Promise<string> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT id FROM assets WHERE project_id = ? AND kind = ?`,
+    args: [projectId, kind],
+  });
+  const nums = res.rows
+    .map((r) => {
+      const m = /_(\d+)$/.exec(String(r.id));
+      return m ? Number(m[1]) : 0;
+    })
+    .filter((n) => n > 0);
+  const next = (nums.length ? Math.max(...nums) : 0) + 1;
+  return `${kind}_${next}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Assets                                                                     */
+/* -------------------------------------------------------------------------- */
+
+function assetToRowMeta(a: AssetMeta): string {
+  // Everything except id/project/kind/filename/status (stored in columns).
+  const { id, projectId, kind, filename, status, createdAt, ...meta } = a;
+  void id;
+  void projectId;
+  void kind;
+  void filename;
+  void status;
+  void createdAt;
+  return JSON.stringify(meta);
+}
+
+function rowToAsset(row: Record<string, unknown>): AssetMeta {
+  const meta = JSON.parse(String(row.meta ?? "{}"));
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    kind: String(row.kind) as Asset["kind"],
+    filename: String(row.filename),
+    status: String(row.status) as AssetMeta["status"],
+    createdAt: Number(row.created_at),
+    ...meta,
+  };
+}
+
+export async function insertAsset(a: AssetMeta): Promise<void> {
+  const db = getClient();
+  await db.execute({
+    sql: `INSERT INTO assets (id, project_id, kind, filename, status, meta, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      a.id,
+      a.projectId,
+      a.kind,
+      a.filename,
+      a.status,
+      assetToRowMeta(a),
+      a.createdAt,
+    ],
+  });
+}
+
+export async function updateAsset(a: AssetMeta): Promise<void> {
+  const db = getClient();
+  await db.execute({
+    sql: `UPDATE assets SET kind = ?, filename = ?, status = ?, meta = ?
+          WHERE project_id = ? AND id = ?`,
+    args: [a.kind, a.filename, a.status, assetToRowMeta(a), a.projectId, a.id],
+  });
+}
+
+export async function getAsset(
+  projectId: string,
+  assetId: string,
+): Promise<AssetMeta | null> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT * FROM assets WHERE project_id = ? AND id = ?`,
+    args: [projectId, assetId],
+  });
+  const row = res.rows[0];
+  return row ? rowToAsset(row as Record<string, unknown>) : null;
+}
+
+export async function listAssets(projectId: string): Promise<AssetMeta[]> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT * FROM assets WHERE project_id = ? ORDER BY created_at ASC`,
+    args: [projectId],
+  });
+  return res.rows.map((r) => rowToAsset(r as Record<string, unknown>));
+}
+
+export async function deleteAsset(
+  projectId: string,
+  assetId: string,
+): Promise<void> {
+  const db = getClient();
+  await db.execute({
+    sql: `DELETE FROM assets WHERE project_id = ? AND id = ?`,
+    args: [projectId, assetId],
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Op log                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export async function appendOpLog(
+  projectId: string,
+  version: number,
+  op: string,
+  args: unknown,
+): Promise<void> {
+  const db = getClient();
+  await db.execute({
+    sql: `INSERT INTO op_log (project_id, version, op, args, created_at)
+          VALUES (?, ?, ?, ?, ?)`,
+    args: [projectId, version, op, JSON.stringify(args ?? null), Date.now()],
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Exports                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export async function createExport(row: ExportRow): Promise<void> {
+  const db = getClient();
+  await db.execute({
+    sql: `INSERT INTO exports (job_id, project_id, status, progress, output_path, error, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      row.jobId,
+      row.projectId,
+      row.status,
+      row.progress,
+      row.outputPath ?? null,
+      row.error ?? null,
+      row.createdAt,
+    ],
+  });
+}
+
+export async function updateExport(row: ExportRow): Promise<void> {
+  const db = getClient();
+  await db.execute({
+    sql: `UPDATE exports SET status = ?, progress = ?, output_path = ?, error = ?
+          WHERE job_id = ?`,
+    args: [
+      row.status,
+      row.progress,
+      row.outputPath ?? null,
+      row.error ?? null,
+      row.jobId,
+    ],
+  });
+}
+
+export async function getExport(jobId: string): Promise<ExportRow | null> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT * FROM exports WHERE job_id = ?`,
+    args: [jobId],
+  });
+  const row = res.rows[0];
+  if (!row) return null;
+  return {
+    jobId: String(row.job_id),
+    projectId: String(row.project_id),
+    status: String(row.status) as ExportRow["status"],
+    progress: Number(row.progress),
+    outputPath: row.output_path ? String(row.output_path) : undefined,
+    error: row.error ? String(row.error) : undefined,
+    createdAt: Number(row.created_at),
+  };
+}

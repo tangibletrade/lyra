@@ -1,0 +1,120 @@
+import { Hono } from "hono";
+import { stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { resolve, extname, sep } from "node:path";
+import { Readable } from "node:stream";
+import { MEDIA_DIR } from "../paths.js";
+
+/**
+ * Static media serving from `data/media/` with full HTTP Range support
+ * (required for browser video scrubbing). Directory-traversal safe.
+ */
+
+export const mediaRoute = new Hono();
+
+const MIME: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".ogg": "audio/ogg",
+  ".flac": "audio/flac",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".json": "application/json",
+};
+
+function mimeFor(path: string): string {
+  return MIME[extname(path).toLowerCase()] ?? "application/octet-stream";
+}
+
+/** Resolve a request path under MEDIA_DIR, or null if it escapes the root. */
+function safeResolve(relPath: string): string | null {
+  const decoded = decodeURIComponent(relPath);
+  const full = resolve(MEDIA_DIR, "." + (decoded.startsWith("/") ? decoded : "/" + decoded));
+  const root = resolve(MEDIA_DIR);
+  if (full !== root && !full.startsWith(root + sep)) return null;
+  return full;
+}
+
+mediaRoute.get("/*", async (c) => {
+  // Strip the leading "/media" mount prefix from the pathname.
+  const url = new URL(c.req.url);
+  const rel = url.pathname.replace(/^\/media/, "");
+  const filePath = safeResolve(rel);
+  if (!filePath) return c.text("Forbidden", 403);
+
+  let fileStat;
+  try {
+    fileStat = await stat(filePath);
+  } catch {
+    return c.text("Not found", 404);
+  }
+  if (!fileStat.isFile()) return c.text("Not found", 404);
+
+  const size = fileStat.size;
+  const mime = mimeFor(filePath);
+  const rangeHeader = c.req.header("range");
+
+  if (rangeHeader) {
+    const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+    if (match) {
+      let start = match[1] === "" ? NaN : Number(match[1]);
+      let end = match[2] === "" ? NaN : Number(match[2]);
+
+      // Suffix range: "bytes=-500" → last 500 bytes.
+      if (Number.isNaN(start) && !Number.isNaN(end)) {
+        start = Math.max(0, size - end);
+        end = size - 1;
+      } else {
+        if (Number.isNaN(start)) start = 0;
+        if (Number.isNaN(end) || end >= size) end = size - 1;
+      }
+
+      if (start > end || start >= size) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            "Content-Range": `bytes */${size}`,
+            "Accept-Ranges": "bytes",
+          },
+        });
+      }
+
+      const chunkSize = end - start + 1;
+      const nodeStream = createReadStream(filePath, { start, end });
+      const webStream = Readable.toWeb(nodeStream) as ReadableStream;
+      return new Response(webStream, {
+        status: 206,
+        headers: {
+          "Content-Type": mime,
+          "Content-Range": `bytes ${start}-${end}/${size}`,
+          "Accept-Ranges": "bytes",
+          "Content-Length": String(chunkSize),
+          "Cache-Control": "public, max-age=3600",
+        },
+      });
+    }
+  }
+
+  // Full body.
+  const nodeStream = createReadStream(filePath);
+  const webStream = Readable.toWeb(nodeStream) as ReadableStream;
+  return new Response(webStream, {
+    status: 200,
+    headers: {
+      "Content-Type": mime,
+      "Content-Length": String(size),
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "public, max-age=3600",
+    },
+  });
+});

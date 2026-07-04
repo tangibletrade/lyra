@@ -1,32 +1,73 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { mkdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import type { Server } from "node:http";
+
+import { DATA_DIR, MEDIA_DIR, MODELS_DIR, RENDERS_DIR, PORT } from "./paths.js";
+import { initDb } from "./db/client.js";
+import { attachWebSocketServer } from "./ws.js";
+import { projectsRoute } from "./routes/projects.js";
+import { exportsRoute } from "./routes/exports.js";
+import { assetsRoute } from "./media/assets.js";
+import { mediaRoute } from "./media/static.js";
+import { mcpRoute } from "./mcp/index.js";
 
 /**
  * Lyra engine — Node (Hono) on :3333. Single source of truth for the timeline
- * document; the only DB writer. Wave 0 ships only a health check + data dir
- * bootstrap; routes, WS, MCP, media, render land in later waves.
+ * document; the only DB writer. This is a thin composition root:
+ *   db init → routes → ws → static → listen.
  */
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-// data/ lives at the repo root (../../../data relative to apps/engine/src).
-export const DATA_DIR = resolve(__dirname, "../../../data");
-export const PORT = Number(process.env.PORT ?? 3333);
-
-function ensureDataDir(): void {
-  mkdirSync(resolve(DATA_DIR, "media"), { recursive: true });
-  mkdirSync(resolve(DATA_DIR, "models"), { recursive: true });
+function ensureDataDirs(): void {
+  mkdirSync(MEDIA_DIR, { recursive: true });
+  mkdirSync(MODELS_DIR, { recursive: true });
+  mkdirSync(RENDERS_DIR, { recursive: true });
 }
 
 export const app = new Hono();
 
+// CORS: allow the web app (localhost:3000) and any localhost:* dev port.
+app.use(
+  "*",
+  cors({
+    origin: (origin) => {
+      if (!origin) return "*";
+      if (/^https?:\/\/localhost(:\d+)?$/.test(origin)) return origin;
+      if (/^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return origin;
+      return "http://localhost:3000";
+    },
+    allowMethods: ["GET", "POST", "DELETE", "PUT", "PATCH", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization", "Range"],
+    exposeHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"],
+  }),
+);
+
 app.get("/health", (c) => c.json({ ok: true, service: "lyra-engine" }));
 
-ensureDataDir();
+// REST routes.
+app.route("/api/projects", projectsRoute);
+app.route("/api", exportsRoute); // export + frame stubs
+app.route("/api/projects", assetsRoute); // asset upload/list/delete
+app.route("/media", mediaRoute); // static media with Range
+app.route("/mcp", mcpRoute); // Wave 2a placeholder
 
-serve({ fetch: app.fetch, port: PORT }, (info) => {
+async function main(): Promise<void> {
+  ensureDataDirs();
+  await initDb();
+
+  const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
+    // eslint-disable-next-line no-console
+    console.log(`[lyra-engine] listening on http://localhost:${info.port}`);
+    console.log(`[lyra-engine] data dir: ${DATA_DIR}`);
+  }) as unknown as Server;
+
+  // Attach the WebSocket server to the same HTTP server (upgrade path /ws).
+  attachWebSocketServer(server);
+}
+
+main().catch((err) => {
   // eslint-disable-next-line no-console
-  console.log(`[lyra-engine] listening on http://localhost:${info.port}`);
+  console.error("[lyra-engine] fatal:", err);
+  process.exit(1);
 });
