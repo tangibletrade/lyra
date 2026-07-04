@@ -12,7 +12,7 @@
  *   getExportJob(jobId): Promise<{jobId,status,progress,outputUrl?,error?}|null>
  */
 
-export { renderStillFrame } from "./still.js";
+export { renderStillFrame, renderDocStill } from "./still.js";
 export { enqueueExport, getExportJob, projectExists, type ExportOpts } from "./queue.js";
 export { invalidateBundle, getServeUrl } from "./bundle.js";
 export { buildInputProps, type RenderInputProps } from "./input-props.js";

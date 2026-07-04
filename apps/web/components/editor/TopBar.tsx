@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   STYLE_PRESETS,
@@ -16,6 +16,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Dropdown, DropdownItem } from "@/components/ui/dropdown";
 import { ExportDialog } from "./ExportDialog";
 import { HistoryDrawer, useCheckpointShortcut } from "./HistoryDrawer";
+import { ArticleDrawer } from "./ArticleDrawer";
 import { useChatStore } from "../chat/chat-store";
 import { cn } from "@/lib/utils";
 
@@ -44,6 +45,7 @@ export function TopBar() {
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
+  const [articleOpen, setArticleOpen] = React.useState(false);
   const [now, setNow] = React.useState(0);
 
   // Ctrl+S / Cmd+S → save a manual checkpoint ("Saved ✓" toast).
@@ -165,6 +167,16 @@ export function TopBar() {
         >
           <History className="h-4 w-4" />
         </Button>
+        <Button variant="ghost" size="sm" onClick={() => setArticleOpen(true)} title="Write a LinkedIn article from this video">
+          <PenLine className="h-3.5 w-3.5" /> Article
+        </Button>
+        {project && (
+          <Link href={`/project/${project.id}/thumbnail`}>
+            <Button variant="ghost" size="sm" title="Design an influencer-grade thumbnail">
+              <ImageIcon className="h-3.5 w-3.5" /> Thumbnail
+            </Button>
+          </Link>
+        )}
         <Button variant="ghost" size="sm" onClick={() => setConnectOpen(true)}>
           <Plug className="h-3.5 w-3.5" /> Connect Claude
         </Button>
@@ -175,6 +187,7 @@ export function TopBar() {
 
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
       <HistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
+      <ArticleDrawer open={articleOpen} onClose={() => setArticleOpen(false)} />
       <ConnectClaudeDialog
         open={connectOpen}
         onClose={() => setConnectOpen(false)}

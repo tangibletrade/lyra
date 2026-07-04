@@ -13,7 +13,11 @@ import { assetsRoute } from "./media/assets.js";
 import { mediaRoute } from "./media/static.js";
 import { mcpRoute } from "./mcp/index.js";
 import { chatRoute } from "./chat/routes.js";
+import { articleRoute } from "./routes/article.js";
+import { thumbnailsRoute } from "./routes/thumbnails.js";
+import { trendsRoute } from "./routes/trends.js";
 import { loadOptionalToolModules } from "./mcp/tools.js";
+import { scheduleTrendScout } from "./trends/schedule.js";
 
 /**
  * Lyra engine — Node (Hono) on :3333. Single source of truth for the timeline
@@ -54,6 +58,9 @@ app.route("/api/projects", assetsRoute); // asset upload/list/delete
 app.route("/media", mediaRoute); // static media with Range
 app.route("/mcp", mcpRoute); // Wave 2a placeholder
 app.route("/api", chatRoute); // Wave 7: in-app chat + settings
+app.route("/api", articleRoute); // Wave 8G: LinkedIn article writer
+app.route("/api", thumbnailsRoute); // Wave 8H: thumbnail studio
+app.route("/api", trendsRoute); // Wave 9I: trending presets + scout
 
 async function main(): Promise<void> {
   ensureDataDirs();
@@ -69,6 +76,10 @@ async function main(): Promise<void> {
 
   // Attach the WebSocket server to the same HTTP server (upgrade path /ws).
   attachWebSocketServer(server);
+
+  // Wave 9I: schedule the trend scout (boot check + 24h). Never blocks boot —
+  // the first check is deferred and runs on the AI queue.
+  scheduleTrendScout();
 }
 
 main().catch((err) => {

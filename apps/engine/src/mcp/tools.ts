@@ -234,6 +234,60 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-checkpoints.ts not present — fine.
   }
+
+  // Wave 9 (Agent I): trend-scout tools (refreshTrendingPresets,
+  // browseTrendingPresets). Same flat register signature.
+  try {
+    const mod = (await import("./tools-trends.js")) as {
+      registerTrendTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerTrendTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerTrendTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-trends.ts not present — fine.
+  }
+
+  // Wave 8 (Agent G): article-writer tool (writeArticle). Same flat register
+  // signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-article.js")) as {
+      registerArticleTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerArticleTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerArticleTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-article.ts not present — fine.
+  }
+
+  // Wave 8 (Agent H): thumbnail tools (createThumbnail, listThumbnailPresets).
+  // Same flat register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-thumbnails.js")) as {
+      registerThumbnailTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerThumbnailTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerThumbnailTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-thumbnails.ts not present — fine.
+  }
 }
 
 /**
@@ -947,10 +1001,10 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
     "browsePresets",
     {
       description:
-        `List the built-in designed motion-graphic presets, grouped by category (text, lower-thirds, info-cards, panels, collages, misc). Each entry gives its name (pass to addMotionGraphic's \`preset\`), title, one-line description, durationHint (seconds — a good clip length), and usesAssets (true = embeds the user's footage via props.assetId/assetIds; also list those ids in addMotionGraphic's assetRefs). Optionally filter to one category.`,
+        `List the designed motion-graphic presets, grouped by category (text, lower-thirds, info-cards, panels, collages, misc, trending). Each entry gives its name (pass to addMotionGraphic's \`preset\`), title, one-line description, durationHint (seconds — a good clip length), and usesAssets (true = embeds the user's footage via props.assetId/assetIds; also list those ids in addMotionGraphic's assetRefs). Entries with source "trending" are auto-scouted viral formats — they are dynamic-code presets; fetch their code via browseTrendingPresets and add them with addMotionGraphic's \`code\` param. Optionally filter to one category.`,
       inputSchema: {
         category: z
-          .enum(["text", "lower-thirds", "info-cards", "panels", "collages", "misc"])
+          .enum(["text", "lower-thirds", "info-cards", "panels", "collages", "misc", "trending"])
           .optional()
           .describe("Only return presets in this category."),
       },
@@ -958,20 +1012,48 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
     async ({ category }) =>
       guard(async () => {
         const byCat = presetsByCategory();
-        const cats = category ? [category] : (Object.keys(byCat) as Array<keyof typeof byCat>);
-        const categories = cats.map((cat) => ({
-          category: cat,
-          presets: byCat[cat].map((p) => ({
-            name: p.name,
-            title: p.title,
-            description: p.description,
-            durationHint: p.durationHint,
-            usesAssets: p.usesAssets ?? false,
-            props: p.props,
-          })),
-        }));
+        const builtinCats =
+          category === "trending"
+            ? []
+            : category
+              ? [category]
+              : (Object.keys(byCat) as Array<keyof typeof byCat>);
+        const categories: Array<{ category: string; presets: unknown[] }> = builtinCats.map(
+          (cat) => ({
+            category: cat,
+            presets: byCat[cat].map((p) => ({
+              name: p.name,
+              title: p.title,
+              description: p.description,
+              durationHint: p.durationHint,
+              usesAssets: p.usesAssets ?? false,
+              props: p.props,
+            })),
+          }),
+        );
+        let trendingCount = 0;
+        if (!category || category === "trending") {
+          try {
+            const trendsStore = await import("../trends/store.js");
+            const trending = (await trendsStore.listActivePresets()).map((p) => ({
+              name: p.name,
+              title: p.title,
+              description: p.description,
+              durationHint: p.durationHint,
+              usesAssets: false,
+              source: "trending",
+              sourceNote: p.sourceNote,
+            }));
+            trendingCount = trending.length;
+            if (trending.length > 0 || category === "trending") {
+              categories.push({ category: "trending", presets: trending });
+            }
+          } catch {
+            // trends module unavailable — built-ins only
+          }
+        }
         return jsonContent({
-          total: MOTION_PRESETS.length,
+          total: MOTION_PRESETS.length + trendingCount,
           categories,
         });
       }),

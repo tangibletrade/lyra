@@ -101,6 +101,13 @@ export class EngineWs {
             outputUrl: msg.outputUrl as string | undefined,
           });
           break;
+        case "presets:update":
+          // Wave 9I: broadcast so the Trending tab reloads (it listens on
+          // window). Fired after a trend-scout run; not project-scoped.
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("lyra:presets-update"));
+          }
+          break;
       }
     };
 

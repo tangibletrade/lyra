@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { chatApi, type ChatSettingsResponse } from "@/lib/chat-client";
+import { trendsApi, type TrendStatus } from "@/lib/trends-client";
 
 /**
  * API key / model settings. Posts to /api/settings/chat. The key is never shown
@@ -24,6 +25,10 @@ export function ChatSettingsDialog({
   const [ollamaUrl, setOllamaUrl] = React.useState("");
   const [ollamaModel, setOllamaModel] = React.useState("");
   const [saving, setSaving] = React.useState(false);
+  // Wave 9I: trend-scout settings.
+  const [trend, setTrend] = React.useState<TrendStatus | null>(null);
+  const [trendEnabled, setTrendEnabled] = React.useState(true);
+  const [trendInterval, setTrendInterval] = React.useState("7");
 
   React.useEffect(() => {
     if (!open) return;
@@ -35,6 +40,14 @@ export function ChatSettingsDialog({
         setOllamaUrl(s.ollamaBaseUrl ?? "");
         setOllamaModel(s.ollamaModel ?? "");
         setApiKey("");
+      })
+      .catch(() => {});
+    trendsApi
+      .status()
+      .then((t) => {
+        setTrend(t);
+        setTrendEnabled(t.enabledSetting ?? t.enabled);
+        setTrendInterval(String(t.intervalDays));
       })
       .catch(() => {});
   }, [open]);
@@ -49,6 +62,14 @@ export function ChatSettingsDialog({
       const res = await chatApi.saveSettings(body);
       setSettings(res);
       setApiKey("");
+      // Persist trend-scout settings too (best-effort; don't block chat save).
+      const days = Number(trendInterval);
+      await trendsApi
+        .saveSettings({
+          enabled: trendEnabled,
+          intervalDays: Number.isFinite(days) && days > 0 ? Math.round(days) : 7,
+        })
+        .catch(() => {});
       toast.success("Chat settings saved");
       onSaved?.(res);
       onClose();
@@ -119,6 +140,39 @@ export function ChatSettingsDialog({
             </Field>
           </div>
         </details>
+
+        <div className="rounded border border-zinc-800 bg-zinc-900/60 p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+              Trend scout
+            </span>
+            <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+              <input
+                type="checkbox"
+                checked={trendEnabled}
+                onChange={(e) => setTrendEnabled(e.target.checked)}
+                className="h-3.5 w-3.5 accent-orange-500"
+              />
+              Enabled
+            </label>
+          </div>
+          <p className="mb-2 text-[11px] leading-relaxed text-zinc-500">
+            Periodically discovers currently-viral short-form formats and adds
+            them to the Trending tab in Graphics. Needs an Anthropic API key.
+            {trend?.lastRun
+              ? ` Last run ${new Date(trend.lastRun).toLocaleDateString()}.`
+              : " Never run yet."}
+          </p>
+          <Field label="Check interval (days)" hint="how often to auto-scout">
+            <input
+              type="number"
+              min={1}
+              value={trendInterval}
+              onChange={(e) => setTrendInterval(e.target.value)}
+              className="w-24 rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-violet-500"
+            />
+          </Field>
+        </div>
 
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose}>

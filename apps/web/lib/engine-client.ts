@@ -323,4 +323,139 @@ export const engine = {
       outputUrl?: string;
       error?: string;
     }>(`/api/exports/${encodeURIComponent(jobId)}`),
+
+  /* ------------------------------ thumbnails ----------------------------- */
+
+  thumbnailPresets: () =>
+    req<{
+      canvasSizes: ThumbnailCanvasSize[];
+      presets: ThumbnailPresetInfo[];
+    }>("/api/thumbnail-presets"),
+
+  listThumbnails: (id: string) =>
+    req<{ thumbnails: ThumbnailMeta[] }>(
+      `/api/projects/${encodeURIComponent(id)}/thumbnails`,
+    ),
+
+  getThumbnail: (id: string, tid: string) =>
+    req<{ thumbnail: ThumbnailMeta & { doc: unknown } }>(
+      `/api/projects/${encodeURIComponent(id)}/thumbnails/${encodeURIComponent(tid)}`,
+    ),
+
+  createThumbnail: (
+    id: string,
+    body: { name?: string; doc?: unknown; preset?: string; sizeKey?: string; title?: string },
+  ) =>
+    req<{ thumbnail: ThumbnailMeta & { doc: unknown } }>(
+      `/api/projects/${encodeURIComponent(id)}/thumbnails`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  updateThumbnail: (id: string, tid: string, body: { name?: string; doc?: unknown }) =>
+    req<{ thumbnail: ThumbnailMeta }>(
+      `/api/projects/${encodeURIComponent(id)}/thumbnails/${encodeURIComponent(tid)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    ),
+
+  deleteThumbnail: (id: string, tid: string) =>
+    req<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(id)}/thumbnails/${encodeURIComponent(tid)}`,
+      { method: "DELETE" },
+    ),
+
+  /** ffmpeg full-res frame grab → new image asset. */
+  extractFrame: (id: string, assetId: string, tSeconds: number) =>
+    req<{ asset: EngineAsset }>(
+      `/api/projects/${encodeURIComponent(id)}/extract-frame`,
+      { method: "POST", body: JSON.stringify({ assetId, tSeconds }) },
+    ),
+
+  /** Bake a solid/gradient/blurred-frame/frame background → new image asset. */
+  thumbnailBackground: (
+    id: string,
+    body: {
+      mode: "solid" | "gradient" | "blurred-frame" | "frame";
+      width?: number;
+      height?: number;
+      sizeKey?: string;
+      color?: string;
+      color2?: string;
+      angle?: number;
+      frameAssetId?: string;
+      blur?: number;
+    },
+  ) =>
+    req<{ asset: EngineAsset }>(
+      `/api/projects/${encodeURIComponent(id)}/thumbnail-background`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  /** Render an arbitrary thumbnail doc → PNG blob (studio export). */
+  renderThumbnailDoc: async (
+    id: string,
+    doc: unknown,
+    opts: { scale?: number } = {},
+  ): Promise<Blob> => {
+    const res = await fetch(`${ENGINE_URL}/api/thumbnails/render`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ projectId: id, doc, scale: opts.scale ?? 1 }),
+    });
+    if (!res.ok) throw new EngineError(res.status, "render failed");
+    return res.blob();
+  },
+
+  /** Render a doc and save the PNG as a project image asset. */
+  saveThumbnailAsset: (id: string, doc: unknown, saveName?: string) =>
+    req<{ asset: EngineAsset }>(`/api/thumbnails/render`, {
+      method: "POST",
+      body: JSON.stringify({ projectId: id, doc, saveAsAsset: true, saveName }),
+    }),
+
+  /** One-shot preset compose (frame/cutout/background) → JSON with doc + PNG. */
+  composeThumbnail: (
+    id: string,
+    body: {
+      preset: string;
+      title: string;
+      subtitle?: string;
+      emoji?: string;
+      sizeKey?: string;
+      assetId?: string;
+      tSeconds?: number;
+      cutout?: boolean;
+      background?: string;
+      bgColor?: string;
+      bgColor2?: string;
+    },
+  ) =>
+    req<{
+      doc: unknown;
+      savedAssetId?: string;
+      frameAssetId?: string;
+      subjectAssetId?: string;
+      pngBase64: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/thumbnails/compose`, {
+      method: "POST",
+      body: JSON.stringify({ ...body, responseType: "json" }),
+    }),
 };
+
+export interface ThumbnailCanvasSize {
+  key: string;
+  label: string;
+  width: number;
+  height: number;
+}
+export interface ThumbnailPresetInfo {
+  name: string;
+  label: string;
+  description: string;
+  usesSubject: boolean;
+}
+export interface ThumbnailMeta {
+  id: string;
+  projectId: string;
+  name: string;
+  updatedAt: number;
+}

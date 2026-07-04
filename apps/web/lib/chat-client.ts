@@ -73,8 +73,33 @@ export class ChatError extends Error {
   }
 }
 
+/** Wave 8 (Agent G): LinkedIn article writer. */
+export type ArticleTone = "professional" | "casual" | "thought-leader";
+export type ArticleLength = "post" | "article";
+
+export interface WriteArticleResponse {
+  markdown: string;
+  tone: ArticleTone;
+  length: ArticleLength;
+  model: string;
+  provider: string;
+}
+
 export const chatApi = {
   getSettings: () => jreq<ChatSettingsResponse>(`/api/settings/chat`),
+
+  /**
+   * Generate a LinkedIn post/article from the project's transcript + tags.
+   * Throws ChatError (code NOT_CONFIGURED) when no model is configured.
+   */
+  writeArticle: (
+    id: string,
+    body: { tone: ArticleTone; length: ArticleLength },
+  ) =>
+    jreq<WriteArticleResponse>(
+      `/api/projects/${encodeURIComponent(id)}/write-article`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
 
   saveSettings: (body: {
     apiKey?: string;

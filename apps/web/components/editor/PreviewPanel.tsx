@@ -14,6 +14,11 @@ import { useEditorStore } from "@/state/editor-store";
 import { buildAssetMap } from "@/lib/assets";
 import { formatTimecode } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import {
+  PlatformPreview,
+  PREVIEW_MODES,
+} from "@/components/preview-overlays/PlatformPreview";
+import type { PlatformId } from "@/components/preview-overlays/platforms";
 
 /**
  * Center preview. Renders TimelineComposition via @remotion/player. Keeps
@@ -42,6 +47,10 @@ export function PreviewPanel() {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const [box, setBox] = React.useState({ w: 0, h: 0 });
   const [zoomMode, setZoomMode] = React.useState<ZoomMode>("fit");
+
+  // Platform preview mode + safe-zone toggle (Wave 8 Agent G).
+  const [platform, setPlatform] = React.useState<PlatformId>("none");
+  const [showSafeZones, setShowSafeZones] = React.useState(false);
 
   React.useEffect(() => {
     const el = containerRef.current;
@@ -165,38 +174,69 @@ export function PreviewPanel() {
   );
   const displayTime = currentFrame / fps;
 
+  const platformActive = platform !== "none";
+
+  // The Player node, sized to a given box (letterbox handled by the box math).
+  const player = (w: number, h: number) => (
+    <div
+      className="relative shrink-0 shadow-lg shadow-black/50 ring-1 ring-zinc-800"
+      style={{ width: Math.max(1, w), height: Math.max(1, h) }}
+    >
+      <Player
+        ref={playerRef}
+        component={TimelineComposition as React.FC<Record<string, unknown>>}
+        inputProps={inputProps as unknown as Record<string, unknown>}
+        durationInFrames={durationInFrames}
+        fps={fps}
+        compositionWidth={project.width}
+        compositionHeight={project.height}
+        style={{ width: "100%", height: "100%" }}
+        acknowledgeRemotionLicense
+        clickToPlay={false}
+        doubleClickToFullscreen
+        overflowVisible
+      />
+    </div>
+  );
+
+  // For the platform preview, letterbox the canvas into the platform's video
+  // rect. We size the platform surface from the available box; the child video
+  // is the canvas fitted into that video rect (kept aspect-correct here).
+  const platformChild = (vw: number, vh: number) => {
+    const fit = Math.min(vw / project.width, vh / project.height);
+    return player(project.width * fit, project.height * fit);
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-zinc-950">
       <div
         ref={containerRef}
         className={`relative min-h-0 flex-1 ${
-          zoomMode === "fit" ? "overflow-hidden" : "overflow-auto"
+          zoomMode === "fit" || platformActive ? "overflow-auto" : "overflow-auto"
         }`}
       >
-        <div
-          className="flex min-h-full min-w-full items-center justify-center"
-          style={{ padding: pad }}
-        >
+        {platformActive ? (
           <div
-            className="relative shrink-0 shadow-lg shadow-black/50 ring-1 ring-zinc-800"
-            style={{ width: canvasW, height: canvasH }}
+            className="flex min-h-full min-w-full items-center justify-center"
+            style={{ padding: pad * 2 }}
           >
-            <Player
-              ref={playerRef}
-              component={TimelineComposition as React.FC<Record<string, unknown>>}
-              inputProps={inputProps as unknown as Record<string, unknown>}
-              durationInFrames={durationInFrames}
-              fps={fps}
-              compositionWidth={project.width}
-              compositionHeight={project.height}
-              style={{ width: "100%", height: "100%" }}
-              acknowledgeRemotionLicense
-              clickToPlay={false}
-              doubleClickToFullscreen
-              overflowVisible
+            <PlatformPreview
+              project={project}
+              playheadSeconds={displayTime}
+              platform={platform}
+              showSafeZones={showSafeZones}
+              avail={{ w: availW, h: availH }}
+              renderChild={platformChild}
             />
           </div>
-        </div>
+        ) : (
+          <div
+            className="flex min-h-full min-w-full items-center justify-center"
+            style={{ padding: pad }}
+          >
+            {player(canvasW, canvasH)}
+          </div>
+        )}
       </div>
 
       <div className="flex h-11 shrink-0 items-center justify-between border-t border-zinc-800 bg-zinc-900 px-3">
@@ -231,13 +271,39 @@ export function PreviewPanel() {
 
         <div className="flex items-center gap-1">
           <select
+            value={platform}
+            onChange={(e) => setPlatform(e.target.value as PlatformId)}
+            className="h-7 rounded border border-zinc-700 bg-zinc-950 px-1.5 text-[11px] text-zinc-300 outline-none focus:border-violet-500"
+            title="Preview on a social platform"
+          >
+            {PREVIEW_MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id === "none" ? "Preview: None" : m.label}
+              </option>
+            ))}
+          </select>
+          {platformActive && (
+            <button
+              onClick={() => setShowSafeZones((v) => !v)}
+              className={`h-7 rounded border px-2 text-[11px] outline-none transition-colors ${
+                showSafeZones
+                  ? "border-emerald-500/60 bg-emerald-500/10 text-emerald-300"
+                  : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
+              }`}
+              title="Toggle safe zones (red occlusion / green title-safe)"
+            >
+              Safe zones
+            </button>
+          )}
+          <select
             value={String(zoomMode)}
             onChange={(e) => {
               const v = e.target.value;
               setZoomMode(v === "fit" ? "fit" : (Number(v) as ZoomMode));
             }}
-            className="h-7 rounded border border-zinc-700 bg-zinc-950 px-1.5 text-[11px] text-zinc-300 outline-none focus:border-violet-500"
+            className="h-7 rounded border border-zinc-700 bg-zinc-950 px-1.5 text-[11px] text-zinc-300 outline-none focus:border-violet-500 disabled:opacity-40"
             title="Preview zoom"
+            disabled={platformActive}
           >
             <option value="fit">Fit</option>
             <option value="0.5">50%</option>
