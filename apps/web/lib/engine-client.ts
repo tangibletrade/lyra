@@ -70,6 +70,33 @@ export interface SearchResult {
   thumbUrl?: string;
 }
 
+/** Wave 16-Q1: one ranked b-roll suggestion for an utterance. */
+export interface BrollSuggestion {
+  assetId: string;
+  filename: string;
+  kind: string;
+  frameT: number;
+  score: number;
+  via: "visual" | "text" | "tag";
+  thumbUrl?: string;
+}
+
+/** Wave 16-Q1: b-roll suggestions grouped per utterance. */
+export interface BrollUtteranceResult {
+  itemId: string;
+  assetId: string;
+  utterance: string;
+  timelineTime: number;
+  timelineEnd: number;
+  suggestions: BrollSuggestion[];
+}
+
+export interface SuggestBrollResponse {
+  itemId: string;
+  results: BrollUtteranceResult[];
+  semantic: boolean;
+}
+
 /** Built-in template/style presets from browseTemplatesAndStyles. */
 export interface TemplatePreset {
   name: string;
@@ -94,6 +121,19 @@ export interface ProjectResponse {
   project: Project;
   version: number;
   assets: EngineAsset[];
+}
+
+/** Wave 16-Q2: a saved user-template summary (no skeleton payload). */
+export interface UserTemplateSummary {
+  id: string;
+  name: string;
+  description: string;
+  width: number;
+  height: number;
+  fps: number;
+  /** Number of empty media slots the user must fill after creating. */
+  slotCount: number;
+  createdAt: number;
 }
 
 /** Checkpoint metadata (Wave 7F) — the doc itself never leaves the engine. */
@@ -371,11 +411,36 @@ export const engine = {
     fps?: number;
     template?: string;
     styleName?: string;
+    /** Wave 16-Q2: create from a saved user template (empty media slots). */
+    userTemplateId?: string;
   }) =>
-    req<{ project: Project }>("/api/projects", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    req<{ project: Project; fromTemplate?: string; slotCount?: number }>(
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
+
+  /* --------------------------- user templates (16-Q2) -------------------- */
+
+  /** Save a project as a reusable user template (structure + style + canvas). */
+  saveAsTemplate: (id: string, body: { name: string; description?: string }) =>
+    req<{ template: UserTemplateSummary }>(
+      `/api/projects/${encodeURIComponent(id)}/save-as-template`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  /** List the user's saved templates (summaries). */
+  listMyTemplates: () =>
+    req<{ templates: UserTemplateSummary[] }>("/api/projects/templates/mine"),
+
+  /** Delete a saved user template. */
+  deleteTemplate: (templateId: string) =>
+    req<{ ok: boolean }>(
+      `/api/projects/templates/${encodeURIComponent(templateId)}`,
+      { method: "DELETE" },
+    ),
 
   getProject: (id: string) =>
     req<ProjectResponse>(`/api/projects/${encodeURIComponent(id)}`),
@@ -535,6 +600,20 @@ export const engine = {
       count: number;
     }>(
       `/api/projects/${encodeURIComponent(id)}/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    ),
+
+  /**
+   * Wave 16-Q1: suggest b-roll for a video item's transcript utterances. Ranks
+   * the project's other image/video assets (cross-modal CLIP + text + tags).
+   * Read-only — place a pick via addMedia on an overlay track.
+   */
+  suggestBroll: (id: string, itemId: string, perUtterance = 4) =>
+    req<SuggestBrollResponse>(
+      `/api/projects/${encodeURIComponent(id)}/suggest-broll`,
+      {
+        method: "POST",
+        body: JSON.stringify({ itemId, perUtterance }),
+      },
     ),
 
   /** Toggle an asset's isReference flag. */

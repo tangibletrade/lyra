@@ -60,6 +60,24 @@ const BLENDABLE_TYPES = new Set([
   "motionGraphic",
 ]);
 
+/** Wave 16-Q1: item types that support boundary transitions (visual only). */
+const TRANSITIONABLE_TYPES = new Set([
+  "video",
+  "image",
+  "text",
+  "shape",
+  "caption",
+  "motionGraphic",
+]);
+const TRANSITION_KINDS = [
+  "crossfade",
+  "fade-black",
+  "wipe-left",
+  "wipe-right",
+  "push-up",
+  "blur",
+] as const;
+
 /** Deep-set a dotted path into a cloned object (for optimistic local patch). */
 function setPath<T>(obj: T, path: string, value: unknown): T {
   const clone = structuredClone(obj);
@@ -379,6 +397,10 @@ export function Inspector({ width = 288 }: { width?: number }) {
         <BlendModeSection item={item} onUpdate={updateProp} />
       )}
 
+      {TRANSITIONABLE_TYPES.has(item.type) && (
+        <TransitionSection item={item} />
+      )}
+
       {hasTransform && <MaskSection item={item} />}
 
       <EffectsSection item={item} />
@@ -419,6 +441,96 @@ function BlendModeSection({
         </select>
       </label>
     </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Transitions (Wave 16-Q1)                                                   */
+/* -------------------------------------------------------------------------- */
+
+interface TransitionValue {
+  kind: string;
+  duration: number;
+}
+
+function TransitionSection({ item }: { item: Item }) {
+  const runOp = useEditorStore((s) => s.runOp);
+  const inT = (item as { transitionIn?: TransitionValue }).transitionIn;
+  const outT = (item as { transitionOut?: TransitionValue }).transitionOut;
+
+  const set = (edge: "in" | "out", transition: TransitionValue | null) => {
+    void runOp("setTransition", {
+      itemId: item.id,
+      edge,
+      transition,
+    }).catch((e) =>
+      toast.error(e instanceof Error ? e.message : "Transition failed"),
+    );
+  };
+
+  return (
+    <Section title="Transition">
+      <TransitionEdge label="In (head)" value={inT} onChange={(v) => set("in", v)} />
+      <TransitionEdge label="Out (tail)" value={outT} onChange={(v) => set("out", v)} />
+      <p className="text-[11px] text-ink-2">
+        A crossfade OUT dissolves into the next abutting clip. Others animate
+        against the canvas.
+      </p>
+    </Section>
+  );
+}
+
+function TransitionEdge({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: TransitionValue | undefined;
+  onChange: (v: TransitionValue | null) => void;
+}) {
+  const kind = value?.kind ?? "none";
+  const duration = value?.duration ?? 0.5;
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-[11px] text-ink-2">{label}</span>
+      <div className="flex items-center gap-1.5">
+        <select
+          value={kind}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === "none") onChange(null);
+            else onChange({ kind: v, duration });
+          }}
+          className="h-8 flex-1 rounded-control border border-line-1 bg-bg-2 px-2 text-xs text-ink-0 outline-none"
+        >
+          <option value="none">None</option>
+          {TRANSITION_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {k}
+            </option>
+          ))}
+        </select>
+        <div className="flex items-center gap-0.5">
+          <input
+            type="number"
+            value={duration}
+            min={0.1}
+            max={5}
+            step={0.1}
+            disabled={kind === "none"}
+            onChange={(e) => {
+              const d = Number(e.target.value);
+              if (kind !== "none" && Number.isFinite(d) && d > 0) {
+                onChange({ kind, duration: Math.min(5, Math.max(0.1, d)) });
+              }
+            }}
+            className="h-8 w-14 rounded-control border border-line-1 bg-bg-2 px-1.5 font-mono text-[12px] tabular-nums text-ink-0 outline-none focus:border-accent disabled:opacity-40"
+          />
+          <span className="text-[10px] text-ink-2">s</span>
+        </div>
+      </div>
+    </div>
   );
 }
 

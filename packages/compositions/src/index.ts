@@ -25,6 +25,11 @@ export type {
 } from "./items/preset-registry.js";
 export { PRESET_COMPONENTS } from "./items/preset-library.js";
 export { applyEffects } from "./effects/apply.js";
+export {
+  transitionStyleAt,
+  itemTransition,
+  outExtendSeconds,
+} from "./transitions.js";
 export * from "./items/index.js";
 export type { AssetRef, TimelineCompositionProps } from "./types.js";
 

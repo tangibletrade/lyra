@@ -17,6 +17,7 @@ import {
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
 import { detectFillers } from "../ai/fillers.js";
+import { suggestBroll } from "../ai/broll.js";
 import { reframeProject } from "../ai/reframe.js";
 import { duckProject } from "../ai/ducking.js";
 import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
@@ -37,6 +38,13 @@ import {
 } from "../services/checkpoints.js";
 import { deleteProjectThumbnails } from "../services/thumbnails.js";
 import { deleteProjectReviews } from "../services/reviews.js";
+import {
+  saveProjectAsTemplate,
+  listUserTemplates,
+  getUserTemplate,
+  deleteUserTemplate,
+  projectFromSkeleton,
+} from "../services/templates.js";
 import { broadcast } from "../ws.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { nanoid } from "nanoid";
@@ -67,6 +75,12 @@ projectsRoute.post("/", async (c) => {
     template?: string;
     /** Optional style preset name → seeds project.style. */
     styleName?: string;
+    /**
+     * Wave 16-Q2: create from a saved USER template — rebuilds the stored
+     * skeleton (structure/style/canvas) with empty media slots. Takes
+     * precedence over template/styleName when present.
+     */
+    userTemplateId?: string;
   } = {};
   try {
     body = (await c.req.json()) ?? {};
@@ -74,6 +88,35 @@ projectsRoute.post("/", async (c) => {
     body = {};
   }
   const id = `proj_${nanoid(10)}`;
+
+  // Wave 16-Q2: create-from-user-template. Rebuild the skeleton into a valid
+  // doc with empty placeholder slots; explicit width/height/fps still override.
+  if (body.userTemplateId) {
+    const tpl = await getUserTemplate(body.userTemplateId);
+    if (!tpl) {
+      return c.json(
+        { error: { code: "NOT_FOUND", message: "Template not found" } },
+        404,
+      );
+    }
+    const built = projectFromSkeleton(
+      tpl.skeleton,
+      id,
+      body.name ?? tpl.name,
+    );
+    const project = Project.parse({
+      ...built.project,
+      width: body.width ?? built.project.width,
+      height: body.height ?? built.project.height,
+      fps: body.fps ?? built.project.fps,
+    });
+    await createProject(project);
+    return c.json(
+      { project, fromTemplate: tpl.id, slotCount: built.slotCount },
+      201,
+    );
+  }
+
   const base = emptyProject(id, body.name ?? "Untitled");
 
   // A named template seeds the canvas; explicit width/height/fps override it.
@@ -219,6 +262,52 @@ projectsRoute.post("/:id/duplicate", async (c) => {
   });
   await createProject(project);
   return c.json({ project }, 201);
+});
+
+/* ------------------------------ user templates ---------------------------- */
+
+/**
+ * Wave 16-Q2: save this project as a reusable USER template. Body {name,
+ * description?}. Stores a doc skeleton — items stripped of assetIds → empty
+ * placeholder slots keeping kind/duration/position/style; project style,
+ * template (format) and canvas dims are kept. Assets never travel.
+ */
+projectsRoute.post("/:id/save-as-template", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  let body: { name?: unknown; description?: unknown } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    return c.json({ error: { code: "INVALID_ARGS", message: "Body must be JSON" } }, 400);
+  }
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name) {
+    return c.json({ error: { code: "INVALID_ARGS", message: "Missing name" } }, 400);
+  }
+  const description = typeof body.description === "string" ? body.description : "";
+  const template = await saveProjectAsTemplate(row.project, name, description);
+  return c.json({ template }, 201);
+});
+
+/** List saved user templates (summaries — no skeleton payload). */
+projectsRoute.get("/templates/mine", async (c) => {
+  const templates = await listUserTemplates();
+  return c.json({ templates });
+});
+
+/** Delete a saved user template. */
+projectsRoute.delete("/templates/:templateId", async (c) => {
+  const templateId = c.req.param("templateId");
+  const ok = await deleteUserTemplate(templateId);
+  if (!ok) {
+    return c.json(
+      { error: { code: "NOT_FOUND", message: "Template not found" } },
+      404,
+    );
+  }
+  return c.json({ ok: true });
 });
 
 /* ------------------------------ undo / redo ------------------------------- */
@@ -400,6 +489,53 @@ projectsRoute.post("/:id/detect-fillers", async (c) => {
   const fillers = hits.filter((h) => h.kind === "filler").length;
   const silences = hits.filter((h) => h.kind === "silence").length;
   return c.json({ count: hits.length, fillers, silences, hits });
+});
+
+/* ------------------------------ b-roll (16-Q1) ---------------------------- */
+
+/**
+ * AI b-roll suggestions (Wave 16-Q1): for a chosen video item's transcript
+ * utterances, rank library assets to overlay as b-roll. Body: {itemId,
+ * perUtterance?}. Read-only (no mutation) — the UI/agent places the picks via
+ * addMedia. Same service the MCP `suggestBroll` tool uses.
+ */
+projectsRoute.post("/:id/suggest-broll", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
+  let body: { itemId?: string; perUtterance?: number } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+  if (!body.itemId || typeof body.itemId !== "string") {
+    return c.json(
+      { error: { code: "INVALID_ARGS", message: "itemId is required" } },
+      400,
+    );
+  }
+  const perUtterance =
+    typeof body.perUtterance === "number" && body.perUtterance > 0
+      ? Math.min(Math.floor(body.perUtterance), 12)
+      : 4;
+  try {
+    const assets = await listAssets(id);
+    const result = await suggestBroll(row.project, assets, body.itemId, perUtterance);
+    return c.json(result);
+  } catch (err) {
+    return c.json(
+      {
+        error: {
+          code: "BROLL_FAILED",
+          message: err instanceof Error ? err.message : "b-roll suggestion failed",
+        },
+      },
+      500,
+    );
+  }
 });
 
 /* -------------------------------- reframe --------------------------------- */

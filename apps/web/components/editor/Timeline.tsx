@@ -25,6 +25,7 @@ import {
   Gauge,
   Delete,
   Magnet,
+  Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore, MIN_ZOOM, MAX_ZOOM } from "@/state/editor-store";
@@ -495,6 +496,63 @@ export function Timeline({ height = 320 }: { height?: number }) {
                 timeRemap: s === 1 ? null : { speed: s, reverse: false },
               }).catch((e) =>
                 toast.error(e instanceof Error ? e.message : "Speed failed"),
+              ),
+          });
+        }
+        items.push({ kind: "separator" });
+      }
+
+      // Wave 16-Q1: quick boundary transitions on the cut (visual items only).
+      // Full control (all 6 kinds, in/out, duration) lives in the Inspector.
+      if (item.type !== "audio") {
+        const hasTrans =
+          (item as { transitionIn?: unknown }).transitionIn != null ||
+          (item as { transitionOut?: unknown }).transitionOut != null;
+        items.push({
+          label: "Crossfade out (0.5s)",
+          icon: <Wand2 />,
+          disabled: lockedAll,
+          onSelect: () =>
+            void runOp("setTransition", {
+              itemId: item.id,
+              edge: "out",
+              transition: { kind: "crossfade", duration: 0.5 },
+            }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Transition failed"),
+            ),
+        });
+        items.push({
+          label: "Fade out to black (0.5s)",
+          icon: <Wand2 />,
+          disabled: lockedAll,
+          onSelect: () =>
+            void runOp("setTransition", {
+              itemId: item.id,
+              edge: "out",
+              transition: { kind: "fade-black", duration: 0.5 },
+            }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Transition failed"),
+            ),
+        });
+        if (hasTrans) {
+          items.push({
+            label: "Clear transitions",
+            icon: <Wand2 />,
+            disabled: lockedAll,
+            onSelect: () =>
+              void runOps([
+                {
+                  op: "setTransition",
+                  args: { itemId: item.id, edge: "in", transition: null },
+                },
+                {
+                  op: "setTransition",
+                  args: { itemId: item.id, edge: "out", transition: null },
+                },
+              ]).catch((e) =>
+                toast.error(
+                  e instanceof Error ? e.message : "Transition failed",
+                ),
               ),
           });
         }

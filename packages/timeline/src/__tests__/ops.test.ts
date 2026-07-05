@@ -16,6 +16,7 @@ import {
   setBlendMode,
   setProjectStyle,
   setTrackProps,
+  setTransition,
   setTransform,
   splitItem,
   writeEffects,
@@ -761,5 +762,118 @@ describe("setTrackProps", () => {
   it("throws TRACK_NOT_FOUND for an unknown track", () => {
     const p = projectWithVideoTrack();
     expect(() => setTrackProps(p, { trackId: "nope", muted: true })).toThrow(OpError);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* setTransition (Wave 16-Q1)                                                 */
+/* -------------------------------------------------------------------------- */
+
+describe("setTransition", () => {
+  it("sets a crossfade on the OUT edge with a default duration", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = setTransition(p, {
+      itemId: "video_1_1",
+      edge: "out",
+      transition: { kind: "crossfade" },
+    });
+    const it = p.tracks[0]!.items[0]! as any;
+    expect(it.transitionOut).toEqual({ kind: "crossfade", duration: 0.5 });
+    expect(it.transitionIn).toBeUndefined();
+  });
+
+  it("sets independent in/out transitions and honors explicit duration", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = setTransition(p, {
+      itemId: "video_1_1",
+      edge: "in",
+      transition: { kind: "wipe-left", duration: 1.2 },
+    });
+    p = setTransition(p, {
+      itemId: "video_1_1",
+      edge: "out",
+      transition: { kind: "blur", duration: 0.3 },
+    });
+    const it = p.tracks[0]!.items[0]! as any;
+    expect(it.transitionIn).toEqual({ kind: "wipe-left", duration: 1.2 });
+    expect(it.transitionOut).toEqual({ kind: "blur", duration: 0.3 });
+  });
+
+  it("clears an edge with transition:null, leaving the other edge intact", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = setTransition(p, {
+      itemId: "video_1_1",
+      edge: "in",
+      transition: { kind: "fade-black" },
+    });
+    p = setTransition(p, {
+      itemId: "video_1_1",
+      edge: "out",
+      transition: { kind: "push-up" },
+    });
+    p = setTransition(p, { itemId: "video_1_1", edge: "out", transition: null });
+    const it = p.tracks[0]!.items[0]! as any;
+    expect(it.transitionIn).toEqual({ kind: "fade-black", duration: 0.5 });
+    expect(it.transitionOut).toBeUndefined();
+  });
+
+  it("rejects an unknown transition kind and a bad edge", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    expect(() =>
+      setTransition(p, {
+        itemId: "video_1_1",
+        edge: "out",
+        transition: { kind: "dissolve" } as never,
+      }),
+    ).toThrow();
+    expect(() =>
+      setTransition(p, {
+        itemId: "video_1_1",
+        edge: "sideways" as never,
+        transition: { kind: "crossfade" },
+      }),
+    ).toThrow(OpError);
+  });
+
+  it("rejects transitions on audio items (visual-only)", () => {
+    let p = emptyProject("p");
+    p = addItem(p, {
+      item: {
+        type: "audio",
+        assetId: "audio_1",
+        start: 0,
+        end: 4,
+        trimStart: 0,
+        trimEnd: 4,
+      } as never,
+    });
+    expect(() =>
+      setTransition(p, {
+        itemId: "audio_1_1",
+        edge: "in",
+        transition: { kind: "crossfade" },
+      }),
+    ).toThrow(OpError);
+  });
+
+  it("is additive — parses fine on the Item union and is included by getContext", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = setTransition(p, {
+      itemId: "video_1_1",
+      edge: "out",
+      transition: { kind: "crossfade", duration: 0.5 },
+    });
+    // Round-trips through the full Project parse (finalize) without error.
+    const detailed = getContext(p, { include: ["content"] });
+    const content = detailed.detail!.content as any[];
+    expect(content[0]!.transitionOut).toEqual({
+      kind: "crossfade",
+      duration: 0.5,
+    });
   });
 });

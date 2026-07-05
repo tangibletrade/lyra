@@ -165,6 +165,38 @@ export const BlendMode = z.enum([
 ]);
 export type BlendMode = z.infer<typeof BlendMode>;
 
+/* -------------------------------------------------------------------------- */
+/* Transitions (Wave 16-Q1)                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * First-class boundary transition kinds. Rendered by the compositions layer
+ * around each item's Sequence edges (opacity / clip-path / transform / filter):
+ *   - crossfade   : cross-dissolve with the neighbouring clip (both visible mid-transition)
+ *   - fade-black  : dip to black (fade from/into the black canvas backdrop)
+ *   - wipe-left   : reveal from a directional clip-path wipe
+ *   - wipe-right
+ *   - push-up     : the incoming edge slides up into place
+ *   - blur        : ramp a gaussian blur across the edge
+ */
+export const TransitionKind = z.enum([
+  "crossfade",
+  "fade-black",
+  "wipe-left",
+  "wipe-right",
+  "push-up",
+  "blur",
+]);
+export type TransitionKind = z.infer<typeof TransitionKind>;
+
+/** A boundary transition applied to an item's IN edge or OUT edge. */
+export const Transition = z.object({
+  kind: TransitionKind,
+  /** Transition length in seconds (clamped by the renderer to the item length). */
+  duration: z.number().positive().default(0.5),
+});
+export type Transition = z.infer<typeof Transition>;
+
 const itemBaseShape = {
   id: z.string().min(1),
   type: ItemType,
@@ -179,6 +211,14 @@ const itemBaseShape = {
   mask: Mask.optional(),
   /** CSS mix-blend-mode for this item's wrapper (visual items). */
   blendMode: BlendMode.optional(),
+  /**
+   * Wave 16-Q1: boundary transitions on this item's edges. `transitionIn`
+   * animates the head (item start), `transitionOut` the tail (item end). Both
+   * are additive + optional — items without them render exactly as before. The
+   * compositions renderer handles neighbour overlap for `crossfade`.
+   */
+  transitionIn: Transition.optional(),
+  transitionOut: Transition.optional(),
 };
 
 /* -------------------------------------------------------------------------- */

@@ -1,10 +1,16 @@
 "use client";
 import * as React from "react";
 import { toast } from "sonner";
-import { FileText, Scissors, Sparkles, X } from "lucide-react";
+import { FileText, Lightbulb, Loader2, Scissors, Sparkles, X } from "lucide-react";
 import type { Item, Project } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
-import { engine, type EngineAsset, type FillerHit } from "@/lib/engine-client";
+import {
+  engine,
+  type BrollUtteranceResult,
+  type EngineAsset,
+  type FillerHit,
+} from "@/lib/engine-client";
+import { absoluteUrl } from "@/lib/config";
 import { Timecode } from "@/components/ui/timecode";
 import { Dialog } from "@/components/ui/dialog";
 import {
@@ -463,6 +469,9 @@ export function TranscriptPanel() {
                 <span className="truncate text-[11px] font-medium text-ink-1">
                   {c.asset.filename}
                 </span>
+                {c.item.type === "video" && (
+                  <BrollButton itemId={c.item.id} fps={fps} />
+                )}
                 <Timecode
                   seconds={c.start}
                   fps={fps}
@@ -538,6 +547,233 @@ export function TranscriptPanel() {
 
 function fmtSaved(seconds: number): string {
   return `−${seconds.toFixed(1)}s`;
+}
+
+/* -------------------------------- b-roll --------------------------------- */
+
+/**
+ * Wave 16-Q1 b-roll lightbulb. For a video item, fetches per-utterance b-roll
+ * suggestions (POST /suggest-broll) and shows a popover of thumbs grouped by
+ * utterance. Clicking a thumb places that asset on an overlay track at the
+ * utterance time (2–4s), via addMedia.
+ */
+function BrollButton({ itemId, fps }: { itemId: string; fps: number }) {
+  const projectId = useEditorStore((s) => s.projectId);
+  const [open, setOpen] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [results, setResults] = React.useState<BrollUtteranceResult[] | null>(
+    null,
+  );
+
+  const load = async () => {
+    if (!projectId) return;
+    setOpen(true);
+    if (results || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await engine.suggestBroll(projectId, itemId, 4);
+      setResults(res.results);
+      if (res.results.every((r) => r.suggestions.length === 0)) {
+        setError(
+          res.semantic
+            ? "No matching b-roll in your library yet."
+            : "Upload more footage (analyzed for tags/frames) to get suggestions.",
+        );
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Suggestion failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="relative shrink-0">
+      <button
+        onClick={() => (open ? setOpen(false) : void load())}
+        title="Suggest b-roll for this clip's speech"
+        className={[
+          "flex h-5 items-center gap-1 rounded-control border px-1.5 text-[10px] font-medium transition-colors",
+          open
+            ? "border-accent bg-accent/15 text-accent"
+            : "border-line-1 bg-bg-2 text-ink-1 hover:bg-bg-3",
+        ].join(" ")}
+      >
+        <Lightbulb className="h-3 w-3" />
+        B-roll
+      </button>
+      {open && (
+        <BrollPopover
+          fps={fps}
+          loading={loading}
+          error={error}
+          results={results}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function BrollPopover({
+  fps,
+  loading,
+  error,
+  results,
+  onClose,
+}: {
+  fps: number;
+  loading: boolean;
+  error: string | null;
+  results: BrollUtteranceResult[] | null;
+  onClose: () => void;
+}) {
+  const withHits = (results ?? []).filter((r) => r.suggestions.length > 0);
+  return (
+    <div className="absolute left-0 top-6 z-30 w-72 rounded-card border border-line-1 bg-bg-1 p-2 shadow-lg">
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <Lightbulb className="h-3.5 w-3.5 text-accent" />
+        <span className="text-[11px] font-medium text-ink-0">
+          B-roll suggestions
+        </span>
+        <button
+          onClick={onClose}
+          className="ml-auto rounded-control p-0.5 text-ink-2 hover:bg-bg-3"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      </div>
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 py-6 text-[11px] text-ink-1">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          Matching your footage…
+        </div>
+      ) : error ? (
+        <p className="py-4 text-center text-[11px] text-ink-2">{error}</p>
+      ) : withHits.length === 0 ? (
+        <p className="py-4 text-center text-[11px] text-ink-2">
+          No suggestions.
+        </p>
+      ) : (
+        <div className="max-h-80 space-y-2 overflow-y-auto">
+          {withHits.map((u, i) => (
+            <BrollUtteranceRow key={i} u={u} fps={fps} onPlaced={onClose} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BrollUtteranceRow({
+  u,
+  fps,
+  onPlaced,
+}: {
+  u: BrollUtteranceResult;
+  fps: number;
+  onPlaced: () => void;
+}) {
+  const projectId = useEditorStore((s) => s.projectId);
+  const project = useEditorStore((s) => s.project);
+  const runOps = useEditorStore((s) => s.runOps);
+  const [placing, setPlacing] = React.useState<string | null>(null);
+
+  /** Place a suggested asset on an overlay track at the utterance time. */
+  const place = async (assetId: string) => {
+    if (!projectId || !project) return;
+    setPlacing(assetId);
+    try {
+      // Clip length: cover the utterance, clamped to 2–4s.
+      const uttLen = Math.max(0, u.timelineEnd - u.timelineTime);
+      const len = Math.min(4, Math.max(2, uttLen || 2.5));
+      const start = Math.max(0, u.timelineTime);
+      // Prefer an existing overlay track; else let addItem auto-create one.
+      const overlay = project.tracks
+        .filter((t) => t.kind === "overlay")
+        .sort((a, b) => a.index - b.index)[0];
+      const item: Record<string, unknown> = {
+        type: "image", // suggestions are placed as an overlay still by default
+        assetId,
+        start,
+        end: start + len,
+      };
+      // If the suggested asset is a video, place it as a trimmed video clip.
+      const asset = useEditorStore
+        .getState()
+        .assets.find((a) => a.id === assetId);
+      if (asset?.kind === "video") {
+        item.type = "video";
+        item.trimStart = 0;
+        item.trimEnd = len;
+      }
+      await runOps([
+        {
+          op: "addItem",
+          args: { item, trackId: overlay?.id },
+        },
+      ]);
+      toast.success(`Placed b-roll at ${u.timelineTime.toFixed(1)}s`);
+      onPlaced();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Placement failed");
+    } finally {
+      setPlacing(null);
+    }
+  };
+
+  return (
+    <div className="rounded-card bg-bg-2 p-1.5">
+      <div className="mb-1 flex items-center gap-1">
+        <Timecode
+          seconds={u.timelineTime}
+          fps={fps}
+          className="shrink-0 text-[9px] text-ink-2"
+        />
+        <span className="truncate text-[10px] italic text-ink-1">
+          “{u.utterance}”
+        </span>
+      </div>
+      <div className="flex gap-1.5 overflow-x-auto">
+        {u.suggestions.map((s) => {
+          const thumb = absoluteUrl(s.thumbUrl);
+          const busy = placing === s.assetId;
+          return (
+            <button
+              key={s.assetId}
+              onClick={() => void place(s.assetId)}
+              disabled={busy}
+              title={`${s.filename} · ${(s.score * 100).toFixed(0)}% (${s.via}) — click to place`}
+              className="group relative h-14 w-20 shrink-0 overflow-hidden rounded-control border border-line-1 bg-bg-3 transition-colors hover:border-accent disabled:opacity-50"
+            >
+              {thumb ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={thumb}
+                  alt={s.filename}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-[9px] text-ink-2">
+                  {s.kind}
+                </div>
+              )}
+              <span className="absolute bottom-0 left-0 right-0 bg-black/60 px-1 text-[8px] font-medium text-white">
+                {(s.score * 100).toFixed(0)}%
+              </span>
+              {busy && (
+                <span className="absolute inset-0 flex items-center justify-center bg-black/40">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 /* ------------------------------ speaker rail ------------------------------ */

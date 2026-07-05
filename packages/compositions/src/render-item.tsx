@@ -8,6 +8,7 @@ import {
   type Transform,
 } from "@lyra/timeline";
 import { applyEffects } from "./effects/apply.js";
+import { transitionStyleAt } from "./transitions.js";
 
 /**
  * Shared wrapper that turns any timeline item into a positioned, animated,
@@ -26,6 +27,12 @@ interface RenderItemProps {
   item: Item;
   /** Project fps, to convert frame → item-local seconds. */
   fps: number;
+  /**
+   * The item's ORIGINAL on-timeline length in seconds (item.end - item.start),
+   * i.e. excluding any crossfade Sequence-window extension. Boundary transitions
+   * are measured against this so the OUT dissolve lands exactly on the cut.
+   */
+  contentDurationSeconds?: number;
   children: React.ReactNode;
 }
 
@@ -154,6 +161,7 @@ function boundsFromPoints(
 export const RenderItem: React.FC<RenderItemProps> = ({
   item,
   fps,
+  contentDurationSeconds,
   children,
 }) => {
   const frame = useCurrentFrame();
@@ -165,10 +173,29 @@ export const RenderItem: React.FC<RenderItemProps> = ({
   const effects = resolveEffects(item, localTime);
   const { filter, overlays, chromatic } = applyEffects(effects);
 
+  // Wave 16-Q1: boundary transition CSS (opacity/clip-path/transform/filter)
+  // around the item's edges. contentDuration excludes any crossfade extension.
+  const contentDuration =
+    contentDurationSeconds ?? Math.max(item.end - item.start, 1 / fps);
+  const trans = transitionStyleAt(item, localTime, contentDuration, {
+    width,
+    height,
+  });
+
   const outerStyle: React.CSSProperties = {
     justifyContent: "center",
     alignItems: "center",
   };
+
+  // Compose transition transform (e.g. push-up translateY) AFTER the item's own
+  // transform so both apply; compose filters; multiply opacity.
+  const baseTransform = `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale}) rotate(${transform.rotation}deg)`;
+  const composedTransform = trans.style.transform
+    ? `${baseTransform} ${trans.style.transform}`
+    : baseTransform;
+  const composedFilter = [filter || "", trans.style.filter || ""]
+    .filter(Boolean)
+    .join(" ");
 
   const boxStyle: React.CSSProperties = {
     position: "absolute",
@@ -176,10 +203,11 @@ export const RenderItem: React.FC<RenderItemProps> = ({
     height,
     left: 0,
     top: 0,
-    transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale}) rotate(${transform.rotation}deg)`,
+    transform: composedTransform,
     transformOrigin: "center center",
-    opacity: transform.opacity,
-    filter: filter || undefined,
+    opacity: transform.opacity * trans.opacityFactor,
+    filter: composedFilter || undefined,
+    clipPath: trans.style.clipPath,
     // CSS mix-blend-mode for visual items ("normal"/undefined => no blending).
     mixBlendMode:
       item.blendMode && item.blendMode !== "normal"

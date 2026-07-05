@@ -5,6 +5,7 @@ import type { AssetRef } from "./types.js";
 import { RenderItem } from "./render-item.js";
 import { ItemContent } from "./items/index.js";
 import { AudioItemView } from "./items/AudioItemView.js";
+import { outExtendSeconds } from "./transitions.js";
 import {
   LyraProvider,
   type LyraProjectInfo,
@@ -62,9 +63,15 @@ export const TimelineComposition: React.FC<{
                 ? ({ ...rawItem, volume: 0 } as Item)
                 : rawItem;
             const from = Math.round(item.start * fps);
+            // Original on-timeline length (excludes crossfade extension) — the
+            // transition renderer measures its OUT dissolve against this.
+            const contentDurationSeconds = item.end - item.start;
+            // Wave 16-Q1: a crossfade OUT extends the Sequence window so the
+            // outgoing clip lingers over the incoming one (true cross-dissolve).
+            const extend = outExtendSeconds(item);
             const durationInFrames = Math.max(
               1,
-              Math.round((item.end - item.start) * fps),
+              Math.round((contentDurationSeconds + extend) * fps),
             );
             return (
               <Sequence
@@ -74,7 +81,12 @@ export const TimelineComposition: React.FC<{
                 name={`${item.type}:${item.id}`}
                 layout={item.type === "audio" ? "none" : "absolute-fill"}
               >
-                <ItemLayer item={item} assets={assets} fps={fps} />
+                <ItemLayer
+                  item={item}
+                  assets={assets}
+                  fps={fps}
+                  contentDurationSeconds={contentDurationSeconds}
+                />
               </Sequence>
             );
           });
@@ -89,12 +101,17 @@ const ItemLayer: React.FC<{
   item: Item;
   assets: Record<string, AssetRef>;
   fps: number;
-}> = ({ item, assets, fps }) => {
+  contentDurationSeconds?: number;
+}> = ({ item, assets, fps, contentDurationSeconds }) => {
   if (item.type === "audio") {
     return <AudioItemView item={item} asset={assets[item.assetId]} />;
   }
   return (
-    <RenderItem item={item} fps={fps}>
+    <RenderItem
+      item={item}
+      fps={fps}
+      contentDurationSeconds={contentDurationSeconds}
+    >
       <ItemContent item={item} assets={assets} />
     </RenderItem>
   );

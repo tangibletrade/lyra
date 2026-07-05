@@ -36,6 +36,7 @@ const WHITELIST = [
   "setReferenceVideo",
   "setProjectStyle",
   "setBlendMode",
+  "setTransition",
 ] as const;
 
 export type OpName = (typeof WHITELIST)[number];

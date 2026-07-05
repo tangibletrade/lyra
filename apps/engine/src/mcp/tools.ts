@@ -41,6 +41,10 @@ import {
   timelineWords,
 } from "../ai/transcript-map.js";
 import { detectFillers as detectFillersImpl } from "../ai/fillers.js";
+import {
+  getUserTemplate,
+  projectFromSkeleton,
+} from "../services/templates.js";
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
 import { enqueueRemoveBackground } from "../ai/remove-bg.js";
@@ -361,6 +365,60 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-audio.ts not present — fine.
   }
+
+  // Wave 16-Q2: user-template tools (saveAsTemplate, listMyTemplates,
+  // createFromTemplate). Same flat register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-templates.js")) as {
+      registerTemplateTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerTemplateTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerTemplateTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-templates.ts not present — fine.
+  }
+
+  // Wave 16-Q1 (Agent 16-Q1): b-roll suggestion tool (suggestBroll). Same flat
+  // register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-broll.js")) as {
+      registerBrollTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerBrollTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerBrollTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-broll.ts not present — fine.
+  }
+
+  // Wave 16-Q1 (Agent 16-Q1): transitions tool (setTransition). Same flat
+  // register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-transitions.js")) as {
+      registerTransitionTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerTransitionTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerTransitionTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-transitions.ts not present — fine.
+  }
 }
 
 /**
@@ -448,7 +506,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
     "createProject",
     {
       description:
-        "Create a new empty Lyra project and make it active. Defaults 1920x1080 @ 30fps. Use width/height 1080x1920 for vertical/social video, OR pass a template name (see browseTemplatesAndStyles) to seed the canvas and a styleName to seed the project-wide fonts/colors. Explicit width/height/fps override the template.",
+        "Create a new empty Lyra project and make it active. Defaults 1920x1080 @ 30fps. Use width/height 1080x1920 for vertical/social video, OR pass a template name (see browseTemplatesAndStyles) to seed the canvas and a styleName to seed the project-wide fonts/colors, OR pass userTemplateId (see listMyTemplates) to rebuild a saved template's layout/style/canvas with empty media slots. Explicit width/height/fps override the template.",
       inputSchema: {
         name: z.string().optional().describe("Project name (default Untitled)."),
         width: z.number().int().positive().optional(),
@@ -462,11 +520,46 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           .string()
           .optional()
           .describe("Style preset name → seeds project.style (browseTemplatesAndStyles)."),
+        userTemplateId: z
+          .string()
+          .optional()
+          .describe("Saved user template id (utpl_…, see listMyTemplates) → rebuilds structure/style/canvas with empty media slots."),
       },
     },
-    async ({ name, width, height, fps, template, styleName }) =>
+    async ({ name, width, height, fps, template, styleName, userTemplateId }) =>
       guard(async () => {
         const id = `proj_${nanoid(10)}`;
+
+        // Wave 16-Q2: create from a saved user template (empty media slots).
+        if (userTemplateId) {
+          const tpl = await getUserTemplate(userTemplateId);
+          if (!tpl) throw new Error(`NOT_FOUND: template not found: ${userTemplateId}`);
+          const built = projectFromSkeleton(tpl.skeleton, id, name ?? tpl.name);
+          const project = Project.parse({
+            ...built.project,
+            width: width ?? built.project.width,
+            height: height ?? built.project.height,
+            fps: fps ?? built.project.fps,
+          });
+          await dbCreateProject(project);
+          setActiveProject(id);
+          return jsonContent({
+            project: {
+              id: project.id,
+              name: project.name,
+              width: project.width,
+              height: project.height,
+              fps: project.fps,
+              template: project.template,
+              style: project.style,
+              version: project.version,
+            },
+            fromTemplate: tpl.id,
+            slotCount: built.slotCount,
+            contextLite: contextLite(project),
+          });
+        }
+
         const base = emptyProject(id, name ?? "Untitled");
         const tmpl = template ? getTemplatePreset(template) : undefined;
         const canvas = tmpl?.canvas;

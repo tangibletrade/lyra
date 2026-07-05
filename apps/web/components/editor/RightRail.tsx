@@ -9,6 +9,7 @@ import {
   Film,
   Music,
   Mic,
+  Video,
   Ratio,
   Check,
   Activity,
@@ -129,6 +130,14 @@ export function RightRail() {
         active={railDrawer === "voiceover"}
         onClick={() =>
           setRailDrawer(railDrawer === "voiceover" ? null : "voiceover")
+        }
+      />
+      <RailButton
+        icon={<Video />}
+        label="Record"
+        active={railDrawer === "record"}
+        onClick={() =>
+          setRailDrawer(railDrawer === "record" ? null : "record")
         }
       />
 

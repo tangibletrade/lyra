@@ -8,6 +8,7 @@ import {
   ProjectStyle,
   Track,
   Transform,
+  Transition,
   type Easing,
   type ItemType,
   type TimeRemap,
@@ -1176,6 +1177,62 @@ export function setBlendMode(project: Project, args: SetBlendModeArgs): Project 
     delete next.blendMode;
   } else {
     next.blendMode = BlendMode.parse(args.blendMode);
+  }
+  return finalize(replaceItem(p, validateItem(next as Item)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Set transition (Wave 16-Q1)                                                */
+/* -------------------------------------------------------------------------- */
+
+/** Item types that render a visual wrapper and can carry boundary transitions. */
+const TRANSITIONABLE = new Set<ItemType>([
+  "video",
+  "image",
+  "text",
+  "shape",
+  "caption",
+  "motionGraphic",
+]);
+
+export interface SetTransitionArgs {
+  itemId: string;
+  /** Which edge: "in" (item head) or "out" (item tail). */
+  edge: "in" | "out";
+  /**
+   * A transition ({kind, duration}) to set on the edge, or null to clear it.
+   * `duration` defaults to 0.5s.
+   */
+  transition: { kind: string; duration?: number } | null;
+}
+
+/**
+ * Set (or clear) a boundary transition on an item's in/out edge. Additive: only
+ * the targeted edge changes; the other edge and every other field are untouched.
+ * Transitions are visual-only, so audio items are rejected.
+ */
+export function setTransition(project: Project, args: SetTransitionArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (!TRANSITIONABLE.has(item.type)) {
+    throw new OpError(
+      "UNSUPPORTED_ITEM_TYPE",
+      `${item.type} items cannot carry a boundary transition`,
+    );
+  }
+  if (args.edge !== "in" && args.edge !== "out") {
+    throw new OpError("INVALID_ARGS", `edge must be "in" or "out", got ${args.edge}`);
+  }
+  const key = args.edge === "in" ? "transitionIn" : "transitionOut";
+  const next = { ...item } as Item & {
+    transitionIn?: Transition;
+    transitionOut?: Transition;
+  };
+  if (args.transition === null) {
+    delete next[key];
+  } else {
+    next[key] = Transition.parse(args.transition);
   }
   return finalize(replaceItem(p, validateItem(next as Item)));
 }

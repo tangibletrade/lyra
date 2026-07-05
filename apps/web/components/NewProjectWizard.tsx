@@ -1,13 +1,14 @@
 "use client";
 import * as React from "react";
-import { X, Loader2, Check, Upload, FileVideo } from "lucide-react";
+import { X, Loader2, Check, Upload, FileVideo, LayoutTemplate, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import {
   STYLE_PRESETS,
   TEMPLATE_PRESETS,
   type StylePreset as TStyle,
   type TemplatePreset as TTemplate,
 } from "@lyra/timeline";
-import { engine } from "@/lib/engine-client";
+import { engine, type UserTemplateSummary } from "@/lib/engine-client";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -31,21 +32,38 @@ export function NewProjectWizard({
   const [name, setName] = React.useState("Untitled project");
   const [templateName, setTemplateName] = React.useState<string | null>(null);
   const [styleName, setStyleName] = React.useState<string | null>(null);
+  const [userTemplateId, setUserTemplateId] = React.useState<string | null>(null);
+  const [myTemplates, setMyTemplates] = React.useState<UserTemplateSummary[]>([]);
   const [refFiles, setRefFiles] = React.useState<File[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  // Reset state whenever the wizard opens.
+  // Reset state whenever the wizard opens, and (re)load the user's templates.
   React.useEffect(() => {
     if (open) {
       setName("Untitled project");
       setTemplateName(null);
       setStyleName(null);
+      setUserTemplateId(null);
       setRefFiles([]);
       setBusy(false);
       setError(null);
+      engine
+        .listMyTemplates()
+        .then((r) => setMyTemplates(r.templates))
+        .catch(() => setMyTemplates([]));
     }
   }, [open]);
+
+  const deleteTemplate = async (id: string) => {
+    try {
+      await engine.deleteTemplate(id);
+      setMyTemplates((prev) => prev.filter((t) => t.id !== id));
+      if (userTemplateId === id) setUserTemplateId(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not delete template");
+    }
+  };
 
   React.useEffect(() => {
     if (!open) return;
@@ -66,11 +84,20 @@ export function NewProjectWizard({
     setBusy(true);
     setError(null);
     try {
-      const { project } = await engine.createProject({
-        name: name.trim() || "Untitled project",
-        template: templateName ?? undefined,
-        styleName: styleName ?? undefined,
-      });
+      // A selected user template rebuilds the whole doc (structure/style/canvas)
+      // so the preset template/style are ignored in that path.
+      const { project } = await engine.createProject(
+        userTemplateId
+          ? {
+              name: name.trim() || "Untitled project",
+              userTemplateId,
+            }
+          : {
+              name: name.trim() || "Untitled project",
+              template: templateName ?? undefined,
+              styleName: styleName ?? undefined,
+            },
+      );
       // Upload reference footage (best-effort) and mark as references.
       if (refFiles.length) {
         try {
@@ -121,6 +148,42 @@ export function NewProjectWizard({
 
         {/* body (scrolls) */}
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+          {/* My templates (saved via "Save as Template") */}
+          {myTemplates.length > 0 && (
+            <section>
+              <SectionHeading
+                title="My templates"
+                hint="Your saved layouts — media slots start empty and need filling"
+                onClear={userTemplateId ? () => setUserTemplateId(null) : undefined}
+              />
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {myTemplates.map((t) => (
+                  <UserTemplateCard
+                    key={t.id}
+                    template={t}
+                    selected={userTemplateId === t.id}
+                    onSelect={() => {
+                      const next = userTemplateId === t.id ? null : t.id;
+                      setUserTemplateId(next);
+                      // A user template supersedes preset template/style.
+                      if (next) {
+                        setTemplateName(null);
+                        setStyleName(null);
+                      }
+                    }}
+                    onDelete={() => void deleteTemplate(t.id)}
+                  />
+                ))}
+              </div>
+              {userTemplateId && (
+                <p className="mt-2 text-[11px] text-ink-2">
+                  Media slots in this template are empty — after creating, add your
+                  footage from the Assets panel to fill them.
+                </p>
+              )}
+            </section>
+          )}
+
           {/* Template grid */}
           <section>
             <SectionHeading
@@ -296,6 +359,64 @@ function TemplateCard({
         </div>
       </div>
     </button>
+  );
+}
+
+/** A saved user template card — shows name, canvas, and empty-slot count. */
+function UserTemplateCard({
+  template,
+  selected,
+  onSelect,
+  onDelete,
+}: {
+  template: UserTemplateSummary;
+  selected: boolean;
+  onSelect: () => void;
+  onDelete: () => void;
+}) {
+  const { width, height, fps, slotCount } = template;
+  return (
+    <div
+      className={cn(
+        "group relative flex items-center gap-3 rounded-card border p-3 text-left transition-colors duration-[120ms] ease-out",
+        selected
+          ? "border-[1.5px] border-accent bg-accent-dim"
+          : "border-hairline bg-bg-2 hover:border-line-1",
+      )}
+    >
+      {selected && (
+        <Check className="absolute right-2 top-2 h-3.5 w-3.5 text-accent" />
+      )}
+      <button
+        onClick={onSelect}
+        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-line-1 bg-bg-3 text-ink-2">
+          <LayoutTemplate className="h-4 w-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium text-ink-0" title={template.name}>
+            {template.name}
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-ink-2">
+            {width}×{height} · {fps}fps
+          </div>
+          <div className="text-[11px] text-ink-2">
+            {slotCount} media slot{slotCount === 1 ? "" : "s"}
+          </div>
+        </div>
+      </button>
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete();
+        }}
+        title="Delete template"
+        className="absolute bottom-2 right-2 text-ink-2 opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
+    </div>
   );
 }
 

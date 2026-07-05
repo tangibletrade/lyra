@@ -89,7 +89,7 @@ const FOLLOW_KEY = "lyra.followClaude";
 const SNAP_BEATS_KEY = "lyra.snapToBeats";
 
 /** Right-rail drawers / left-panel focus targets driven by the icon rail. */
-export type RailDrawer = "presets" | "voiceover" | null;
+export type RailDrawer = "presets" | "voiceover" | "record" | null;
 
 export interface AgentFeedRow {
   id: string;

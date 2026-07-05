@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare, BookmarkPlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   STYLE_PRESETS,
@@ -49,6 +49,7 @@ export function TopBar() {
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [articleOpen, setArticleOpen] = React.useState(false);
   const [shareOpen, setShareOpen] = React.useState(false);
+  const [saveTemplateOpen, setSaveTemplateOpen] = React.useState(false);
   const reviewComments = useEditorStore((s) => s.reviewComments);
   const openComments = reviewComments.filter((c) => !c.resolved).length;
   const [now, setNow] = React.useState(0);
@@ -220,6 +221,9 @@ export function TopBar() {
             )}
           </Button>
         </Tooltip>
+        <Button variant="ghost" size="sm" onClick={() => setSaveTemplateOpen(true)} title="Save this project's layout & style as a reusable template">
+          <BookmarkPlus className="h-3.5 w-3.5" /> Save as Template
+        </Button>
         <Button variant="ghost" size="sm" onClick={() => setShareOpen(true)} title="Create a review link">
           <Share2 className="h-3.5 w-3.5" /> Share
         </Button>
@@ -235,6 +239,10 @@ export function TopBar() {
       <HistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <ArticleDrawer open={articleOpen} onClose={() => setArticleOpen(false)} />
       <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} />
+      <SaveAsTemplateDialog
+        open={saveTemplateOpen}
+        onClose={() => setSaveTemplateOpen(false)}
+      />
       <ConnectClaudeDialog
         open={connectOpen}
         onClose={() => setConnectOpen(false)}
@@ -420,6 +428,105 @@ function TemplateStylePicker({
               );
             })}
           </div>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * Wave 16-Q2: "Save as Template" dialog. Persists the current project's layout
+ * (tracks + items), style, and canvas format as a reusable user template, with
+ * every media reference stripped to an empty slot. Prefills the name from the
+ * project name.
+ */
+function SaveAsTemplateDialog({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const project = useEditorStore((s) => s.project);
+  const projectId = useEditorStore((s) => s.projectId);
+  const [name, setName] = React.useState("");
+  const [description, setDescription] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    if (open && project) {
+      setName(`${project.name} template`);
+      setDescription("");
+      setBusy(false);
+    }
+  }, [open, project]);
+
+  const save = async () => {
+    if (!projectId) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      toast.error("Template needs a name");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { template } = await engine.saveAsTemplate(projectId, {
+        name: trimmed,
+        description: description.trim() || undefined,
+      });
+      toast.success(
+        `Saved template "${template.name}"` +
+          (template.slotCount > 0
+            ? ` · ${template.slotCount} media slot${template.slotCount === 1 ? "" : "s"}`
+            : ""),
+      );
+      onClose();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save template");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} title="Save as Template">
+      <div className="flex flex-col gap-4">
+        <p className="text-xs leading-relaxed text-ink-1">
+          Saves this project&apos;s layout, style, and canvas format as a
+          reusable template. Your footage is replaced with empty slots — pick the
+          template under <span className="text-ink-0">New project → My templates</span> and
+          fill in fresh media.
+        </p>
+        <label className="flex flex-col gap-1">
+          <span className="micro-label">Name</span>
+          <input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !busy) void save();
+            }}
+            className="h-9 w-full rounded-control border border-line-1 bg-bg-0 px-3 text-sm text-ink-0 outline-none focus:border-accent"
+            placeholder="Template name"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="micro-label">Description (optional)</span>
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={2}
+            className="w-full resize-none rounded-control border border-line-1 bg-bg-0 px-3 py-2 text-sm text-ink-0 outline-none focus:border-accent"
+            placeholder="What is this template for?"
+          />
+        </label>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={() => void save()} disabled={busy}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <BookmarkPlus className="h-4 w-4" />}
+            Save template
+          </Button>
         </div>
       </div>
     </Dialog>

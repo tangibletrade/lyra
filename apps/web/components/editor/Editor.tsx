@@ -13,6 +13,7 @@ import { Timeline } from "./Timeline";
 import { RightRail } from "./RightRail";
 import { PresetBrowser } from "./PresetBrowser";
 import { VoiceOverDrawer } from "./VoiceOverDrawer";
+import { RecordDrawer } from "./RecordDrawer";
 import { ChatDrawer } from "../chat/ChatDrawer";
 import { useChatStore } from "../chat/chat-store";
 import { useEditorKeyboard } from "./useEditorKeyboard";
@@ -149,6 +150,7 @@ export function Editor({
         </div>
         {railDrawer === "presets" && <PresetBrowser />}
         {railDrawer === "voiceover" && <VoiceOverDrawer />}
+        {railDrawer === "record" && <RecordDrawer />}
         <CommentsDrawer open={commentsOpen} onClose={() => setCommentsOpen(false)} />
         <RightRail />
         <ChatDrawer />
