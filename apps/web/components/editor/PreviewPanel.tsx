@@ -116,6 +116,37 @@ export function PreviewPanel() {
       window.removeEventListener("lyra:toggle-play", onToggle as EventListener);
   }, []);
 
+  // Play a bounded window then auto-pause (transcript "play in context").
+  // detail: { start: seconds, end: seconds }. Used by TranscriptPanel's filler
+  // preview to audition a hit with ~1s pre-roll.
+  React.useEffect(() => {
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    const onPlayRange = (e: Event) => {
+      const p = playerRef.current;
+      if (!p) return;
+      const { start, end } = (e as CustomEvent<{ start: number; end: number }>)
+        .detail;
+      const startFrame = Math.max(0, Math.round(start * fps));
+      p.seekTo(Math.min(startFrame, durationInFrames - 1));
+      setPlayhead(start);
+      p.play();
+      if (stopTimer) clearTimeout(stopTimer);
+      const ms = Math.max(200, (end - start) * 1000);
+      stopTimer = setTimeout(() => {
+        const pp = playerRef.current;
+        if (pp?.isPlaying()) pp.pause();
+      }, ms);
+    };
+    window.addEventListener("lyra:play-range", onPlayRange as EventListener);
+    return () => {
+      if (stopTimer) clearTimeout(stopTimer);
+      window.removeEventListener(
+        "lyra:play-range",
+        onPlayRange as EventListener,
+      );
+    };
+  }, [fps, durationInFrames, setPlayhead]);
+
   // J/K/L shuttle (dispatched by the keyboard hook). J = pause + jump back 1s,
   // K = pause, L = play forward.
   React.useEffect(() => {

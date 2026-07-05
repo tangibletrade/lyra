@@ -39,6 +39,8 @@ export interface EngineAsset {
   transcriptSummary?: string;
   tags?: string[];
   analysis?: Record<string, string>;
+  /** Wave 12B: beat grid + onsets for audio/music assets (source-time seconds). */
+  beats?: { bpm: number; offset: number; beats: number[]; onsets: number[] };
   /** Wave 5: marks a style/inspiration reference (hidden from Footage tab). */
   isReference?: boolean;
   /** Wave 5: derived transparent PNG URL after background removal. */
@@ -109,6 +111,22 @@ export type HistoryEntry =
 export interface OpResponse {
   project: Project;
   version: number;
+}
+
+/** One filler/silence hit from POST /:id/detect-fillers (timeline seconds). */
+export interface FillerHit {
+  itemId: string;
+  kind: "filler" | "silence";
+  text?: string;
+  start: number;
+  end: number;
+}
+
+export interface DetectFillersResponse {
+  count: number;
+  fillers: number;
+  silences: number;
+  hits: FillerHit[];
 }
 
 export class EngineError extends Error {
@@ -250,6 +268,16 @@ export const engine = {
   getAssets: (id: string) =>
     req<EngineAsset[]>(`/api/projects/${encodeURIComponent(id)}/assets`),
 
+  /** Detect filler words + dead-air silences across the placed transcripts. */
+  detectFillers: (
+    id: string,
+    body: { startSeconds?: number; endSeconds?: number } = {},
+  ) =>
+    req<DetectFillersResponse>(
+      `/api/projects/${encodeURIComponent(id)}/detect-fillers`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
   uploadAssets: (id: string, files: File[]) => {
     const form = new FormData();
     for (const f of files) form.append("file", f);
@@ -287,6 +315,16 @@ export const engine = {
   removeBackground: (id: string, assetId: string) =>
     req<{ asset: EngineAsset }>(
       `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/remove-background`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  /** Wave 12B: (re)run beat/onset detection on an audio/video asset. */
+  analyzeBeats: (id: string, assetId: string) =>
+    req<{
+      asset: EngineAsset;
+      beats: { bpm: number; offset: number; beats: number[]; onsets: number[] } | null;
+    }>(
+      `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/analyze-beats`,
       { method: "POST", body: JSON.stringify({}) },
     ),
 

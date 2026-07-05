@@ -16,6 +16,7 @@ import {
 } from "../db/repo.js";
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
+import { detectFillers } from "../ai/fillers.js";
 import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
 import {
   pushUndoSnapshot,
@@ -364,4 +365,35 @@ projectsRoute.post("/:id/ops/batch", async (c) => {
     return c.json({ error: { code: "INVALID_ARGS", message: "Missing ops array" } }, 400);
   }
   return runOps(c, id, body.ops);
+});
+
+/* ------------------------------ detect fillers ---------------------------- */
+
+/**
+ * Filler-word + dead-air detection over the placed timeline transcripts (Wave
+ * 12T). Thin REST wrapper around the same `detectFillers` service the MCP
+ * `detectFillers` tool uses, so the "Clean up speech" UI does not depend on
+ * MCP. Read-only: it computes ranges (timeline seconds) but applies nothing —
+ * the client composes `removeRanges`/`moveItem` batches from the returned hits.
+ */
+projectsRoute.post("/:id/detect-fillers", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
+  let body: { startSeconds?: number; endSeconds?: number } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+  const assets = await listAssets(id);
+  const hits = detectFillers(row.project, assets, {
+    start: typeof body.startSeconds === "number" ? body.startSeconds : undefined,
+    end: typeof body.endSeconds === "number" ? body.endSeconds : undefined,
+  });
+  const fillers = hits.filter((h) => h.kind === "filler").length;
+  const silences = hits.filter((h) => h.kind === "silence").length;
+  return c.json({ count: hits.length, fillers, silences, hits });
 });
