@@ -16,6 +16,7 @@ import { chatRoute } from "./chat/routes.js";
 import { articleRoute } from "./routes/article.js";
 import { thumbnailsRoute } from "./routes/thumbnails.js";
 import { trendsRoute } from "./routes/trends.js";
+import { reviewRoute, sharesRoute } from "./routes/review.js";
 import { loadOptionalToolModules } from "./mcp/tools.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 
@@ -61,6 +62,8 @@ app.route("/api", chatRoute); // Wave 7: in-app chat + settings
 app.route("/api", articleRoute); // Wave 8G: LinkedIn article writer
 app.route("/api", thumbnailsRoute); // Wave 8H: thumbnail studio
 app.route("/api", trendsRoute); // Wave 9I: trending presets + scout
+app.route("/api", reviewRoute); // Wave 13V: public review links + comments
+app.route("/api/projects", sharesRoute); // Wave 13V: share management
 
 async function main(): Promise<void> {
   ensureDataDirs();

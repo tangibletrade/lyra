@@ -17,6 +17,7 @@ import {
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
 import { detectFillers } from "../ai/fillers.js";
+import { reframeProject } from "../ai/reframe.js";
 import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
 import {
   pushUndoSnapshot,
@@ -34,6 +35,7 @@ import {
   CheckpointError,
 } from "../services/checkpoints.js";
 import { deleteProjectThumbnails } from "../services/thumbnails.js";
+import { deleteProjectReviews } from "../services/reviews.js";
 import { broadcast } from "../ws.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { nanoid } from "nanoid";
@@ -159,6 +161,7 @@ projectsRoute.delete("/:id", async (c) => {
   clearHistory(id);
   await deleteProjectCheckpoints(id).catch(() => {});
   await deleteProjectThumbnails(id).catch(() => {});
+  await deleteProjectReviews(id).catch(() => {});
   // Also remove the project's on-disk media (originals/proxies/thumbs/etc.)
   // so deleting a project doesn't leak files under data/media/<projectId>/.
   await rm(resolve(MEDIA_DIR, id), { recursive: true, force: true }).catch(
@@ -396,4 +399,68 @@ projectsRoute.post("/:id/detect-fillers", async (c) => {
   const fillers = hits.filter((h) => h.kind === "filler").length;
   const silences = hits.filter((h) => h.kind === "silence").length;
   return c.json({ count: hits.length, fillers, silences, hits });
+});
+
+/* -------------------------------- reframe --------------------------------- */
+
+/**
+ * Auto-reframe (Wave 13R): retarget the placed video items onto the target
+ * canvas (typically after a resizeCanvas to a new aspect), keeping the subject
+ * in frame via per-item transform keyframes. Non-destructive: a "Before
+ * auto-reframe" checkpoint is created before the ops land. Same service the
+ * MCP `autoReframe` tool uses. Body: {targetWidth, targetHeight, itemIds?}.
+ */
+projectsRoute.post("/:id/reframe", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
+  let body: {
+    targetWidth?: number;
+    targetHeight?: number;
+    itemIds?: string[];
+    forceFallback?: boolean;
+  } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+  const targetWidth = Number(body.targetWidth ?? row.project.width);
+  const targetHeight = Number(body.targetHeight ?? row.project.height);
+  if (
+    !Number.isFinite(targetWidth) ||
+    !Number.isFinite(targetHeight) ||
+    targetWidth <= 0 ||
+    targetHeight <= 0
+  ) {
+    return c.json(
+      { error: { code: "INVALID_ARGS", message: "targetWidth/targetHeight must be positive" } },
+      400,
+    );
+  }
+  try {
+    const result = await reframeProject(id, {
+      targetWidth,
+      targetHeight,
+      itemIds: Array.isArray(body.itemIds) ? body.itemIds : undefined,
+      forceFallback: body.forceFallback === true,
+      source: { kind: "ui", label: "auto-reframe" },
+    });
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof ApplyOpsError) {
+      return c.json({ error: { code: err.code, message: err.message } }, err.httpStatus as 400);
+    }
+    return c.json(
+      {
+        error: {
+          code: "REFRAME_FAILED",
+          message: err instanceof Error ? err.message : "reframe failed",
+        },
+      },
+      500,
+    );
+  }
 });

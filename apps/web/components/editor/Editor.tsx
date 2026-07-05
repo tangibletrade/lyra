@@ -21,6 +21,8 @@ import { Splitter } from "./Splitter";
 import { CommandPalette } from "./CommandPalette";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { OnboardingHints } from "./OnboardingHints";
+import { CommentsDrawer } from "../review/CommentsDrawer";
+import { RulerCommentMarkers } from "../review/RulerCommentMarkers";
 
 export function Editor({
   projectId,
@@ -38,13 +40,29 @@ export function Editor({
   const applyRemoteProject = useEditorStore((s) => s.applyRemoteProject);
   const applyAssetUpdate = useEditorStore((s) => s.applyAssetUpdate);
   const setWsStatus = useEditorStore((s) => s.setWsStatus);
+  const upsertReviewComment = useEditorStore((s) => s.upsertReviewComment);
+  const loadReviewComments = useEditorStore((s) => s.loadReviewComments);
+
+  // Wave 13V: review-comments drawer open state (toggled from the TopBar via a
+  // window event, matching the export/shortcuts pattern) + timeline wrapper ref
+  // for the ruler-marker overlay's DOM measurement.
+  const [commentsOpen, setCommentsOpen] = React.useState(false);
+  const timelineWrapRef = React.useRef<HTMLDivElement>(null);
 
   // Seed the store once on mount.
   React.useEffect(() => {
     init(projectId, initialProject, initialVersion, initialAssets);
+    void loadReviewComments();
     return () => reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
+
+  // Toggle the comments drawer from the TopBar.
+  React.useEffect(() => {
+    const onToggle = () => setCommentsOpen((v) => !v);
+    window.addEventListener("lyra:toggle-comments", onToggle);
+    return () => window.removeEventListener("lyra:toggle-comments", onToggle);
+  }, []);
 
   // WebSocket lifecycle.
   React.useEffect(() => {
@@ -54,6 +72,12 @@ export function Editor({
       onAssetUpdate: ({ asset }) => {
         applyAssetUpdate(asset);
         if (asset.status === "ready") toast.success(`${asset.filename} ready`);
+      },
+      onReviewComment: ({ comment, updated }) => {
+        upsertReviewComment(comment);
+        if (!updated) {
+          toast.message(`New comment from ${comment.author || "a reviewer"}`);
+        }
       },
       onStatus: (s) => setWsStatus(s),
     });
@@ -103,8 +127,13 @@ export function Editor({
             onCommit={commit}
             onReset={() => resetDim("timeline")}
           />
-          <div className="lyra-settle lyra-settle-4 flex min-h-0 flex-col">
+          <div
+            ref={timelineWrapRef}
+            className="lyra-settle lyra-settle-4 relative flex min-h-0 flex-col"
+          >
             <Timeline height={layout.timeline} />
+            {/* Review-comment dots on the ruler (measures Timeline's DOM). */}
+            <RulerCommentMarkers timelineRef={timelineWrapRef} />
           </div>
         </div>
         <Splitter
@@ -120,6 +149,7 @@ export function Editor({
         </div>
         {railDrawer === "presets" && <PresetBrowser />}
         {railDrawer === "voiceover" && <VoiceOverDrawer />}
+        <CommentsDrawer open={commentsOpen} onClose={() => setCommentsOpen(false)} />
         <RightRail />
         <ChatDrawer />
       </div>

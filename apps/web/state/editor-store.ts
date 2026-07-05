@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { findItem, type Project } from "@lyra/timeline";
-import { engine, type EngineAsset } from "@/lib/engine-client";
+import { engine, type EngineAsset, type ReviewComment } from "@/lib/engine-client";
 import type { PresenceOp, PresenceSource, WsStatus } from "@/lib/engine-ws";
 
 /**
@@ -31,6 +31,11 @@ interface EditorState {
   agentOps: PresenceOp[];
   agentItemIds: string[];
   agentFeed: AgentFeedRow[];
+
+  // Wave 13V: review comments (from share links) — drawer + ruler markers.
+  reviewComments: ReviewComment[];
+  loadReviewComments: () => Promise<void>;
+  upsertReviewComment: (comment: ReviewComment) => void;
 
   // right-rail UI
   railDrawer: RailDrawer;
@@ -116,8 +121,35 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   agentOps: [],
   agentItemIds: [],
   agentFeed: [],
+  reviewComments: [],
   railDrawer: null,
   leftTab: null,
+
+  loadReviewComments: async () => {
+    const { projectId } = get();
+    if (!projectId) return;
+    try {
+      const res = await engine.reviewComments(projectId);
+      set({ reviewComments: res.comments });
+    } catch {
+      /* engine offline / no comments yet — leave as-is */
+    }
+  },
+
+  upsertReviewComment: (comment) =>
+    set((s) => {
+      const idx = s.reviewComments.findIndex((c) => c.id === comment.id);
+      if (idx === -1) {
+        return {
+          reviewComments: [...s.reviewComments, comment].sort(
+            (a, b) => a.t - b.t,
+          ),
+        };
+      }
+      const next = s.reviewComments.slice();
+      next[idx] = comment;
+      return { reviewComments: next };
+    }),
 
   setRailDrawer: (railDrawer) => set({ railDrawer }),
   requestLeftTab: (leftTab) => set({ leftTab, railDrawer: null }),
@@ -136,6 +168,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       agentOps: [],
       agentItemIds: [],
       agentFeed: [],
+      reviewComments: [],
     }),
 
   reset: () =>
@@ -151,6 +184,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       agentOps: [],
       agentItemIds: [],
       agentFeed: [],
+      reviewComments: [],
     }),
 
   applyRemoteProject: (version, project, meta) => {

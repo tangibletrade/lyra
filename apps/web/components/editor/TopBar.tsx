@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare } from "lucide-react";
 import { toast } from "sonner";
 import {
   STYLE_PRESETS,
@@ -18,6 +18,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { ExportDialog } from "./ExportDialog";
 import { HistoryDrawer, useCheckpointShortcut } from "./HistoryDrawer";
 import { ArticleDrawer } from "./ArticleDrawer";
+import { ShareDialog } from "../review/ShareDialog";
 import { useChatStore } from "../chat/chat-store";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +48,9 @@ export function TopBar() {
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [articleOpen, setArticleOpen] = React.useState(false);
+  const [shareOpen, setShareOpen] = React.useState(false);
+  const reviewComments = useEditorStore((s) => s.reviewComments);
+  const openComments = reviewComments.filter((c) => !c.resolved).length;
   const [now, setNow] = React.useState(0);
 
   // Ctrl+S / Cmd+S → save a manual checkpoint ("Saved ✓" toast).
@@ -198,6 +202,27 @@ export function TopBar() {
             </Button>
           </Link>
         )}
+        <Tooltip label="Review comments">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent("lyra:toggle-comments"))
+            }
+            aria-label="Review comments"
+            className="relative"
+          >
+            <MessagesSquare className="h-4 w-4" />
+            {openComments > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 font-mono text-[9px] font-semibold tabular-nums text-accent-ink">
+                {openComments}
+              </span>
+            )}
+          </Button>
+        </Tooltip>
+        <Button variant="ghost" size="sm" onClick={() => setShareOpen(true)} title="Create a review link">
+          <Share2 className="h-3.5 w-3.5" /> Share
+        </Button>
         <Button variant="ghost" size="sm" onClick={() => setConnectOpen(true)}>
           <Plug className="h-3.5 w-3.5" /> Connect Claude
         </Button>
@@ -209,6 +234,7 @@ export function TopBar() {
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
       <HistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <ArticleDrawer open={articleOpen} onClose={() => setArticleOpen(false)} />
+      <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} />
       <ConnectClaudeDialog
         open={connectOpen}
         onClose={() => setConnectOpen(false)}

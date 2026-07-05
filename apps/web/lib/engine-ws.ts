@@ -1,6 +1,6 @@
 import type { Project } from "@lyra/timeline";
 import { engineWsUrl } from "./config";
-import type { EngineAsset } from "./engine-client";
+import type { EngineAsset, ReviewComment } from "./engine-client";
 
 /**
  * Reconnecting WebSocket client for the engine. Delivers server → client
@@ -36,6 +36,8 @@ export interface WsHandlers {
     progress: number;
     outputUrl?: string;
   }) => void;
+  /** Wave 13V: a new/updated review comment arrived on this project. */
+  onReviewComment?: (msg: { comment: ReviewComment; updated: boolean }) => void;
   onStatus?: (status: WsStatus) => void;
 }
 
@@ -99,6 +101,18 @@ export class EngineWs {
             status: msg.status as string,
             progress: msg.progress as number,
             outputUrl: msg.outputUrl as string | undefined,
+          });
+          break;
+        case "review:comment":
+          this.handlers.onReviewComment?.({
+            comment: msg.comment as ReviewComment,
+            updated: false,
+          });
+          break;
+        case "review:comment-update":
+          this.handlers.onReviewComment?.({
+            comment: msg.comment as ReviewComment,
+            updated: true,
           });
           break;
         case "presets:update":

@@ -129,6 +129,77 @@ export interface DetectFillersResponse {
   hits: FillerHit[];
 }
 
+/** One reframed video item's result from POST /:id/reframe. */
+export interface ReframeItemResult {
+  itemId: string;
+  assetId: string;
+  scale: number;
+  detector: string;
+  frameCount: number;
+  detectedCount: number;
+  xKeyframeCount: number;
+  yKeyframeCount: number;
+  panY: boolean;
+  xTrend: { first: number; last: number };
+}
+
+export interface ReframeResponse {
+  version: number;
+  checkpointId: string | null;
+  targetWidth: number;
+  targetHeight: number;
+  results: ReframeItemResult[];
+  skipped: Array<{ itemId: string; reason: string }>;
+}
+
+/* ----------------------------- review links (13V) ------------------------- */
+
+export interface ReviewShare {
+  token: string;
+  projectId: string;
+  version: number;
+  allowComments: boolean;
+  status: "active" | "revoked";
+  createdAt: number;
+  expiresAt: number | null;
+  live: boolean;
+  /** Present on list responses. */
+  commentCount?: number;
+  unresolvedCount?: number;
+}
+
+export interface ReviewComment {
+  id: string;
+  projectId: string;
+  shareToken: string;
+  author: string;
+  /** Timestamp in seconds. */
+  t: number;
+  body: string;
+  resolved: boolean;
+  createdAt: number;
+}
+
+export interface ReviewExportStatus {
+  status: "queued" | "rendering" | "done" | "error" | "none";
+  progress: number;
+  outputUrl?: string;
+  error?: string;
+}
+
+export interface ReviewMeta {
+  token: string;
+  projectName: string;
+  width?: number;
+  height?: number;
+  fps: number;
+  allowComments: boolean;
+  createdAt: number;
+  expiresAt: number | null;
+  export: ReviewExportStatus;
+  comments: ReviewComment[];
+}
+
 export class EngineError extends Error {
   status: number;
   code?: string;
@@ -278,6 +349,25 @@ export const engine = {
       { method: "POST", body: JSON.stringify(body) },
     ),
 
+  /**
+   * Wave 13R: auto-reframe video items onto a target canvas with subject
+   * tracking. Non-destructive (checkpoints "Before auto-reframe"). Pass the
+   * target dims (usually right after a resizeCanvas) and optional itemIds.
+   */
+  reframe: (
+    id: string,
+    body: {
+      targetWidth?: number;
+      targetHeight?: number;
+      itemIds?: string[];
+      forceFallback?: boolean;
+    } = {},
+  ) =>
+    req<ReframeResponse>(`/api/projects/${encodeURIComponent(id)}/reframe`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
   uploadAssets: (id: string, files: File[]) => {
     const form = new FormData();
     for (const f of files) form.append("file", f);
@@ -361,6 +451,58 @@ export const engine = {
       outputUrl?: string;
       error?: string;
     }>(`/api/exports/${encodeURIComponent(jobId)}`),
+
+  /* -------------------------- review links (13V) ------------------------- */
+
+  /** Create a share link (reuses a fresh export or triggers one). */
+  createShare: (
+    id: string,
+    body: { allowComments?: boolean; expiresInMs?: number | null } = {},
+  ) =>
+    req<{ share: ReviewShare; triggeredExport: boolean }>(
+      `/api/projects/${encodeURIComponent(id)}/shares`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  /** List a project's share links with comment counts. */
+  listShares: (id: string) =>
+    req<{ shares: ReviewShare[] }>(
+      `/api/projects/${encodeURIComponent(id)}/shares`,
+    ),
+
+  /** Revoke a share link (public GET then 404s). */
+  revokeShare: (id: string, token: string) =>
+    req<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(id)}/shares/${encodeURIComponent(token)}`,
+      { method: "DELETE" },
+    ),
+
+  /** Every review comment across the project's shares (editor drawer/markers). */
+  reviewComments: (id: string) =>
+    req<{ comments: ReviewComment[] }>(
+      `/api/projects/${encodeURIComponent(id)}/review-comments`,
+    ),
+
+  /** Public review-link payload (video + comments + export status). */
+  getReview: (token: string) =>
+    req<ReviewMeta>(`/api/review/${encodeURIComponent(token)}`),
+
+  /** Public: add a comment at a timestamp. */
+  postReviewComment: (
+    token: string,
+    body: { author: string; t: number; body: string },
+  ) =>
+    req<{ comment: ReviewComment }>(
+      `/api/review/${encodeURIComponent(token)}/comments`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  /** Public: resolve/unresolve a comment. */
+  resolveReviewComment: (token: string, cid: string, resolved: boolean) =>
+    req<{ comment: ReviewComment }>(
+      `/api/review/${encodeURIComponent(token)}/comments/${encodeURIComponent(cid)}`,
+      { method: "PATCH", body: JSON.stringify({ resolved }) },
+    ),
 
   /* ------------------------------ thumbnails ----------------------------- */
 
