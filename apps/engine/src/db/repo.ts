@@ -49,6 +49,17 @@ export interface AssetMeta {
   tags?: string[];
   /** Wave 3b: ffmpeg scene-cut timestamps (seconds). */
   sceneCuts?: number[];
+  /**
+   * Wave 12B: beat/onset analysis for audio & music assets.
+   * `bpm` tempo, `offset` phase (s) of the first grid beat, `beats` the
+   * phase-aligned grid, `onsets` the raw detected transients (all seconds).
+   */
+  beats?: {
+    bpm: number;
+    offset: number;
+    beats: number[];
+    onsets: number[];
+  };
   /** Wave 3b: per-frame CLIP image embeddings [{t, embedding:number[512]}]. */
   clipFrames?: Array<{ t: number; embedding: number[] }>;
   /** Wave 3b: per-utterance MiniLM text embeddings for semantic search. */

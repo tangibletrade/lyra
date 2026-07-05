@@ -16,6 +16,7 @@ import { broadcast } from "../ws.js";
 import { toAssetJson } from "./asset-json.js";
 import { enqueueProcessing } from "./process.js";
 import { enqueueRemoveBackground } from "../ai/remove-bg.js";
+import { analyzeBeatsFile } from "../ai/beats.js";
 import { MEDIA_DIR } from "../paths.js";
 
 /**
@@ -197,6 +198,53 @@ assetsRoute.post("/:id/assets/:assetId/remove-background", async (c) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: { code: "REMOVE_BG_FAILED", message } }, 500);
+  }
+});
+
+/* ---------------------- beat analysis (backfill) ------------------------- */
+
+/** Map an asset's originalUrl (`/media/{p}/{a}/original.ext`) to a real path. */
+function originalPathForAsset(asset: AssetMeta): string | null {
+  const prefix = "/media/";
+  if (!asset.originalUrl.startsWith(prefix)) return null;
+  return resolve(MEDIA_DIR, asset.originalUrl.slice(prefix.length));
+}
+
+/**
+ * Wave 12B: on-demand beat/onset re-analysis for an audio or video asset.
+ * Runs synchronously (pure-Node DSP is fast) and persists `meta.beats`.
+ */
+assetsRoute.post("/:id/assets/:assetId/analyze-beats", async (c) => {
+  const projectId = c.req.param("id");
+  const assetId = c.req.param("assetId");
+  const asset = await getAsset(projectId, assetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  const hasAudio =
+    asset.kind === "audio" || (asset.kind === "video" && asset.hasAudio !== false);
+  if (!hasAudio) {
+    return c.json(
+      { error: { code: "UNSUPPORTED", message: "Beat analysis requires an audio or video-with-audio asset" } },
+      422,
+    );
+  }
+  const input = originalPathForAsset(asset);
+  if (!input) {
+    return c.json({ error: { code: "NO_SOURCE", message: "Asset has no resolvable original file" } }, 422);
+  }
+  try {
+    const result = await analyzeBeatsFile(input, asset.duration);
+    asset.beats = result ?? undefined;
+    asset.analysis = { ...(asset.analysis ?? {}), beats: result ? "done" : "skipped" };
+    await updateAsset(asset);
+    broadcast(projectId, {
+      type: "asset:update",
+      projectId,
+      asset: toAssetJson(asset),
+    });
+    return c.json({ asset: toAssetJson(asset), beats: result });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: { code: "BEATS_FAILED", message } }, 500);
   }
 });
 

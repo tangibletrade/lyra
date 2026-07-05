@@ -8,6 +8,7 @@ import { transcribeFile, type Transcript } from "./whisper.js";
 import { detectSceneCuts, pickFrameTimestamps } from "./scenes.js";
 import { analyzeFrames } from "./vision.js";
 import { embedTexts } from "./embeddings.js";
+import { analyzeBeatsFile } from "./beats.js";
 
 /**
  * Wave 3 analysis orchestrator. Enqueued (concurrency 1) after an asset reaches
@@ -96,6 +97,37 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     await push(asset).catch(() => {});
   } else {
     asset.analysis.transcription = "skipped";
+  }
+
+  /* ------------------------------ beat grid ------------------------------- */
+  // Wave 12B: onset/beat detection for anything with audio (music without
+  // speech still gets a grid — this is independent of transcription success).
+  const wantsBeats =
+    (asset.kind === "video" && asset.hasAudio !== false) ||
+    asset.kind === "audio";
+  if (wantsBeats) {
+    asset.analysis.beats = "pending";
+    await push(asset).catch(() => {});
+    const t0 = Date.now();
+    try {
+      const result = await analyzeBeatsFile(input, asset.duration);
+      if (result) {
+        asset.beats = result;
+        asset.analysis.beats = "done";
+        log(
+          `beats for ${assetId}: ${result.bpm} BPM, ${result.beats.length} beats, ${result.onsets.length} onsets in ${((Date.now() - t0) / 1000).toFixed(1)}s`,
+        );
+      } else {
+        asset.analysis.beats = "skipped";
+        log(`beats skipped for ${assetId}: silent/too short`);
+      }
+    } catch (err) {
+      asset.analysis.beats = "failed";
+      log(`beat detection failed for ${assetId}: ${msg(err)}`);
+    }
+    await push(asset).catch(() => {});
+  } else {
+    asset.analysis.beats = "skipped";
   }
 
   /* ---------------------------- scene detection --------------------------- */

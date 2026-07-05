@@ -24,6 +24,8 @@ interface EditorState {
   wsStatus: WsStatus;
   pending: number; // in-flight mutation count
   followClaude: boolean;
+  /** Wave 12B: when on, playhead/drag snapping includes audio beat grids. */
+  snapToBeats: boolean;
   lastAgentAt: number;
   agentSource: PresenceSource | null;
   agentOps: PresenceOp[];
@@ -58,6 +60,7 @@ interface EditorState {
   toggleSelect: (id: string, additive: boolean) => void;
   clearSelection: () => void;
   setFollowClaude: (enabled: boolean) => void;
+  setSnapToBeats: (enabled: boolean) => void;
   focusAgentFeedRow: (rowId: string) => void;
 
   // mutation
@@ -74,6 +77,7 @@ interface EditorState {
 export const MIN_ZOOM = 10;
 export const MAX_ZOOM = 200;
 const FOLLOW_KEY = "lyra.followClaude";
+const SNAP_BEATS_KEY = "lyra.snapToBeats";
 
 /** Right-rail drawers / left-panel focus targets driven by the icon rail. */
 export type RailDrawer = "presets" | "voiceover" | null;
@@ -90,6 +94,11 @@ function initialFollowClaude(): boolean {
   return window.localStorage.getItem(FOLLOW_KEY) !== "0";
 }
 
+function initialSnapToBeats(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(SNAP_BEATS_KEY) === "1";
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   projectId: null,
   project: null,
@@ -101,6 +110,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   wsStatus: "connecting",
   pending: 0,
   followClaude: initialFollowClaude(),
+  snapToBeats: initialSnapToBeats(),
   lastAgentAt: 0,
   agentSource: null,
   agentOps: [],
@@ -207,6 +217,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       window.localStorage.setItem(FOLLOW_KEY, enabled ? "1" : "0");
     }
     set({ followClaude: enabled });
+  },
+
+  setSnapToBeats: (enabled) => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(SNAP_BEATS_KEY, enabled ? "1" : "0");
+    }
+    set({ snapToBeats: enabled });
   },
 
   focusAgentFeedRow: (rowId) => {

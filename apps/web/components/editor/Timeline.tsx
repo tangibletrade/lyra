@@ -24,6 +24,7 @@ import {
   ClipboardPaste,
   Gauge,
   Delete,
+  Magnet,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore, MIN_ZOOM, MAX_ZOOM } from "@/state/editor-store";
@@ -82,6 +83,9 @@ export function Timeline({ height = 320 }: { height?: number }) {
   const runOps = useEditorStore((s) => s.runOps);
   const patchLocal = useEditorStore((s) => s.patchLocal);
   const followClaude = useEditorStore((s) => s.followClaude);
+  const snapToBeats = useEditorStore((s) => s.snapToBeats);
+  const setSnapToBeats = useEditorStore((s) => s.setSnapToBeats);
+  const storeAssets = useEditorStore((s) => s.assets);
   const lastAgentAt = useEditorStore((s) => s.lastAgentAt);
   const agentItemIds = useEditorStore((s) => s.agentItemIds);
   const agentFeed = useEditorStore((s) => s.agentFeed);
@@ -161,6 +165,28 @@ export function Timeline({ height = 320 }: { height?: number }) {
     }
   }, [agentItemIds, followClaude, lastAgentAt, project, zoom]);
 
+  // Wave 12B: beat snap targets — timeline-time beats of every placed audio
+  // item whose asset carries a `beats` grid. A source beat `b` maps to
+  // `b - item.trimStart + item.start`, kept only within the item's span.
+  const beatTargets = React.useMemo(() => {
+    if (!snapToBeats || !project) return [] as number[];
+    const out: number[] = [];
+    for (const t of project.tracks) {
+      for (const i of t.items) {
+        if (i.type !== "audio" || !("assetId" in i)) continue;
+        const asset = findAsset(storeAssets, (i as { assetId: string }).assetId);
+        const grid = asset?.beats?.beats;
+        if (!grid || grid.length === 0) continue;
+        const trimStart = (i as { trimStart?: number }).trimStart ?? 0;
+        for (const b of grid) {
+          const tl = b - trimStart + i.start;
+          if (tl >= i.start - 1e-6 && tl <= i.end + 1e-6) out.push(tl);
+        }
+      }
+    }
+    return out;
+  }, [snapToBeats, project, storeAssets]);
+
   // All snap targets (clip edges + playhead) for the currently-dragged item.
   // Playhead is read lazily so Timeline doesn't subscribe to playhead ticks.
   const snapTargets = React.useCallback(
@@ -173,9 +199,11 @@ export function Timeline({ height = 320 }: { height?: number }) {
           pts.push(i.start, i.end);
         }
       }
+      // Beat grid targets (Wave 12B, only when "Snap to beats" is on).
+      for (const b of beatTargets) pts.push(b);
       return pts;
     },
-    [project],
+    [project, beatTargets],
   );
 
   const snap = React.useCallback(
@@ -675,6 +703,31 @@ export function Timeline({ height = 320 }: { height?: number }) {
           </Button>
         </Tooltip>
         <div className="ml-auto flex items-center gap-1">
+          <Tooltip
+            label={snapToBeats ? "Snap to beats: on" : "Snap to beats: off"}
+            hint="View"
+          >
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setSnapToBeats(!snapToBeats)}
+              aria-label="Toggle snap to beats"
+              aria-pressed={snapToBeats}
+              className={snapToBeats ? "text-accent" : undefined}
+            >
+              {/* Magnet-with-note: magnet glyph + a tiny beat note badge. */}
+              <span className="relative inline-flex">
+                <Magnet className="h-3.5 w-3.5" />
+                <span
+                  aria-hidden
+                  className={`absolute -right-1 -top-1 h-[5px] w-[5px] rounded-full ${
+                    snapToBeats ? "bg-accent" : "bg-ink-2"
+                  }`}
+                />
+              </span>
+            </Button>
+          </Tooltip>
+          <div className="mx-1 h-4 w-px bg-line-0" />
           <Tooltip label="Zoom out" hint="−">
             <Button size="icon" variant="ghost" onClick={() => setZoom(zoom * 0.85)} aria-label="Zoom out">
               <ZoomOut className="h-3.5 w-3.5" />
@@ -1408,6 +1461,27 @@ function ClipView({
       ? absoluteUrl(asset.waveformUrl)
       : undefined;
 
+  // Wave 12B beat ticks: asset beat grid → item-local pixel positions, only
+  // within the visible trimmed window. Density capped (skip ticks closer than
+  // ~5px) so zoomed-out clips stay hairline-clean, never a solid block.
+  const beatTickXs = React.useMemo(() => {
+    if (item.type !== "audio") return [] as number[];
+    const grid = asset?.beats?.beats;
+    if (!grid || grid.length === 0) return [] as number[];
+    const minGapPx = 5;
+    const xs: number[] = [];
+    let lastX = -Infinity;
+    for (const b of grid) {
+      if (b < trimStart - 1e-6 || b > trimEnd + 1e-6) continue;
+      const x = (b - trimStart) * zoom;
+      if (x < 0 || x > dispWidth) continue;
+      if (x - lastX < minGapPx) continue;
+      xs.push(x);
+      lastX = x;
+    }
+    return xs;
+  }, [item.type, asset?.beats, trimStart, trimEnd, zoom, dispWidth]);
+
   // Unique keyframe times (item-local seconds) for the diamond markers.
   const kfTimes = React.useMemo(() => {
     if (item.keyframes.length === 0) return [] as number[];
@@ -1461,6 +1535,20 @@ function ClipView({
           trimEnd={trimEnd}
           assetDuration={asset?.duration}
         />
+      )}
+
+      {/* Beat ticks (Wave 12B): subtle hairlines at the asset's beat grid,
+          mapped to item-local pixels. Capped density when zoomed out. */}
+      {item.type === "audio" && beatTickXs.length > 0 && (
+        <div className="pointer-events-none absolute inset-y-0 left-0 right-0">
+          {beatTickXs.map((x, idx) => (
+            <div
+              key={idx}
+              className="absolute top-0 bottom-0 w-px"
+              style={{ left: x, background: "var(--accent-dim)", opacity: 0.7 }}
+            />
+          ))}
+        </div>
       )}
 
       {/* Trim handles */}

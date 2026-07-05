@@ -292,6 +292,17 @@ export const BINDINGS: Binding[] = [
       setZoom(Math.max(MIN_ZOOM, zoom * 0.83));
     },
   },
+  {
+    id: "snapToBeats",
+    group: "View",
+    label: "Snap to beats",
+    keys: ["B"],
+    combos: [{ key: "b" }],
+    run: () => {
+      const { snapToBeats, setSnapToBeats } = useEditorStore.getState();
+      setSnapToBeats(!snapToBeats);
+    },
+  },
 ];
 
 /** Find the first binding whose combo matches the event. */

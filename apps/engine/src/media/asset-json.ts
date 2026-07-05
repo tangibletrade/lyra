@@ -24,6 +24,8 @@ export interface AssetJson {
   transcript?: unknown;
   tags?: string[];
   sceneCuts?: number[];
+  /** Wave 12B: beat grid + onsets for audio/music assets. */
+  beats?: { bpm: number; offset: number; beats: number[]; onsets: number[] };
   language?: string;
   analysis?: Record<string, string>;
   /** Short summary of the transcript (first ~200 chars) for quick scanning. */
@@ -63,6 +65,7 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     transcript: a.transcript,
     tags: a.tags,
     sceneCuts: a.sceneCuts,
+    beats: a.beats,
     language: a.language,
     analysis: a.analysis,
     transcriptSummary: transcriptSummary(a.transcript),

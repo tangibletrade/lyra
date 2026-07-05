@@ -288,6 +288,24 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-thumbnails.ts not present — fine.
   }
+
+  // Wave 12B (Agent 12B): beat-sync tools (analyzeBeats, cutToBeats). Same flat
+  // register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-beats.js")) as {
+      registerBeatTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerBeatTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerBeatTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-beats.ts not present — fine.
+  }
 }
 
 /**
