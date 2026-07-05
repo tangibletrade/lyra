@@ -43,6 +43,7 @@ function maskKey(key?: string): string | undefined {
 chatRoute.get("/settings/chat", async (c) => {
   const s = await getChatSettings();
   return c.json({
+    provider: s.provider,
     hasApiKey: Boolean(s.apiKey),
     apiKeyMasked: maskKey(s.apiKey),
     // Whether a key is available at all (env counts, but is never revealed).
@@ -50,6 +51,11 @@ chatRoute.get("/settings/chat", async (c) => {
     model: s.model ?? DEFAULT_MODEL,
     defaultModel: DEFAULT_MODEL,
     budgetModel: BUDGET_MODEL,
+    hasOpenaiKey: Boolean(s.openaiApiKey),
+    openaiKeyMasked: maskKey(s.openaiApiKey),
+    hasEnvOpenaiKey: Boolean(process.env.OPENAI_API_KEY),
+    openaiBaseUrl: s.openaiBaseUrl,
+    openaiModel: s.openaiModel,
     ollamaBaseUrl: s.ollamaBaseUrl,
     ollamaModel: s.ollamaModel,
     configured: await isConfigured(),
@@ -58,8 +64,12 @@ chatRoute.get("/settings/chat", async (c) => {
 
 chatRoute.post("/settings/chat", async (c) => {
   let body: {
+    provider?: "anthropic" | "openai" | "ollama";
     apiKey?: string;
     model?: string;
+    openaiApiKey?: string;
+    openaiBaseUrl?: string;
+    openaiModel?: string;
     ollamaBaseUrl?: string;
     ollamaModel?: string;
   } = {};
@@ -68,12 +78,33 @@ chatRoute.post("/settings/chat", async (c) => {
   } catch {
     return c.json({ error: { code: "INVALID_ARGS", message: "Body must be JSON" } }, 400);
   }
+  if (
+    "provider" in body &&
+    body.provider !== undefined &&
+    body.provider !== ("" as string) &&
+    !["anthropic", "openai", "ollama"].includes(body.provider)
+  ) {
+    return c.json(
+      {
+        error: {
+          code: "INVALID_ARGS",
+          message: "provider must be anthropic | openai | ollama (or empty for auto)",
+        },
+      },
+      400,
+    );
+  }
   const next = await updateChatSettings(body);
   return c.json({
     ok: true,
+    provider: next.provider,
     hasApiKey: Boolean(next.apiKey),
     apiKeyMasked: maskKey(next.apiKey),
     model: next.model ?? DEFAULT_MODEL,
+    hasOpenaiKey: Boolean(next.openaiApiKey),
+    openaiKeyMasked: maskKey(next.openaiApiKey),
+    openaiBaseUrl: next.openaiBaseUrl,
+    openaiModel: next.openaiModel,
     ollamaBaseUrl: next.ollamaBaseUrl,
     ollamaModel: next.ollamaModel,
     configured: await isConfigured(),

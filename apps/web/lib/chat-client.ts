@@ -6,13 +6,21 @@ import { ENGINE_URL } from "./config";
  * and the SSE agent-loop stream reader.
  */
 
+export type ChatProvider = "anthropic" | "openai" | "ollama";
+
 export interface ChatSettingsResponse {
+  provider?: ChatProvider;
   hasApiKey: boolean;
   apiKeyMasked?: string;
   hasEnvKey?: boolean;
   model: string;
   defaultModel?: string;
   budgetModel?: string;
+  hasOpenaiKey?: boolean;
+  openaiKeyMasked?: string;
+  hasEnvOpenaiKey?: boolean;
+  openaiBaseUrl?: string;
+  openaiModel?: string;
   ollamaBaseUrl?: string;
   ollamaModel?: string;
   configured: boolean;
@@ -102,8 +110,12 @@ export const chatApi = {
     ),
 
   saveSettings: (body: {
+    provider?: ChatProvider | "";
     apiKey?: string;
     model?: string;
+    openaiApiKey?: string;
+    openaiBaseUrl?: string;
+    openaiModel?: string;
     ollamaBaseUrl?: string;
     ollamaModel?: string;
   }) =>

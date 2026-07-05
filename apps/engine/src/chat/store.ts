@@ -10,8 +10,13 @@ import { getClient } from "../db/client.js";
 /* ------------------------------- settings --------------------------------- */
 
 export interface ChatSettings {
+  /** Preferred backend; unset = auto (anthropic → openai → ollama). */
+  provider?: "anthropic" | "openai" | "ollama";
   apiKey?: string;
   model?: string;
+  openaiApiKey?: string;
+  openaiBaseUrl?: string;
+  openaiModel?: string;
   ollamaBaseUrl?: string;
   ollamaModel?: string;
 }
@@ -40,11 +45,20 @@ export async function updateChatSettings(
   const current = await getChatSettings();
   const next: ChatSettings = { ...current };
   // Only overwrite fields explicitly present in the patch; empty string clears.
-  for (const k of ["apiKey", "model", "ollamaBaseUrl", "ollamaModel"] as const) {
+  for (const k of [
+    "provider",
+    "apiKey",
+    "model",
+    "openaiApiKey",
+    "openaiBaseUrl",
+    "openaiModel",
+    "ollamaBaseUrl",
+    "ollamaModel",
+  ] as const) {
     if (k in patch) {
       const v = patch[k];
       if (v === undefined || v === "") delete next[k];
-      else next[k] = v;
+      else (next as Record<string, string>)[k] = v;
     }
   }
   const db = getClient();

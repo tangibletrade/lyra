@@ -21,8 +21,12 @@ export function ChatSettingsDialog({
   onSaved?: (s: ChatSettingsResponse) => void;
 }) {
   const [settings, setSettings] = React.useState<ChatSettingsResponse | null>(null);
+  const [provider, setProvider] = React.useState("");
   const [apiKey, setApiKey] = React.useState("");
   const [model, setModel] = React.useState("");
+  const [openaiKey, setOpenaiKey] = React.useState("");
+  const [openaiUrl, setOpenaiUrl] = React.useState("");
+  const [openaiModel, setOpenaiModel] = React.useState("");
   const [ollamaUrl, setOllamaUrl] = React.useState("");
   const [ollamaModel, setOllamaModel] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -41,10 +45,14 @@ export function ChatSettingsDialog({
       .getSettings()
       .then((s) => {
         setSettings(s);
+        setProvider(s.provider ?? "");
         setModel(s.model ?? "");
+        setOpenaiUrl(s.openaiBaseUrl ?? "");
+        setOpenaiModel(s.openaiModel ?? "");
         setOllamaUrl(s.ollamaBaseUrl ?? "");
         setOllamaModel(s.ollamaModel ?? "");
         setApiKey("");
+        setOpenaiKey("");
       })
       .catch(() => {});
     trendsApi
@@ -68,13 +76,17 @@ export function ChatSettingsDialog({
   const save = async () => {
     setSaving(true);
     try {
-      const body: Record<string, string> = { model };
+      const body: Record<string, string> = { model, provider };
       if (apiKey.trim()) body.apiKey = apiKey.trim();
+      if (openaiKey.trim()) body.openaiApiKey = openaiKey.trim();
+      body.openaiBaseUrl = openaiUrl.trim();
+      body.openaiModel = openaiModel.trim();
       body.ollamaBaseUrl = ollamaUrl.trim();
       body.ollamaModel = ollamaModel.trim();
       const res = await chatApi.saveSettings(body);
       setSettings(res);
       setApiKey("");
+      setOpenaiKey("");
       // Persist trend-scout settings too (best-effort; don't block chat save).
       const days = Number(trendInterval);
       await trendsApi
@@ -110,36 +122,102 @@ export function ChatSettingsDialog({
     <Dialog open={open} onClose={onClose} title="Chat settings" className="max-w-lg">
       <div className="flex flex-col gap-4">
         <p className="text-xs leading-relaxed text-ink-1">
-          Bring your own key. The key is stored locally on this self-hosted
-          engine and is never sent anywhere but Anthropic. Leave the field blank
-          to keep the existing key.
+          Bring your own key — Anthropic, OpenAI, any OpenAI-compatible provider
+          (Groq, OpenRouter, Together, DeepSeek, LM Studio, vLLM…), or a local
+          Ollama. Keys are stored locally on this self-hosted engine and only
+          sent to the provider you configure. Leave a key field blank to keep
+          the existing key.
         </p>
 
-        <Field label="Anthropic API key" hint={keyStatus}>
-          <input
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="sk-ant-…"
+        <Field label="Provider" hint="Auto picks the first configured backend">
+          <select
+            value={provider}
+            onChange={(e) => setProvider(e.target.value)}
             className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
-          />
+          >
+            <option value="">Auto (Anthropic → OpenAI → Ollama)</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="openai">OpenAI / compatible</option>
+            <option value="ollama">Ollama (local)</option>
+          </select>
         </Field>
 
-        <Field
-          label="Model"
-          hint={`Default ${settings?.defaultModel ?? "claude-sonnet-5"} · budget ${settings?.budgetModel ?? "claude-haiku-4-5"}`}
-        >
-          <input
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder={settings?.defaultModel ?? "claude-sonnet-5"}
-            className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
-          />
-        </Field>
-
-        <details className="rounded-card border border-line-0 bg-bg-2 p-2">
+        <details className="rounded-card border border-line-0 bg-bg-2 p-2" open={!provider || provider === "anthropic"}>
           <summary className="cursor-pointer text-xs font-medium text-ink-1">
-            Ollama fallback (optional)
+            Anthropic
+          </summary>
+          <div className="mt-2 flex flex-col gap-3">
+            <Field label="Anthropic API key" hint={keyStatus}>
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="sk-ant-…"
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
+              />
+            </Field>
+            <Field
+              label="Model"
+              hint={`Default ${settings?.defaultModel ?? "claude-sonnet-5"} · budget ${settings?.budgetModel ?? "claude-haiku-4-5"}`}
+            >
+              <input
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder={settings?.defaultModel ?? "claude-sonnet-5"}
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
+              />
+            </Field>
+          </div>
+        </details>
+
+        <details className="rounded-card border border-line-0 bg-bg-2 p-2" open={provider === "openai"}>
+          <summary className="cursor-pointer text-xs font-medium text-ink-1">
+            OpenAI / compatible
+          </summary>
+          <div className="mt-2 flex flex-col gap-3">
+            <Field
+              label="API key"
+              hint={
+                settings?.hasOpenaiKey
+                  ? `Stored: ${settings.openaiKeyMasked}`
+                  : settings?.hasEnvOpenaiKey
+                    ? "Using OPENAI_API_KEY (env)"
+                    : "Optional for keyless local servers"
+              }
+            >
+              <input
+                type="password"
+                value={openaiKey}
+                onChange={(e) => setOpenaiKey(e.target.value)}
+                placeholder="sk-…"
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
+              />
+            </Field>
+            <Field
+              label="Base URL"
+              hint="blank = api.openai.com; set for Groq/OpenRouter/LM Studio…"
+            >
+              <input
+                value={openaiUrl}
+                onChange={(e) => setOpenaiUrl(e.target.value)}
+                placeholder="https://api.openai.com/v1"
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
+              />
+            </Field>
+            <Field label="Model" hint="must support tool calling">
+              <input
+                value={openaiModel}
+                onChange={(e) => setOpenaiModel(e.target.value)}
+                placeholder="gpt-4o"
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
+              />
+            </Field>
+          </div>
+        </details>
+
+        <details className="rounded-card border border-line-0 bg-bg-2 p-2" open={provider === "ollama"}>
+          <summary className="cursor-pointer text-xs font-medium text-ink-1">
+            Ollama (local)
           </summary>
           <div className="mt-2 flex flex-col gap-3">
             <Field label="Ollama base URL" hint="e.g. http://localhost:11434">

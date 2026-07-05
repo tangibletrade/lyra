@@ -2,6 +2,7 @@ import { AGENT_OVERVIEW } from "../mcp/overview.js";
 import { personaBlockForProject } from "../personas/inject.js";
 import { getChatSettings, type ChatSettings } from "./store.js";
 import { createAnthropicClient } from "./anthropic-client.js";
+import { createOpenAIClient } from "./openai-client.js";
 import { createOllamaClient } from "./ollama-client.js";
 import type { ChatModelClient } from "./model.js";
 
@@ -28,23 +29,73 @@ export class NotConfiguredError extends Error {
   code = "NOT_CONFIGURED";
   constructor() {
     super(
-      "NOT_CONFIGURED: No chat model configured. Set ANTHROPIC_API_KEY (env) or add an API key in chat settings, or configure Ollama (ollamaBaseUrl + model).",
+      "NOT_CONFIGURED: No chat model configured. Add an API key in chat settings (Anthropic, OpenAI, or any OpenAI-compatible provider), set ANTHROPIC_API_KEY / OPENAI_API_KEY (env), or configure Ollama (ollamaBaseUrl + model).",
     );
     this.name = "NotConfiguredError";
   }
 }
 
+export const DEFAULT_OPENAI_MODEL = "gpt-4o";
+
 export interface ResolvedModel {
   client: ChatModelClient;
   model: string;
-  provider: "anthropic" | "ollama" | "stub";
+  provider: "anthropic" | "openai" | "ollama" | "stub";
 }
 
 export function anthropicKey(settings: ChatSettings): string | undefined {
   return settings.apiKey || process.env.ANTHROPIC_API_KEY || undefined;
 }
 
-/** Resolve a model client from persisted settings + env, honoring the stub. */
+export function openaiKey(settings: ChatSettings): string | undefined {
+  return settings.openaiApiKey || process.env.OPENAI_API_KEY || undefined;
+}
+
+/** OpenAI backend counts as configured with a key OR a custom base URL (local
+ *  OpenAI-compatible servers like LM Studio / vLLM run keyless). */
+function hasOpenAI(settings: ChatSettings): boolean {
+  return Boolean(openaiKey(settings) || settings.openaiBaseUrl);
+}
+
+function buildFor(
+  provider: "anthropic" | "openai" | "ollama",
+  settings: ChatSettings,
+): ResolvedModel | null {
+  switch (provider) {
+    case "anthropic": {
+      const key = anthropicKey(settings);
+      if (!key) return null;
+      return {
+        client: createAnthropicClient(key),
+        model: settings.model || DEFAULT_MODEL,
+        provider,
+      };
+    }
+    case "openai": {
+      if (!hasOpenAI(settings)) return null;
+      const model =
+        settings.openaiModel || settings.model || DEFAULT_OPENAI_MODEL;
+      return {
+        client: createOpenAIClient(settings.openaiBaseUrl, openaiKey(settings), model),
+        model,
+        provider,
+      };
+    }
+    case "ollama": {
+      if (!settings.ollamaBaseUrl) return null;
+      const model = settings.ollamaModel || settings.model || "llama3.1";
+      return {
+        client: createOllamaClient(settings.ollamaBaseUrl, model),
+        model,
+        provider,
+      };
+    }
+  }
+}
+
+/** Resolve a model client from persisted settings + env, honoring the stub.
+ *  An explicit `provider` setting wins; otherwise auto-detect in the order
+ *  anthropic → openai → ollama. */
 export async function resolveModel(): Promise<ResolvedModel> {
   if (process.env.LYRA_CHAT_STUB === "1") {
     // Lazily install the built-in scripted stub if none was injected.
@@ -55,21 +106,14 @@ export async function resolveModel(): Promise<ResolvedModel> {
     return { client: stubClient, model: "stub", provider: "stub" };
   }
   const settings = await getChatSettings();
-  const key = anthropicKey(settings);
-  if (key) {
-    return {
-      client: createAnthropicClient(key),
-      model: settings.model || DEFAULT_MODEL,
-      provider: "anthropic",
-    };
+  if (settings.provider) {
+    const resolved = buildFor(settings.provider, settings);
+    if (resolved) return resolved;
+    throw new NotConfiguredError();
   }
-  if (settings.ollamaBaseUrl) {
-    const model = settings.ollamaModel || settings.model || "llama3.1";
-    return {
-      client: createOllamaClient(settings.ollamaBaseUrl, model),
-      model,
-      provider: "ollama",
-    };
+  for (const p of ["anthropic", "openai", "ollama"] as const) {
+    const resolved = buildFor(p, settings);
+    if (resolved) return resolved;
   }
   throw new NotConfiguredError();
 }
@@ -78,7 +122,9 @@ export async function resolveModel(): Promise<ResolvedModel> {
 export async function isConfigured(): Promise<boolean> {
   if (process.env.LYRA_CHAT_STUB === "1") return true;
   const settings = await getChatSettings();
-  return Boolean(anthropicKey(settings) || settings.ollamaBaseUrl);
+  return Boolean(
+    anthropicKey(settings) || hasOpenAI(settings) || settings.ollamaBaseUrl,
+  );
 }
 
 /** System prompt: the agent overview + a hard project binding. */
