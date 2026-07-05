@@ -355,6 +355,7 @@ function friendlyOpsLabel(ops: PresenceOp[], source: PresenceSource): string {
     removeMask: "removed a mask from",
     resizeCanvas: "resized the canvas",
     setProjectStyle: "restyled the project",
+    setProjectPersona: "changed the mode",
   };
   const verb = verbs[op.op] ?? op.op;
   return `${verb}${noun}`;

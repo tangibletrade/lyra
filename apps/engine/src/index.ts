@@ -18,8 +18,11 @@ import { thumbnailsRoute } from "./routes/thumbnails.js";
 import { trendsRoute } from "./routes/trends.js";
 import { reviewRoute, sharesRoute } from "./routes/review.js";
 import { stockRoute } from "./routes/stock.js";
+import { personasRoute } from "./routes/personas.js";
+import { memeRoute } from "./routes/meme.js";
 import { loadOptionalToolModules } from "./mcp/tools.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
+import { scanSfx } from "./meme/sfx.js";
 
 /**
  * Lyra engine — Node (Hono) on :3333. Single source of truth for the timeline
@@ -66,6 +69,8 @@ app.route("/api", trendsRoute); // Wave 9I: trending presets + scout
 app.route("/api", reviewRoute); // Wave 13V: public review links + comments
 app.route("/api/projects", sharesRoute); // Wave 13V: share management
 app.route("/api", stockRoute); // Wave 15-P2: stock media search/import + settings
+app.route("/api", personasRoute); // Wave 17: personas ("modes") CRUD
+app.route("/api", memeRoute); // Wave 17: meme SFX library + meme moves
 
 async function main(): Promise<void> {
   ensureDataDirs();
@@ -85,6 +90,9 @@ async function main(): Promise<void> {
   // Wave 9I: schedule the trend scout (boot check + 24h). Never blocks boot —
   // the first check is deferred and runs on the AI queue.
   scheduleTrendScout();
+
+  // Wave 17: scan the meme SFX library once at boot (best-effort — never blocks).
+  scanSfx(true).catch(() => {});
 }
 
 main().catch((err) => {

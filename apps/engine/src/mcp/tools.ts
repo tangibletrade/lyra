@@ -30,6 +30,8 @@ import { ingestAssetBytes } from "../media/assets.js";
 import { applyOps } from "../services/apply-ops.js";
 import { DATA_DIR } from "../paths.js";
 import { AGENT_OVERVIEW } from "./overview.js";
+import { personaBlockForProject } from "../personas/inject.js";
+import { getPersona } from "../personas/store.js";
 import {
   MOTION_PRESETS,
   PRESET_NAMES,
@@ -419,6 +421,42 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-transitions.ts not present — fine.
   }
+
+  // Wave 17: persona ("mode") tools (listPersonas, setPersona, createPersona,
+  // updatePersona). Same flat register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-persona.js")) as {
+      registerPersonaTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerPersonaTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerPersonaTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-persona.ts not present — fine.
+  }
+
+  // Wave 17: meme toolkit tools (listSfx, addSfx, crashZoom, freezeScratch,
+  // impactCaption, shake, emphasisZooms). Same flat register signature.
+  try {
+    const mod = (await import("./tools-meme.js")) as {
+      registerMemeTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerMemeTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerMemeTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-meme.ts not present — fine.
+  }
 }
 
 /**
@@ -459,13 +497,27 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
     "getAgentOverview",
     {
       description:
-        "READ THIS FIRST. Returns a markdown orientation for editing Lyra: the workflow, ID system, track layering (track 1 is topmost), canvas coordinates (top-left origin), effects/keyframe rules, batching, and recovery guidance. Call once at the start of a session before other tools.",
-      inputSchema: {},
+        "READ THIS FIRST. Returns a markdown orientation for editing Lyra: the workflow, ID system, track layering (track 1 is topmost), canvas coordinates (top-left origin), effects/keyframe rules, batching, and recovery guidance. Call once at the start of a session before other tools. When the (active) project has a persona ('mode') set, its guidance block is appended.",
+      inputSchema: { ...projectIdParam },
     },
-    async () =>
-      guard(async () => ({
-        content: [{ type: "text" as const, text: AGENT_OVERVIEW }],
-      })),
+    async ({ projectId }) =>
+      guard(async () => {
+        // Wave 17: append the active persona block when a project has one. Falls
+        // back to the bare overview when there's no active/resolvable project.
+        let pid: string | null = projectId ?? getActiveProject();
+        if (!pid) {
+          try {
+            pid = await resolveProjectId();
+          } catch {
+            pid = null;
+          }
+        }
+        const personaBlock = pid ? await personaBlockForProject(pid) : "";
+        const text = personaBlock
+          ? `${AGENT_OVERVIEW}\n\n---\n\n${personaBlock}`
+          : AGENT_OVERVIEW;
+        return { content: [{ type: "text" as const, text }] };
+      }),
   );
 
   server.registerTool(
@@ -1042,9 +1094,17 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
         }
 
         // Resolve the base style once, and each per-speaker style once (cached).
-        const baseStyle = resolveCaptionStyle(
-          style as string | Record<string, unknown> | undefined,
-        );
+        // Wave 17: when no explicit style is given, default to the project
+        // persona's caption template ("mode" steers the caption look).
+        let effectiveStyle = style as string | Record<string, unknown> | undefined;
+        if (effectiveStyle === undefined) {
+          const personaId = (project as { personaId?: string }).personaId;
+          if (personaId) {
+            const persona = await getPersona(personaId);
+            if (persona?.captionTemplate) effectiveStyle = persona.captionTemplate;
+          }
+        }
+        const baseStyle = resolveCaptionStyle(effectiveStyle);
         const speakerStyleCache = new Map<string, ReturnType<typeof resolveCaptionStyle>>();
         const styleForSpeaker = (speaker?: string) => {
           if (speaker && perSpeakerStyles && speaker in perSpeakerStyles) {

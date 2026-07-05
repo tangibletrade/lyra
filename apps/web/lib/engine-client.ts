@@ -355,6 +355,48 @@ export interface ReviewMeta {
   comments: ReviewComment[];
 }
 
+/* ------------------------------ personas (17) ----------------------------- */
+
+export interface PersonaPlatform {
+  platform: string;
+  aspect: string;
+  durationTargetSec: number;
+}
+
+export type PersonaEmojiPolicy = "none" | "sparing" | "expressive" | "food";
+
+export interface Persona {
+  id: string;
+  name: string;
+  description: string;
+  tonePrompt: string;
+  platforms: PersonaPlatform[];
+  captionTemplate: string;
+  stylePreset: string;
+  memeIntensity: number;
+  sfxPalette: string[];
+  hashtags: string[];
+  cta: string;
+  emojiPolicy: PersonaEmojiPolicy;
+  builtin: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type PersonaInput = Partial<Omit<Persona, "id" | "builtin" | "createdAt" | "updatedAt">> & {
+  name: string;
+  tonePrompt: string;
+};
+
+/* -------------------------------- SFX (17) -------------------------------- */
+
+export interface SfxEntry {
+  name: string;
+  filename: string;
+  url: string;
+  duration: number;
+}
+
 export class EngineError extends Error {
   status: number;
   code?: string;
@@ -892,6 +934,70 @@ export const engine = {
     req<{ asset: EngineAsset }>(`/api/thumbnails/render`, {
       method: "POST",
       body: JSON.stringify({ projectId: id, doc, saveAsAsset: true, saveName }),
+    }),
+
+  /* -------------------------------- personas (17) ------------------------ */
+
+  listPersonas: () => req<{ personas: Persona[] }>("/api/personas"),
+
+  getPersona: (id: string) =>
+    req<{ persona: Persona }>(`/api/personas/${encodeURIComponent(id)}`),
+
+  createPersona: (body: PersonaInput) =>
+    req<{ persona: Persona }>("/api/personas", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  updatePersona: (id: string, body: Partial<PersonaInput>) =>
+    req<{ persona: Persona }>(`/api/personas/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
+  duplicatePersona: (id: string) =>
+    req<{ persona: Persona }>(
+      `/api/personas/${encodeURIComponent(id)}/duplicate`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  deletePersona: (id: string) =>
+    req<{ ok: boolean }>(`/api/personas/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  /* ---------------------------------- SFX (17) --------------------------- */
+
+  listSfx: (refresh = false) =>
+    req<{ sfx: SfxEntry[]; count: number }>(
+      `/api/sfx${refresh ? "?refresh=1" : ""}`,
+    ),
+
+  /** Drop an SFX audio item at a timeline time. */
+  addSfx: (
+    id: string,
+    body: { name: string; atSeconds: number; volume?: number },
+  ) =>
+    req<OpResponse & { assetId: string; sfx: SfxEntry }>(
+      `/api/projects/${encodeURIComponent(id)}/sfx`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  /** Run a compound meme move (crashZoom | freezeScratch | impactCaption | shake | emphasisZooms). */
+  memeMove: (
+    id: string,
+    move: "crashZoom" | "freezeScratch" | "impactCaption" | "shake" | "emphasisZooms",
+    body: Record<string, unknown>,
+  ) =>
+    req<{
+      applied: boolean;
+      project?: Project;
+      version?: number;
+      summary: string;
+      detail?: Record<string, unknown>;
+    }>(`/api/projects/${encodeURIComponent(id)}/meme/${move}`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 
   /** One-shot preset compose (frame/cutout/background) → JSON with doc + PNG. */

@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare, BookmarkPlus, Loader2 } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare, BookmarkPlus, Loader2, Drama, Plus, Trash2, Copy as CopyIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   STYLE_PRESETS,
@@ -9,7 +9,7 @@ import {
   type StylePreset,
 } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
-import { engine } from "@/lib/engine-client";
+import { engine, type Persona, type PersonaInput } from "@/lib/engine-client";
 import { ENGINE_URL } from "@/lib/config";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -50,6 +50,8 @@ export function TopBar() {
   const [articleOpen, setArticleOpen] = React.useState(false);
   const [shareOpen, setShareOpen] = React.useState(false);
   const [saveTemplateOpen, setSaveTemplateOpen] = React.useState(false);
+  const [personasOpen, setPersonasOpen] = React.useState(false);
+  const [personas, setPersonas] = React.useState<Persona[]>([]);
   const reviewComments = useEditorStore((s) => s.reviewComments);
   const openComments = reviewComments.filter((c) => !c.resolved).length;
   const [now, setNow] = React.useState(0);
@@ -71,10 +73,24 @@ export function TopBar() {
     return () => window.clearInterval(id);
   }, []);
 
+  // Load personas once (for the chip label + picker). Reload when the dialog
+  // opens so freshly created/edited personas appear.
+  const reloadPersonas = React.useCallback(() => {
+    engine
+      .listPersonas()
+      .then((r) => setPersonas(r.personas))
+      .catch(() => {});
+  }, []);
+  React.useEffect(() => {
+    reloadPersonas();
+  }, [reloadPersonas]);
+
   if (!project) return null;
 
   const styleName = project.style?.name;
   const templateName = project.template;
+  const personaId = (project as { personaId?: string }).personaId;
+  const activePersona = personas.find((p) => p.id === personaId);
   const agentActive = followClaude && lastAgentAt > 0 && now - lastAgentAt < 3000;
 
   const resize = (w: number, h: number) => {
@@ -143,6 +159,26 @@ export function TopBar() {
             <Palette className="h-3 w-3" />
             <span className={styleName ? "text-ink-0" : "text-ink-2"}>
               {styleName ?? "No style"}
+            </span>
+          </button>
+
+          {/* Persona ("mode") chip. Green when a mode is active. */}
+          <button
+            onClick={() => {
+              reloadPersonas();
+              setPersonasOpen(true);
+            }}
+            className={cn(
+              "flex items-center gap-1.5 rounded-control px-1.5 py-0.5 text-[11px] transition-colors duration-[120ms] ease-out",
+              activePersona
+                ? "bg-accent-dim text-accent hover:brightness-110"
+                : "bg-bg-2 text-ink-1 hover:bg-bg-3 hover:text-ink-0",
+            )}
+            title="Persona / mode"
+          >
+            <Drama className="h-3 w-3" />
+            <span className={activePersona ? "font-medium" : "text-ink-2"}>
+              {activePersona ? activePersona.name : "No mode"}
             </span>
           </button>
         </div>
@@ -250,6 +286,13 @@ export function TopBar() {
       <TemplateStylePicker
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
+      />
+      <PersonasDialog
+        open={personasOpen}
+        onClose={() => setPersonasOpen(false)}
+        personas={personas}
+        activeId={activePersona?.id}
+        onChanged={reloadPersonas}
       />
     </header>
   );
@@ -431,6 +474,288 @@ function TemplateStylePicker({
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Wave 17: Personas ("modes") dialog. Left column = pick/activate a persona
+ * (the active one steers Claude + captions + meme intensity); right column =
+ * edit its fields (create / duplicate / delete non-builtins). Activating a
+ * persona applies the `setProjectPersona` op.
+ */
+const CAPTION_TEMPLATE_OPTIONS = [
+  "",
+  "clean-bottom",
+  "bold-center-word",
+  "karaoke-highlight",
+  "subtle-lower",
+];
+const EMOJI_POLICY_OPTIONS: Persona["emojiPolicy"][] = [
+  "none",
+  "sparing",
+  "expressive",
+  "food",
+];
+
+function PersonasDialog({
+  open,
+  onClose,
+  personas,
+  activeId,
+  onChanged,
+}: {
+  open: boolean;
+  onClose: () => void;
+  personas: Persona[];
+  activeId?: string;
+  onChanged: () => void;
+}) {
+  const runOp = useEditorStore((s) => s.runOp);
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [draft, setDraft] = React.useState<Persona | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  // Sync the editor draft to the selected persona.
+  React.useEffect(() => {
+    const sel = personas.find((p) => p.id === selectedId) ?? personas[0] ?? null;
+    setSelectedId(sel?.id ?? null);
+    setDraft(sel ? { ...sel } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, personas.length]);
+
+  const selectPersona = (p: Persona) => {
+    setSelectedId(p.id);
+    setDraft({ ...p });
+  };
+
+  const activate = async (id: string | null) => {
+    try {
+      await runOp("setProjectPersona", { personaId: id });
+      toast.success(id ? "Mode activated" : "Mode cleared");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to set mode");
+    }
+  };
+
+  const saveDraft = async () => {
+    if (!draft) return;
+    setBusy(true);
+    try {
+      const body: Partial<PersonaInput> = {
+        name: draft.name,
+        description: draft.description,
+        tonePrompt: draft.tonePrompt,
+        captionTemplate: draft.captionTemplate,
+        stylePreset: draft.stylePreset,
+        memeIntensity: draft.memeIntensity,
+        sfxPalette: draft.sfxPalette,
+        hashtags: draft.hashtags,
+        cta: draft.cta,
+        emojiPolicy: draft.emojiPolicy,
+        platforms: draft.platforms,
+      };
+      await engine.updatePersona(draft.id, body);
+      toast.success(`Saved "${draft.name}"`);
+      onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createNew = async () => {
+    setBusy(true);
+    try {
+      const r = await engine.createPersona({
+        name: "New mode",
+        tonePrompt: "Describe the voice/tone for this mode.",
+        memeIntensity: 1,
+      });
+      toast.success("Created a new mode");
+      onChanged();
+      setSelectedId(r.persona.id);
+      setDraft({ ...r.persona });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Create failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const duplicate = async (id: string) => {
+    setBusy(true);
+    try {
+      const r = await engine.duplicatePersona(id);
+      toast.success("Duplicated");
+      onChanged();
+      setSelectedId(r.persona.id);
+      setDraft({ ...r.persona });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Duplicate failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id: string) => {
+    setBusy(true);
+    try {
+      await engine.deletePersona(id);
+      toast.success("Deleted");
+      onChanged();
+      setSelectedId(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Delete failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const patch = (p: Partial<Persona>) =>
+    setDraft((d) => (d ? { ...d, ...p } : d));
+
+  return (
+    <Dialog open={open} onClose={onClose} title="Personas / modes" className="max-w-3xl">
+      <div className="flex max-h-[70vh] gap-4 overflow-hidden">
+        {/* Left: persona list */}
+        <div className="w-52 shrink-0 space-y-1.5 overflow-y-auto pr-1">
+          <button
+            onClick={createNew}
+            disabled={busy}
+            className="flex w-full items-center gap-1.5 rounded-card border border-dashed border-line-1 bg-bg-2 px-2.5 py-1.5 text-[11px] text-ink-1 hover:border-accent hover:text-ink-0"
+          >
+            <Plus className="h-3 w-3" /> New mode
+          </button>
+          <button
+            onClick={() => activate(null)}
+            className={cn(
+              "w-full rounded-card border px-2.5 py-1.5 text-left text-[11px]",
+              !activeId ? "border-accent bg-accent-dim text-accent" : "border-line-0 bg-bg-2 text-ink-1 hover:border-line-1",
+            )}
+          >
+            No mode (off)
+          </button>
+          {personas.map((p) => (
+            <div
+              key={p.id}
+              className={cn(
+                "rounded-card border px-2.5 py-1.5 text-left transition-colors",
+                selectedId === p.id
+                  ? "border-line-1 bg-bg-3"
+                  : "border-line-0 bg-bg-2 hover:border-line-1",
+              )}
+            >
+              <button onClick={() => selectPersona(p)} className="block w-full text-left">
+                <div className="flex items-center justify-between">
+                  <span className="truncate text-xs font-medium text-ink-0">{p.name}</span>
+                  {activeId === p.id && (
+                    <span className="ml-1 rounded-full bg-accent px-1.5 text-[9px] font-semibold text-accent-ink">ON</span>
+                  )}
+                </div>
+                <div className="truncate text-[10px] text-ink-2">
+                  meme {p.memeIntensity}/3{p.builtin ? " · built-in" : ""}
+                </div>
+              </button>
+              <button
+                onClick={() => activate(p.id)}
+                disabled={activeId === p.id}
+                className="mt-1 w-full rounded-control bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-ink disabled:opacity-40"
+              >
+                {activeId === p.id ? "Active" : "Activate"}
+              </button>
+            </div>
+          ))}
+        </div>
+
+        {/* Right: editor */}
+        {draft ? (
+          <div className="flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <input
+                value={draft.name}
+                onChange={(e) => patch({ name: e.target.value })}
+                className="min-w-0 flex-1 rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-sm font-medium text-ink-0"
+              />
+              <button onClick={() => duplicate(draft.id)} disabled={busy} className="rounded-control bg-bg-2 p-1.5 text-ink-1 hover:text-ink-0" title="Duplicate">
+                <CopyIcon className="h-3.5 w-3.5" />
+              </button>
+              {!draft.builtin && (
+                <button onClick={() => remove(draft.id)} disabled={busy} className="rounded-control bg-bg-2 p-1.5 text-danger hover:brightness-110" title="Delete">
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <Field label="Description">
+              <input value={draft.description} onChange={(e) => patch({ description: e.target.value })} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0" />
+            </Field>
+            <Field label="Tone prompt (steers Claude)">
+              <textarea value={draft.tonePrompt} onChange={(e) => patch({ tonePrompt: e.target.value })} rows={4} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0" />
+            </Field>
+
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Caption template">
+                <select value={draft.captionTemplate} onChange={(e) => patch({ captionTemplate: e.target.value })} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0">
+                  {CAPTION_TEMPLATE_OPTIONS.map((t) => (
+                    <option key={t} value={t}>{t || "(none)"}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Style preset">
+                <select value={draft.stylePreset} onChange={(e) => patch({ stylePreset: e.target.value })} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0">
+                  <option value="">(none)</option>
+                  {STYLE_PRESETS.map((s) => (
+                    <option key={s.name} value={s.name}>{s.name}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={`Meme intensity: ${draft.memeIntensity}/3`}>
+                <input type="range" min={0} max={3} step={1} value={draft.memeIntensity} onChange={(e) => patch({ memeIntensity: Number(e.target.value) })} className="w-full accent-[var(--accent)]" />
+              </Field>
+              <Field label="Emoji policy">
+                <select value={draft.emojiPolicy} onChange={(e) => patch({ emojiPolicy: e.target.value as Persona["emojiPolicy"] })} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0">
+                  {EMOJI_POLICY_OPTIONS.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            <Field label="SFX palette (comma-separated)">
+              <input value={draft.sfxPalette.join(", ")} onChange={(e) => patch({ sfxPalette: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0" />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Hashtags (comma-separated)">
+                <input value={draft.hashtags.join(", ")} onChange={(e) => patch({ hashtags: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0" />
+              </Field>
+              <Field label="Call to action">
+                <input value={draft.cta} onChange={(e) => patch({ cta: e.target.value })} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0" />
+              </Field>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button size="sm" onClick={saveDraft} disabled={busy}>
+                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save changes"}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-1 items-center justify-center text-xs text-ink-2">
+            Select or create a mode.
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <div className="micro-label mb-1">{label}</div>
+      {children}
+    </label>
   );
 }
 

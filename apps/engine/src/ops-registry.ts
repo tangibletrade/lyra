@@ -37,6 +37,7 @@ const WHITELIST = [
   "setProjectStyle",
   "setBlendMode",
   "setTransition",
+  "setProjectPersona",
 ] as const;
 
 export type OpName = (typeof WHITELIST)[number];

@@ -548,6 +548,15 @@ export const Project = z.object({
   style: ProjectStyle.optional(),
   /** Name of the template the project was created from (informational badge). */
   template: z.string().optional(),
+  /**
+   * Wave 17: the id of the active persona ("mode") this project is edited in.
+   * Additive + optional — projects without it behave exactly as before. When
+   * set, the engine injects the persona's tone/caption/meme guidance into the
+   * chat system prompt and getAgentOverview, and meme/caption tools default to
+   * the persona's style. The persona record itself lives in the engine
+   * `personas` table (not embedded here) so it stays editable independently.
+   */
+  personaId: z.string().optional(),
   /** Monotonic version, bumped by the engine on each op. */
   version: z.number().int().nonnegative().default(0),
 });

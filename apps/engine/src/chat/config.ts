@@ -1,4 +1,5 @@
 import { AGENT_OVERVIEW } from "../mcp/overview.js";
+import { personaBlockForProject } from "../personas/inject.js";
 import { getChatSettings, type ChatSettings } from "./store.js";
 import { createAnthropicClient } from "./anthropic-client.js";
 import { createOllamaClient } from "./ollama-client.js";
@@ -87,4 +88,19 @@ export function buildSystemPrompt(projectId: string): string {
 ---
 
 You are the in-app AI copilot embedded in the Lyra editor. You are operating on project ${projectId} — never ask which project; always act on it. All \`projectId\` params can be omitted (they default to this project). The user sees your edits live in their timeline as you work. Be concise; make the edit, then briefly say what you did.`;
+}
+
+/**
+ * Wave 17: async system prompt that appends the active persona ("mode") block
+ * when the project has a personaId set. Falls back to the base prompt when no
+ * persona is active or the lookup fails. The chat route uses this so a "mode"
+ * steers every creative decision.
+ */
+export async function buildSystemPromptWithPersona(
+  projectId: string,
+): Promise<string> {
+  const base = buildSystemPrompt(projectId);
+  const personaBlock = await personaBlockForProject(projectId).catch(() => "");
+  if (!personaBlock) return base;
+  return `${base}\n\n---\n\n${personaBlock}`;
 }

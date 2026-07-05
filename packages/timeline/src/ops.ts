@@ -1236,3 +1236,38 @@ export function setTransition(project: Project, args: SetTransitionArgs): Projec
   }
   return finalize(replaceItem(p, validateItem(next as Item)));
 }
+
+/* -------------------------------------------------------------------------- */
+/* Set project persona (Wave 17)                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface SetProjectPersonaArgs {
+  /**
+   * The persona ("mode") id to activate for this project, or null to clear it.
+   * The op only stores the id — the persona record lives in the engine
+   * `personas` table. Validation that the id exists happens at the engine
+   * boundary; the pure op is intentionally permissive so the timeline package
+   * stays dependency-free.
+   */
+  personaId: string | null;
+}
+
+/**
+ * Set (or clear) the project's active persona id. Additive + project-level: no
+ * item is touched. Passing null removes the field so the doc stays minimal.
+ */
+export function setProjectPersona(
+  project: Project,
+  args: SetProjectPersonaArgs,
+): Project {
+  const p = clone(project);
+  if (args.personaId === null || args.personaId === undefined || args.personaId === "") {
+    delete (p as { personaId?: string }).personaId;
+  } else {
+    if (typeof args.personaId !== "string") {
+      throw new OpError("INVALID_ARGS", "personaId must be a string or null");
+    }
+    p.personaId = args.personaId;
+  }
+  return finalize(p);
+}

@@ -16,6 +16,7 @@ import {
   Sparkles,
   Download,
   ExternalLink,
+  Play,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -26,7 +27,9 @@ import {
   type StockProvider,
   type StockMediaType,
   type StockResult,
+  type SfxEntry,
 } from "@/lib/engine-client";
+import { ENGINE_URL } from "@/lib/config";
 import { absoluteUrl } from "@/lib/config";
 import { formatDuration } from "@/lib/format";
 import { itemFromAsset, newTextItem } from "@/lib/item-factory";
@@ -50,7 +53,7 @@ export function AssetPanel() {
     [allAssets],
   );
 
-  const [tab, setTab] = React.useState<"footage" | "stock">("footage");
+  const [tab, setTab] = React.useState<"footage" | "stock" | "sfx">("footage");
   const [dragOver, setDragOver] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -256,6 +259,9 @@ export function AssetPanel() {
           <TabButton active={tab === "stock"} onClick={() => setTab("stock")}>
             <Sparkles className="h-3 w-3" /> Stock
           </TabButton>
+          <TabButton active={tab === "sfx"} onClick={() => setTab("sfx")}>
+            <Music className="h-3 w-3" /> SFX
+          </TabButton>
         </div>
         {tab === "footage" && (
           <Button size="sm" variant="ghost" onClick={addText} title="Add text">
@@ -264,7 +270,9 @@ export function AssetPanel() {
         )}
       </div>
 
-      {tab === "stock" ? (
+      {tab === "sfx" ? (
+        <SfxTab projectId={projectId} playhead={playhead} />
+      ) : tab === "stock" ? (
         <StockTab projectId={projectId} onImported={(a) => {
           const map = new Map(allAssets.map((x) => [x.id, x]));
           map.set(a.id, a);
@@ -531,6 +539,109 @@ function AssetCard({
       >
         <Trash2 className="h-3.5 w-3.5" />
       </button>
+    </div>
+  );
+}
+
+/* -------------------------------- SFX tab (17) ---------------------------- */
+
+/**
+ * Wave 17 meme SFX library tab: audition a sound (▶) and add it at the playhead.
+ * The SFX are served from `data/sfx/` via the engine's /media/sfx route; adding
+ * ingests the file as a project audio asset and drops it at the playhead.
+ */
+function SfxTab({
+  projectId,
+  playhead,
+}: {
+  projectId: string | null;
+  playhead: number;
+}) {
+  const [sfx, setSfx] = React.useState<SfxEntry[] | null>(null);
+  const [adding, setAdding] = React.useState<string | null>(null);
+  const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const applyRemoteProject = useEditorStore((s) => s.patchLocal);
+  const project = useEditorStore((s) => s.project);
+
+  React.useEffect(() => {
+    engine
+      .listSfx()
+      .then((r) => setSfx(r.sfx))
+      .catch(() => setSfx([]));
+  }, []);
+
+  const audition = (entry: SfxEntry) => {
+    if (!audioRef.current) audioRef.current = new Audio();
+    const a = audioRef.current;
+    a.src = `${ENGINE_URL}${entry.url}`;
+    a.currentTime = 0;
+    void a.play().catch(() => {});
+  };
+
+  const add = async (entry: SfxEntry) => {
+    if (!projectId) return;
+    setAdding(entry.name);
+    try {
+      const res = await engine.addSfx(projectId, {
+        name: entry.name,
+        atSeconds: playhead,
+      });
+      if (project) applyRemoteProject(res.project);
+      toast.success(`Added "${entry.name}" at ${playhead.toFixed(1)}s`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to add SFX");
+    } finally {
+      setAdding(null);
+    }
+  };
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      {sfx === null ? (
+        <div className="mt-6 flex justify-center">
+          <Loader2 className="h-5 w-5 animate-spin text-ink-2" />
+        </div>
+      ) : sfx.length === 0 ? (
+        <p className="mt-6 text-center text-xs text-ink-2">
+          No SFX yet. Run <code className="text-ink-1">node scripts/fetch-sfx.mjs</code> to populate the library.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          {sfx.map((entry) => (
+            <div
+              key={entry.name}
+              className="flex items-center gap-2 rounded-card border border-line-0 bg-bg-2 px-2.5 py-1.5"
+            >
+              <button
+                onClick={() => audition(entry)}
+                className="rounded-control bg-bg-3 p-1.5 text-ink-1 hover:text-accent"
+                title="Audition"
+              >
+                <Play className="h-3.5 w-3.5" />
+              </button>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-medium text-ink-0">{entry.name}</div>
+                <div className="font-mono text-[10px] tabular-nums text-ink-2">
+                  {entry.duration.toFixed(2)}s
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => add(entry)}
+                disabled={adding === entry.name}
+                title="Add at playhead"
+              >
+                {adding === entry.name ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

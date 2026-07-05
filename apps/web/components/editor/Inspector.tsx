@@ -23,6 +23,10 @@ import {
   AlignCenterVertical,
   AlignEndVertical,
   Crop,
+  ZoomIn,
+  Snowflake,
+  Zap,
+  Vibrate,
 } from "lucide-react";
 import { toast } from "sonner";
 import { engine } from "@/lib/engine-client";
@@ -391,6 +395,10 @@ export function Inspector({ width = 288 }: { width?: number }) {
 
       {item.type === "video" && <ReframeSection item={item} />}
 
+      {(item.type === "video" || item.type === "image" || item.type === "motionGraphic") && (
+        <MemeSection item={item} />
+      )}
+
       {item.type === "image" && <ImageSection item={item} />}
 
       {BLENDABLE_TYPES.has(item.type) && (
@@ -653,6 +661,90 @@ function ReframeSection({ item }: { item: Item & { type: "video" } }) {
         Tracks the subject and writes pan keyframes so the crop follows it on the
         current {project ? `${project.width}×${project.height}` : ""} canvas. A
         checkpoint is saved first — undoable.
+      </p>
+    </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Meme quick-actions (Wave 17)                                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One-tap meme moves on the selected item, applied at the current playhead:
+ * crash zoom, shake, freeze-frame (video only), impact caption, and emphasis
+ * zooms (video only, uses transcript loudness). Each posts to the meme REST and
+ * applies the returned project.
+ */
+function MemeSection({ item }: { item: Item }) {
+  const projectId = useEditorStore((s) => s.projectId);
+  const playhead = useEditorStore((s) => s.playhead);
+  const patchLocal = useEditorStore((s) => s.patchLocal);
+  const [busy, setBusy] = React.useState<string | null>(null);
+
+  const isVideo = item.type === "video";
+
+  const run = async (
+    move: "crashZoom" | "freezeScratch" | "impactCaption" | "shake" | "emphasisZooms",
+    extra: Record<string, unknown> = {},
+  ) => {
+    if (!projectId) return;
+    setBusy(move);
+    try {
+      const body: Record<string, unknown> = { itemId: item.id, atSeconds: playhead, ...extra };
+      const res = await engine.memeMove(projectId, move, body);
+      if (res.project) patchLocal(res.project);
+      toast.success(res.summary || `${move} applied`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : `${move} failed`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const impact = async () => {
+    if (!projectId) return;
+    const text = window.prompt("Impact caption text:", "WAIT WHAT");
+    if (!text) return;
+    setBusy("impactCaption");
+    try {
+      const res = await engine.memeMove(projectId, "impactCaption", { text, atSeconds: playhead });
+      if (res.project) patchLocal(res.project);
+      toast.success(res.summary || "Impact caption added");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "impactCaption failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const btn = (
+    label: string,
+    icon: React.ReactNode,
+    key: string,
+    onClick: () => void,
+  ) => (
+    <button
+      onClick={onClick}
+      disabled={busy !== null}
+      className="flex items-center justify-center gap-1.5 rounded-control border border-line-1 py-1.5 text-[11px] text-ink-0 hover:border-accent disabled:opacity-50"
+    >
+      {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : icon}
+      {label}
+    </button>
+  );
+
+  return (
+    <Section title="Meme moves">
+      <div className="grid grid-cols-2 gap-1.5">
+        {btn("Crash zoom", <ZoomIn className="h-3.5 w-3.5" />, "crashZoom", () => run("crashZoom", { intensity: 2 }))}
+        {btn("Shake", <Vibrate className="h-3.5 w-3.5" />, "shake", () => run("shake"))}
+        {btn("Impact caption", <Zap className="h-3.5 w-3.5" />, "impactCaption", impact)}
+        {isVideo && btn("Freeze + scratch", <Snowflake className="h-3.5 w-3.5" />, "freezeScratch", () => run("freezeScratch"))}
+        {isVideo && btn("Emphasis zooms", <Sparkles className="h-3.5 w-3.5" />, "emphasisZooms", () => run("emphasisZooms"))}
+      </div>
+      <p className="text-[11px] text-ink-2">
+        Applied at the playhead ({playhead.toFixed(1)}s). Undoable.
       </p>
     </Section>
   );

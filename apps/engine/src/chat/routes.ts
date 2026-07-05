@@ -12,7 +12,7 @@ import {
 } from "./store.js";
 import {
   resolveModel,
-  buildSystemPrompt,
+  buildSystemPromptWithPersona,
   isConfigured,
   NotConfiguredError,
   DEFAULT_MODEL,
@@ -136,7 +136,7 @@ chatRoute.post("/projects/:id/chat", async (c) => {
   }
 
   const toolDefs = buildToolDefs();
-  const system = buildSystemPrompt(projectId);
+  const system = await buildSystemPromptWithPersona(projectId);
   const messages: ModelMessage[] = incoming.map((m) => ({
     role: m.role === "assistant" ? "assistant" : "user",
     content: m.content,

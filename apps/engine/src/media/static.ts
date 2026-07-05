@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { resolve, extname, sep } from "node:path";
 import { Readable } from "node:stream";
-import { MEDIA_DIR, RENDERS_DIR } from "../paths.js";
+import { MEDIA_DIR, RENDERS_DIR, SFX_DIR } from "../paths.js";
 
 /**
  * Static media serving from `data/media/` with full HTTP Range support
@@ -53,11 +53,15 @@ mediaRoute.get("/*", async (c) => {
   const url = new URL(c.req.url);
   const rel = url.pathname.replace(/^\/media/, "");
 
-  // `/media/renders/*` -> data/renders/ ; everything else -> data/media/.
+  // `/media/renders/*` -> data/renders/ ; `/media/sfx/*` -> data/sfx/ (Wave 17
+  // meme SFX library); everything else -> data/media/.
   let filePath: string | null;
   const renderPrefix = "/renders/";
+  const sfxPrefix = "/sfx/";
   if (rel.startsWith(renderPrefix)) {
     filePath = safeResolveUnder(RENDERS_DIR, rel.slice(renderPrefix.length - 1));
+  } else if (rel.startsWith(sfxPrefix)) {
+    filePath = safeResolveUnder(SFX_DIR, rel.slice(sfxPrefix.length - 1));
   } else {
     filePath = safeResolveUnder(MEDIA_DIR, rel);
   }

@@ -14,6 +14,7 @@ import {
   resizeCanvas,
   setReferenceVideo,
   setBlendMode,
+  setProjectPersona,
   setProjectStyle,
   setTrackProps,
   setTransition,
@@ -875,5 +876,42 @@ describe("setTransition", () => {
       kind: "crossfade",
       duration: 0.5,
     });
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* setProjectPersona (Wave 17)                                                */
+/* -------------------------------------------------------------------------- */
+
+describe("setProjectPersona", () => {
+  it("sets the project persona id", () => {
+    let p = emptyProject("proj_p", "Persona");
+    expect(p.personaId).toBeUndefined();
+    p = setProjectPersona(p, { personaId: "ig-unhinged" });
+    expect(p.personaId).toBe("ig-unhinged");
+  });
+
+  it("clears the persona id with null", () => {
+    let p = emptyProject("proj_p", "Persona");
+    p = setProjectPersona(p, { personaId: "clean" });
+    expect(p.personaId).toBe("clean");
+    p = setProjectPersona(p, { personaId: null });
+    expect(p.personaId).toBeUndefined();
+  });
+
+  it("empty string clears the persona id", () => {
+    let p = emptyProject("proj_p", "Persona");
+    p = setProjectPersona(p, { personaId: "got2eat" });
+    p = setProjectPersona(p, { personaId: "" });
+    expect(p.personaId).toBeUndefined();
+  });
+
+  it("round-trips through the Project parse (finalize)", () => {
+    let p = emptyProject("proj_p", "Persona");
+    p = setProjectPersona(p, { personaId: "linkedin-pro" });
+    // getContext parses the whole doc; no throw = additive + valid.
+    const ctx = getContext(p);
+    expect(ctx.project).toBeDefined();
+    expect(p.personaId).toBe("linkedin-pro");
   });
 });
