@@ -18,6 +18,7 @@ import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
 import { detectFillers } from "../ai/fillers.js";
 import { reframeProject } from "../ai/reframe.js";
+import { duckProject } from "../ai/ducking.js";
 import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
 import {
   pushUndoSnapshot,
@@ -458,6 +459,58 @@ projectsRoute.post("/:id/reframe", async (c) => {
         error: {
           code: "REFRAME_FAILED",
           message: err instanceof Error ? err.message : "reframe failed",
+        },
+      },
+      500,
+    );
+  }
+});
+
+/* --------------------------------- ducking -------------------------------- */
+
+/**
+ * Auto-ducking (Wave 15-P1): lower music/audio-bed items under speech. Finds
+ * speech spans from transcript word times (padded + merged), then writes
+ * `volume` keyframes on overlapping audio items dipping them to `duckTo` with
+ * 80ms ramps, restoring in gaps > 600ms. Non-destructive: a "Before
+ * auto-ducking" checkpoint is created before the ops land. Same service the MCP
+ * `duckMusic` tool uses. Body: {targetItemIds?, duckTo?, padding?}.
+ */
+projectsRoute.post("/:id/duck", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
+  let body: {
+    targetItemIds?: string[];
+    duckTo?: number;
+    padding?: number;
+    restoreGap?: number;
+  } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+  try {
+    const result = await duckProject(id, {
+      targetItemIds: Array.isArray(body.targetItemIds) ? body.targetItemIds : undefined,
+      duckTo: typeof body.duckTo === "number" ? body.duckTo : undefined,
+      padding: typeof body.padding === "number" ? body.padding : undefined,
+      restoreGap: typeof body.restoreGap === "number" ? body.restoreGap : undefined,
+      source: { kind: "ui", label: "auto-duck" },
+    });
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof ApplyOpsError) {
+      return c.json({ error: { code: err.code, message: err.message } }, err.httpStatus as 400);
+    }
+    return c.json(
+      {
+        error: {
+          code: "DUCK_FAILED",
+          message: err instanceof Error ? err.message : "ducking failed",
         },
       },
       500,

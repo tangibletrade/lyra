@@ -12,6 +12,13 @@ export interface AssetRef {
   height?: number;
   duration?: number;
   kind: "video" | "audio" | "image";
+  /**
+   * Wave 15-P1: absolute URL of the cleaned-up ("Fix audio") variant, when one
+   * exists for this asset. An item with `useFixedAudio` plays this instead of
+   * `src` (see AudioItemView/VideoItemView). The engine populates it in
+   * buildInputProps from `meta.audioFixedUrl` for both preview and export.
+   */
+  audioFixedSrc?: string;
 }
 
 export interface TimelineCompositionProps {

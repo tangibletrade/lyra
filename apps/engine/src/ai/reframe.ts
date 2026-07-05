@@ -7,6 +7,8 @@ import { loadProject } from "../mcp/helpers.js";
 import { listAssets } from "../db/repo.js";
 import { applyOps, type OpSpec, type MutationSource } from "../services/apply-ops.js";
 import { createCheckpoint } from "../services/checkpoints.js";
+import { applyOp } from "../ops-registry.js";
+import type { Project } from "@lyra/timeline";
 import { MEDIA_DIR } from "../paths.js";
 
 /**
@@ -573,30 +575,25 @@ export interface ReframeResult {
 }
 
 /**
- * Auto-reframe every (or selected) video item onto the target canvas: create a
- * "Before auto-reframe" checkpoint, compute a subject-following crop path per
- * item, then write ONE ops batch (setTransform + writeKeyframes/merge per item).
- *
- * The target canvas itself is NOT resized here — the caller (Resize popover)
- * runs `resizeCanvas` first; MCP callers may pass the current canvas dims.
+ * Compute the reframe ops batch for a project doc + its assets. Shared by the
+ * DB-mutating `reframeProject` and the in-memory `computeReframedDoc` (15-P2
+ * export matrix), so both produce byte-identical crop math. Returns the ops
+ * plus per-item results and skips; does NOT persist anything.
  */
-export async function reframeProject(
-  projectId: string,
-  params: {
-    targetWidth: number;
-    targetHeight: number;
-    itemIds?: string[];
-    forceFallback?: boolean;
-    source?: MutationSource;
-  },
-): Promise<ReframeResult> {
-  const project = await loadProject(projectId);
-  const assets = await listAssets(projectId);
+async function collectReframeOps(
+  project: Project,
+  assets: Awaited<ReturnType<typeof listAssets>>,
+  params: { targetWidth: number; targetHeight: number; itemIds?: string[]; forceFallback?: boolean },
+): Promise<{
+  ops: OpSpec[];
+  results: ReframeItemResult[];
+  skipped: Array<{ itemId: string; reason: string }>;
+}> {
   const assetById = new Map(assets.map((a) => [a.id, a]));
+  const wantIds =
+    params.itemIds && params.itemIds.length ? new Set(params.itemIds) : null;
 
-  const wantIds = params.itemIds && params.itemIds.length ? new Set(params.itemIds) : null;
-
-  // Collect target video items across all tracks.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const targets: Array<{ item: any }> = [];
   for (const track of project.tracks) {
     for (const item of track.items) {
@@ -607,6 +604,7 @@ export async function reframeProject(
   }
 
   const skipped: Array<{ itemId: string; reason: string }> = [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const plans: Array<{ item: any; plan: ReframePlan; assetId: string }> = [];
 
   for (const { item } of targets) {
@@ -615,12 +613,12 @@ export async function reframeProject(
       skipped.push({ itemId: item.id, reason: "asset not found" });
       continue;
     }
-    const input = pathForMediaUrl(asset.proxyUrl) ?? pathForMediaUrl(asset.originalUrl);
+    const input =
+      pathForMediaUrl(asset.proxyUrl) ?? pathForMediaUrl(asset.originalUrl);
     if (!input) {
       skipped.push({ itemId: item.id, reason: "no resolvable media file" });
       continue;
     }
-    // Source dimensions: prefer stored, else probe.
     let sw = asset.width;
     let sh = asset.height;
     if (!sw || !sh) {
@@ -636,7 +634,6 @@ export async function reframeProject(
       skipped.push({ itemId: item.id, reason: "unknown source dimensions" });
       continue;
     }
-
     const trimStart = item.trimStart ?? 0;
     const trimEnd = item.trimEnd ?? (asset.duration ?? item.end - item.start);
     try {
@@ -659,22 +656,6 @@ export async function reframeProject(
     }
   }
 
-  if (plans.length === 0) {
-    return {
-      version: project.version,
-      checkpointId: null,
-      targetWidth: params.targetWidth,
-      targetHeight: params.targetHeight,
-      results: [],
-      skipped,
-    };
-  }
-
-  // Non-destructive: checkpoint the CURRENT doc before writing the reframe.
-  const checkpoint = await createCheckpoint(projectId, "Before auto-reframe");
-
-  // Build one ops batch: per item, setTransform (scale + reset x/y base) then
-  // writeKeyframes (merge) for transform.x and, if present, transform.y.
   const ops: OpSpec[] = [];
   const results: ReframeItemResult[] = [];
   for (const { item, plan, assetId } of plans) {
@@ -682,7 +663,11 @@ export async function reframeProject(
       op: "setTransform",
       args: {
         itemId: item.id,
-        transform: { scale: plan.scale, x: plan.xKeyframes[0]?.value ?? 0, y: plan.yKeyframes[0]?.value ?? 0 },
+        transform: {
+          scale: plan.scale,
+          x: plan.xKeyframes[0]?.value ?? 0,
+          y: plan.yKeyframes[0]?.value ?? 0,
+        },
       },
     });
     const kfs = plan.xKeyframes.map((k) => ({
@@ -715,9 +700,89 @@ export async function reframeProject(
       },
     });
   }
+  return { ops, results, skipped };
+}
 
+export interface ReframedDocResult {
+  doc: Project;
+  results: ReframeItemResult[];
+  skipped: Array<{ itemId: string; reason: string }>;
+}
+
+/**
+ * 15-P2 export matrix: build a reframed doc entirely IN MEMORY, never touching
+ * the stored project. Loads the project + assets read-only, resizes the canvas
+ * to the target aspect (pure `resizeCanvas` op), computes subject-following crop
+ * keyframes per video item, and applies the reframe ops with the pure op
+ * registry. The returned `doc` is a fresh object — the real project's version,
+ * canvas, and keyframes are untouched, so a 9:16/1:1 matrix export leaves the
+ * 16:9 source project exactly as it was.
+ */
+export async function computeReframedDoc(
+  projectId: string,
+  params: {
+    targetWidth: number;
+    targetHeight: number;
+    itemIds?: string[];
+    forceFallback?: boolean;
+  },
+): Promise<ReframedDocResult> {
+  const project = await loadProject(projectId);
+  const assets = await listAssets(projectId);
+
+  // Resize the in-memory canvas first (pure op → new doc object).
+  let doc = applyOp(project, "resizeCanvas", {
+    width: params.targetWidth,
+    height: params.targetHeight,
+  });
+
+  const { ops, results, skipped } = await collectReframeOps(doc, assets, params);
+  for (const spec of ops) {
+    doc = applyOp(doc, spec.op, spec.args);
+  }
+  return { doc, results, skipped };
+}
+
+/**
+ * Auto-reframe every (or selected) video item onto the target canvas: create a
+ * "Before auto-reframe" checkpoint, compute a subject-following crop path per
+ * item, then write ONE ops batch (setTransform + writeKeyframes/merge per item).
+ *
+ * The target canvas itself is NOT resized here — the caller (Resize popover)
+ * runs `resizeCanvas` first; MCP callers may pass the current canvas dims.
+ */
+export async function reframeProject(
+  projectId: string,
+  params: {
+    targetWidth: number;
+    targetHeight: number;
+    itemIds?: string[];
+    forceFallback?: boolean;
+    source?: MutationSource;
+  },
+): Promise<ReframeResult> {
+  const project = await loadProject(projectId);
+  const assets = await listAssets(projectId);
+
+  const { ops, results, skipped } = await collectReframeOps(project, assets, params);
+
+  if (ops.length === 0) {
+    return {
+      version: project.version,
+      checkpointId: null,
+      targetWidth: params.targetWidth,
+      targetHeight: params.targetHeight,
+      results: [],
+      skipped,
+    };
+  }
+
+  // Non-destructive: checkpoint the CURRENT doc before writing the reframe.
+  const checkpoint = await createCheckpoint(projectId, "Before auto-reframe");
+
+  const itemCount = results.length;
   const { version } = await applyOps(projectId, ops, {
-    source: params.source ?? { kind: "ui", label: `auto-reframe (${plans.length} item${plans.length === 1 ? "" : "s"})` },
+    source: params.source ?? { kind: "ui", label: `auto-reframe (${itemCount} item${itemCount === 1 ? "" : "s"})` },
   });
 
   return {

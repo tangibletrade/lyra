@@ -16,6 +16,10 @@ export function buildAssetMap(
       height: a.height,
       duration: a.duration,
       kind: a.kind,
+      // Wave 15-P1: cleaned-up variant so preview honors item.useFixedAudio too.
+      audioFixedSrc: a.audioFixedUrl
+        ? absoluteUrl(a.audioFixedUrl) ?? undefined
+        : undefined,
     };
   }
   return map;

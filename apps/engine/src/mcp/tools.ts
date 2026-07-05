@@ -324,6 +324,43 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-reframe.ts not present — fine.
   }
+
+  // Wave 15-P2 (Agent 15-P2): stock media + export matrix tools
+  // (searchStockMedia, importStockMedia, exportMatrix). Same flat register
+  // signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-stock.js")) as {
+      registerStockTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerStockTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerStockTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-stock.ts not present — fine.
+  }
+
+  // Wave 15-P1 (Agent 15-P1): audio tools (duckMusic, fixAudio). Same flat
+  // register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-audio.js")) as {
+      registerAudioTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerAudioTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerAudioTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-audio.ts not present — fine.
+  }
 }
 
 /**

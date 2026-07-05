@@ -4,7 +4,11 @@ import {
   getExportJob,
   projectExists,
   renderStillFrame,
+  enqueueExportMatrix,
+  type ExportAspect,
 } from "../render/index.js";
+
+const VALID_ASPECTS: ExportAspect[] = ["16:9", "9:16", "1:1"];
 
 /**
  * Export + single-frame endpoints (Wave 2b), per CONTRACT.md:
@@ -42,6 +46,46 @@ exportsRoute.post("/projects/:id/export", async (c) => {
     crf: body.crf,
   });
   return c.json({ jobId });
+});
+
+/**
+ * 15-P2 Social export matrix: queue N export jobs, one per requested aspect.
+ * Vertical/square aspects auto-reframe an in-memory copy of the doc (the stored
+ * project is never mutated). Returns {jobs:[{aspect,label,width,height,jobId…}]}.
+ */
+exportsRoute.post("/projects/:id/export-matrix", async (c) => {
+  const id = c.req.param("id");
+  if (!(await projectExists(id))) {
+    return c.json({ error: { code: "NOT_FOUND", message: "project not found" } }, 404);
+  }
+  let body: { aspects?: unknown; crf?: number; fps?: number; forceReframeFallback?: boolean } = {};
+  try {
+    const raw = await c.req.json();
+    if (raw && typeof raw === "object") body = raw as typeof body;
+  } catch {
+    /* empty body → default aspects */
+  }
+  const requested = Array.isArray(body.aspects)
+    ? (body.aspects.filter((a): a is ExportAspect =>
+        VALID_ASPECTS.includes(a as ExportAspect)))
+    : VALID_ASPECTS;
+  if (requested.length === 0) {
+    return c.json(
+      { error: { code: "BAD_REQUEST", message: "aspects must include at least one of 16:9, 9:16, 1:1" } },
+      400,
+    );
+  }
+  try {
+    const result = await enqueueExportMatrix(id, requested, {
+      crf: typeof body.crf === "number" ? body.crf : undefined,
+      fps: typeof body.fps === "number" ? body.fps : undefined,
+      forceReframeFallback: body.forceReframeFallback === true,
+    });
+    return c.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: { code: "EXPORT_MATRIX_FAILED", message } }, 500);
+  }
 });
 
 exportsRoute.get("/exports/:jobId", async (c) => {

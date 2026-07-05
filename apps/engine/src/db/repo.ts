@@ -82,10 +82,37 @@ export interface AssetMeta {
   /** Wave 5: derived transparent PNG URL after background removal. */
   backgroundRemoved?: { url: string };
   /**
+   * Wave 15-P1 (audio cleanup): URL of the cleaned-up ("Fix audio") variant
+   * (`/media/{p}/{a}/fixed.m4a`) produced by the highpass+afftdn+loudnorm chain.
+   * Items with `useFixedAudio` play this instead of the original in preview and
+   * export. Additive — absent until "Fix audio" runs on the asset.
+   */
+  audioFixedUrl?: string;
+  /**
+   * Wave 15-P1: measured loudness/noise stats of the fixed variant, surfaced to
+   * the UI and verification (integrated LUFS + pre/post noise floor in dB).
+   */
+  audioFixStats?: {
+    integratedLufs?: number;
+    noiseFloorDbBefore?: number;
+    noiseFloorDbAfter?: number;
+  };
+  /**
    * Per-stage AI analysis status, surfaced to the UI/agents. Each stage is one
    * of "pending" | "done" | "failed" | "skipped".
    */
   analysis?: Record<string, string>;
+  /**
+   * Wave 15-P2: provenance for assets imported from a stock provider
+   * (Pexels/Freesound). `attribution` is the human-readable credit string.
+   */
+  stock?: {
+    provider: string;
+    id: string;
+    attribution: string;
+    sourceUrl?: string;
+    author?: string;
+  };
   error?: string;
   createdAt: number;
 }

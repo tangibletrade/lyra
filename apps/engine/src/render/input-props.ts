@@ -18,6 +18,12 @@ export interface AssetRef {
   height?: number;
   duration?: number;
   kind: "video" | "audio" | "image";
+  /**
+   * Wave 15-P1: absolute URL of the cleaned-up ("Fix audio") variant, when one
+   * exists. Items with `useFixedAudio` play this instead of `src` in preview
+   * and export.
+   */
+  audioFixedSrc?: string;
 }
 
 export interface RenderInputProps {
@@ -38,27 +44,18 @@ export interface CanvasOverrides {
   width?: number;
   height?: number;
   fps?: number;
+  /**
+   * 15-P2 export matrix: render this in-memory Project doc verbatim instead of
+   * loading the stored project. The doc already carries its target canvas +
+   * reframe keyframes (built by ai/reframe.computeReframedDoc); width/height/fps
+   * overrides are ignored when this is set. Assets are still resolved from the
+   * project's DB rows (originals), keyed by `assetId`.
+   */
+  docOverride?: Project;
 }
 
-/**
- * Load the project doc + asset rows and build inputProps. Optional canvas
- * overrides are applied to the project doc (calculateMetadata derives size/
- * duration from these), so we don't rely on renderMedia scale tricks.
- */
-export async function buildInputProps(
-  projectId: string,
-  overrides: CanvasOverrides = {},
-): Promise<RenderInputProps | null> {
-  const row = await getProject(projectId);
-  if (!row) return null;
-
-  const project: Project = {
-    ...row.project,
-    width: overrides.width ?? row.project.width,
-    height: overrides.height ?? row.project.height,
-    fps: overrides.fps ?? row.project.fps,
-  };
-
+/** Build the {assetId → AssetRef} map for a project from its DB asset rows. */
+async function buildAssetMap(projectId: string): Promise<Record<string, AssetRef>> {
   const assetRows = await listAssets(projectId);
   const assets: Record<string, AssetRef> = {};
   for (const a of assetRows) {
@@ -70,8 +67,41 @@ export async function buildInputProps(
       height: a.height,
       duration: a.duration,
       kind: a.kind,
+      // Wave 15-P1: cleaned-up audio variant (used when item.useFixedAudio).
+      audioFixedSrc: a.audioFixedUrl
+        ? absoluteMediaUrl(a.audioFixedUrl)
+        : undefined,
     };
   }
+  return assets;
+}
 
+/**
+ * Load the project doc + asset rows and build inputProps. Optional canvas
+ * overrides are applied to the project doc (calculateMetadata derives size/
+ * duration from these), so we don't rely on renderMedia scale tricks.
+ */
+export async function buildInputProps(
+  projectId: string,
+  overrides: CanvasOverrides = {},
+): Promise<RenderInputProps | null> {
+  // 15-P2 export matrix: an in-memory reframed doc is rendered verbatim. Its
+  // canvas/keyframes are already the target; the stored project is untouched.
+  if (overrides.docOverride) {
+    const assets = await buildAssetMap(projectId);
+    return { project: overrides.docOverride, assets };
+  }
+
+  const row = await getProject(projectId);
+  if (!row) return null;
+
+  const project: Project = {
+    ...row.project,
+    width: overrides.width ?? row.project.width,
+    height: overrides.height ?? row.project.height,
+    fps: overrides.fps ?? row.project.fps,
+  };
+
+  const assets = await buildAssetMap(projectId);
   return { project, assets };
 }

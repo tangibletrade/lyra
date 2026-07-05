@@ -36,6 +36,10 @@ function asProps(p: RenderInputProps): Record<string, unknown> {
 
 export interface ExportOpts extends CanvasOverrides {
   crf?: number;
+  // Inherits `docOverride?: Project` from CanvasOverrides (15-P2 export matrix):
+  // when set, the queued job renders that in-memory doc verbatim (already
+  // resized + reframed to the target aspect) instead of loading the stored
+  // project — so vertical/square matrix jobs never mutate the real project.
 }
 
 interface QueuedJob {
@@ -142,6 +146,7 @@ async function runJob(job: QueuedJob): Promise<void> {
       width: opts.width,
       height: opts.height,
       fps: opts.fps,
+      docOverride: opts.docOverride,
     });
     if (!inputProps) throw new Error(`project not found: ${projectId}`);
 

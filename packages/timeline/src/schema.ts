@@ -203,6 +203,13 @@ export const VideoItem = z.object({
   transform: Transform.default(DEFAULT_TRANSFORM),
   volume: z.number().min(0).max(2).default(1),
   timeRemap: TimeRemap.optional(),
+  /**
+   * Wave 15-P1 (audio cleanup): when true, the composition plays the backing
+   * asset's cleaned-up variant (`meta.audioFixedUrl`) instead of the original.
+   * Additive + default false — items without it are unchanged. Honored in both
+   * preview and export (the engine resolves the fixed src into the AssetRef).
+   */
+  useFixedAudio: z.boolean().optional(),
 });
 export type VideoItem = z.infer<typeof VideoItem>;
 
@@ -216,6 +223,12 @@ export const AudioItem = z.object({
   fadeIn: NonNegativeTime.optional(),
   fadeOut: NonNegativeTime.optional(),
   timeRemap: TimeRemap.optional(),
+  /**
+   * Wave 15-P1 (audio cleanup): when true, the composition plays the backing
+   * asset's cleaned-up variant (`meta.audioFixedUrl`) instead of the original.
+   * Additive + default false. Honored in both preview and export.
+   */
+  useFixedAudio: z.boolean().optional(),
 });
 export type AudioItem = z.infer<typeof AudioItem>;
 

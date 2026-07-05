@@ -5,6 +5,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { chatApi, type ChatSettingsResponse } from "@/lib/chat-client";
 import { trendsApi, type TrendStatus } from "@/lib/trends-client";
+import { engine, type StockSettingsResponse } from "@/lib/engine-client";
 
 /**
  * API key / model settings. Posts to /api/settings/chat. The key is never shown
@@ -29,6 +30,10 @@ export function ChatSettingsDialog({
   const [trend, setTrend] = React.useState<TrendStatus | null>(null);
   const [trendEnabled, setTrendEnabled] = React.useState(true);
   const [trendInterval, setTrendInterval] = React.useState("7");
+  // Wave 15-P2: stock-provider integration keys.
+  const [stock, setStock] = React.useState<StockSettingsResponse | null>(null);
+  const [pexelsKey, setPexelsKey] = React.useState("");
+  const [freesoundKey, setFreesoundKey] = React.useState("");
 
   React.useEffect(() => {
     if (!open) return;
@@ -48,6 +53,14 @@ export function ChatSettingsDialog({
         setTrend(t);
         setTrendEnabled(t.enabledSetting ?? t.enabled);
         setTrendInterval(String(t.intervalDays));
+      })
+      .catch(() => {});
+    engine
+      .getStockSettings()
+      .then((s) => {
+        setStock(s);
+        setPexelsKey("");
+        setFreesoundKey("");
       })
       .catch(() => {});
   }, [open]);
@@ -70,6 +83,13 @@ export function ChatSettingsDialog({
           intervalDays: Number.isFinite(days) && days > 0 ? Math.round(days) : 7,
         })
         .catch(() => {});
+      // Persist stock integration keys (only send changed fields; blank keeps).
+      if (pexelsKey.trim() || freesoundKey.trim()) {
+        const stockBody: { pexelsKey?: string; freesoundKey?: string } = {};
+        if (pexelsKey.trim()) stockBody.pexelsKey = pexelsKey.trim();
+        if (freesoundKey.trim()) stockBody.freesoundKey = freesoundKey.trim();
+        await engine.saveStockSettings(stockBody).catch(() => {});
+      }
       toast.success("Chat settings saved");
       onSaved?.(res);
       onClose();
@@ -140,6 +160,55 @@ export function ChatSettingsDialog({
             </Field>
           </div>
         </details>
+
+        <div className="rounded-card border border-line-0 bg-bg-2 p-3">
+          <div className="mb-2">
+            <span className="micro-label">Integrations</span>
+            <p className="mt-1 text-[11px] leading-relaxed text-ink-2">
+              Connect stock providers to search & import footage, photos, and
+              sound effects from the Assets → Stock tab. Leave a field blank to
+              keep the existing key.
+            </p>
+          </div>
+          <div className="flex flex-col gap-3">
+            <Field
+              label="Pexels API key"
+              hint={
+                stock?.hasPexelsKey
+                  ? `Stored: ${stock.pexelsKeyMasked}`
+                  : stock?.hasEnvPexels
+                    ? "Using PEXELS_API_KEY (env)"
+                    : "Video + photo"
+              }
+            >
+              <input
+                type="password"
+                value={pexelsKey}
+                onChange={(e) => setPexelsKey(e.target.value)}
+                placeholder="pexels key…"
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
+              />
+            </Field>
+            <Field
+              label="Freesound API key"
+              hint={
+                stock?.hasFreesoundKey
+                  ? `Stored: ${stock.freesoundKeyMasked}`
+                  : stock?.hasEnvFreesound
+                    ? "Using FREESOUND_API_KEY (env)"
+                    : "Sound effects / SFX"
+              }
+            >
+              <input
+                type="password"
+                value={freesoundKey}
+                onChange={(e) => setFreesoundKey(e.target.value)}
+                placeholder="freesound token…"
+                className="w-full rounded-control border border-line-1 bg-bg-2 px-2 py-1.5 text-sm text-ink-0 outline-none focus:border-accent"
+              />
+            </Field>
+          </div>
+        </div>
 
         <div className="rounded-card border border-line-0 bg-bg-2 p-3">
           <div className="mb-2 flex items-center justify-between">

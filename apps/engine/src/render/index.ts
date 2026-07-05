@@ -14,5 +14,13 @@
 
 export { renderStillFrame, renderDocStill } from "./still.js";
 export { enqueueExport, getExportJob, projectExists, type ExportOpts } from "./queue.js";
+export {
+  enqueueExportMatrix,
+  dimsForAspect,
+  ASPECT_LABELS,
+  type ExportAspect,
+  type MatrixJob,
+  type MatrixResult,
+} from "./export-matrix.js";
 export { invalidateBundle, getServeUrl } from "./bundle.js";
 export { buildInputProps, type RenderInputProps } from "./input-props.js";

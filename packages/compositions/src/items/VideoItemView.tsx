@@ -1,11 +1,12 @@
 import React from "react";
 import {
+  Audio,
   OffthreadVideo,
   Video,
   getRemotionEnvironment,
   useVideoConfig,
 } from "remotion";
-import type { VideoItem } from "@lyra/timeline";
+import { interpolateKeyframes, type VideoItem } from "@lyra/timeline";
 import type { AssetRef } from "../types.js";
 
 /**
@@ -16,6 +17,17 @@ import type { AssetRef } from "../types.js";
  * remap maps to playbackRate. Reverse is not natively supported by these
  * components, so it is a documented no-op (would require a pre-rendered
  * reversed proxy — a later wave).
+ *
+ * Wave 15-P1:
+ *   - Volume is keyframeable. When the item has `volume` keyframes (auto-
+ *     ducking), the per-frame gain reads the interpolated value at the
+ *     Sequence-local frame (item-local time), falling back to the static
+ *     `item.volume`. Remotion evaluates the callback per frame at preview AND
+ *     render, so ducking is baked into exported audio.
+ *   - When `item.useFixedAudio` is set and the asset has a cleaned-up variant
+ *     (audio-only `AssetRef.audioFixedSrc`), the video PICTURE stays on the
+ *     original source (muted) and the cleaned audio track is layered via a
+ *     separate <Audio> so both the image and the fixed sound are correct.
  */
 export const VideoItemView: React.FC<{
   item: VideoItem;
@@ -29,11 +41,26 @@ export const VideoItemView: React.FC<{
   const playbackRate = item.timeRemap?.speed ?? 1;
   const isRendering = getRemotionEnvironment().isRendering;
 
+  const base = item.volume ?? 1;
+  const hasVolumeKfs = item.keyframes.some((k) => k.property === "volume");
+  const volume = hasVolumeKfs
+    ? (f: number) =>
+        Math.max(
+          0,
+          interpolateKeyframes(item.keyframes, "volume", f / fps) ?? base,
+        )
+    : base;
+
+  // Fixed audio is an audio-only variant: keep the picture on the original
+  // source but drive sound from the cleaned track (as a sibling <Audio>).
+  const useFixed = Boolean(item.useFixedAudio && asset.audioFixedSrc);
+
   const common = {
     src: asset.src,
     startFrom,
     endAt,
-    volume: item.volume ?? 1,
+    // When using the fixed audio track, mute the video's own audio.
+    volume: useFixed ? 0 : volume,
     playbackRate,
     style: {
       width: "100%",
@@ -42,10 +69,26 @@ export const VideoItemView: React.FC<{
     },
   };
 
-  if (isRendering) {
-    return <OffthreadVideo {...common} />;
-  }
-  return <Video {...common} pauseWhenBuffering />;
+  const videoEl = isRendering ? (
+    <OffthreadVideo {...common} />
+  ) : (
+    <Video {...common} pauseWhenBuffering />
+  );
+
+  if (!useFixed) return videoEl;
+
+  return (
+    <>
+      {videoEl}
+      <Audio
+        src={asset.audioFixedSrc!}
+        startFrom={startFrom}
+        endAt={endAt}
+        volume={volume}
+        playbackRate={playbackRate}
+      />
+    </>
+  );
 };
 
 export const MissingAsset: React.FC<{ id: string }> = ({ id }) => (

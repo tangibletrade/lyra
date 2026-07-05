@@ -16,6 +16,7 @@ import { broadcast } from "../ws.js";
 import { toAssetJson } from "./asset-json.js";
 import { enqueueProcessing } from "./process.js";
 import { enqueueRemoveBackground } from "../ai/remove-bg.js";
+import { fixAudioForAsset } from "./audio-fix.js";
 import { analyzeBeatsFile } from "../ai/beats.js";
 import { diarizeTranscript } from "../ai/diarize.js";
 import type { Transcript } from "../ai/whisper.js";
@@ -211,6 +212,37 @@ assetsRoute.post("/:id/assets/:assetId/remove-background", async (c) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: { code: "REMOVE_BG_FAILED", message } }, 500);
+  }
+});
+
+/* --------------------------- audio cleanup (15-P1) ------------------------ */
+
+/**
+ * Wave 15-P1: "Fix audio" — run highpass+afftdn+loudnorm over the asset's
+ * original audio, writing a `fixed.m4a` variant and recording
+ * `meta.audioFixedUrl` (+ measured loudness/noise stats). Items set to
+ * `useFixedAudio` then play the cleaned track in preview and export. The
+ * original file is never modified. Runs on the media queue (ffmpeg-bound).
+ */
+assetsRoute.post("/:id/assets/:assetId/fix-audio", async (c) => {
+  const projectId = c.req.param("id");
+  const assetId = c.req.param("assetId");
+  const asset = await getAsset(projectId, assetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  const hasAudio =
+    asset.kind === "audio" || (asset.kind === "video" && asset.hasAudio !== false);
+  if (!hasAudio) {
+    return c.json(
+      { error: { code: "UNSUPPORTED", message: "Fix audio requires an audio or video-with-audio asset" } },
+      422,
+    );
+  }
+  try {
+    const result = await fixAudioForAsset(projectId, assetId);
+    return c.json(result, 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: { code: "FIX_AUDIO_FAILED", message } }, 500);
   }
 });
 

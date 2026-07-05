@@ -13,12 +13,19 @@ import {
   X,
   Clapperboard,
   Scissors,
+  Sparkles,
+  Download,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   engine,
+  EngineError,
   type EngineAsset,
   type SearchResult,
+  type StockProvider,
+  type StockMediaType,
+  type StockResult,
 } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
 import { formatDuration } from "@/lib/format";
@@ -43,6 +50,7 @@ export function AssetPanel() {
     [allAssets],
   );
 
+  const [tab, setTab] = React.useState<"footage" | "stock">("footage");
   const [dragOver, setDragOver] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -241,14 +249,29 @@ export function AssetPanel() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-line-0 px-3 py-2">
-        <span className="micro-label">
-          Assets
-        </span>
-        <Button size="sm" variant="ghost" onClick={addText} title="Add text">
-          <Type className="h-3.5 w-3.5" /> Text
-        </Button>
+        <div className="flex items-center gap-1">
+          <TabButton active={tab === "footage"} onClick={() => setTab("footage")}>
+            Footage
+          </TabButton>
+          <TabButton active={tab === "stock"} onClick={() => setTab("stock")}>
+            <Sparkles className="h-3 w-3" /> Stock
+          </TabButton>
+        </div>
+        {tab === "footage" && (
+          <Button size="sm" variant="ghost" onClick={addText} title="Add text">
+            <Type className="h-3.5 w-3.5" /> Text
+          </Button>
+        )}
       </div>
 
+      {tab === "stock" ? (
+        <StockTab projectId={projectId} onImported={(a) => {
+          const map = new Map(allAssets.map((x) => [x.id, x]));
+          map.set(a.id, a);
+          setAssets([...map.values()]);
+        }} />
+      ) : (
+      <>
       <div
         className={`m-3 flex flex-col items-center gap-2 rounded-card border border-dashed p-4 text-center transition-colors ${
           dragOver ? "border-accent bg-accent-dim" : "border-line-1"
@@ -338,8 +361,33 @@ export function AssetPanel() {
           </>
         )}
       </div>
+      </>
+      )}
       {menu.node}
     </div>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex items-center gap-1 rounded-control px-2 py-1 text-xs font-medium transition-colors ${
+        active
+          ? "bg-bg-3 text-ink-0"
+          : "text-ink-2 hover:text-ink-0"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -483,6 +531,267 @@ function AssetCard({
       >
         <Trash2 className="h-3.5 w-3.5" />
       </button>
+    </div>
+  );
+}
+
+/* ------------------------------ Stock tab (15-P2) ------------------------- */
+
+const STOCK_PROVIDERS: Array<{
+  key: StockProvider;
+  type: StockMediaType;
+  label: string;
+}> = [
+  { key: "pexels", type: "video", label: "Video" },
+  { key: "pexels", type: "photo", label: "Photo" },
+  { key: "freesound", type: "audio", label: "SFX" },
+];
+
+function StockTab({
+  projectId,
+  onImported,
+}: {
+  projectId: string | null;
+  onImported: (a: EngineAsset) => void;
+}) {
+  const [filterIdx, setFilterIdx] = React.useState(0);
+  const [query, setQuery] = React.useState("");
+  const [results, setResults] = React.useState<StockResult[] | null>(null);
+  const [searching, setSearching] = React.useState(false);
+  const [notConfigured, setNotConfigured] = React.useState(false);
+  const [importing, setImporting] = React.useState<string | null>(null);
+  const [status, setStatus] = React.useState<{ pexels: boolean; freesound: boolean } | null>(null);
+
+  const filter = STOCK_PROVIDERS[filterIdx]!;
+
+  React.useEffect(() => {
+    engine.stockStatus().then(setStatus).catch(() => setStatus(null));
+  }, []);
+
+  const providerConfigured =
+    status == null
+      ? true
+      : filter.key === "pexels"
+        ? status.pexels
+        : status.freesound;
+
+  const runSearch = React.useCallback(async () => {
+    const q = query.trim();
+    if (!projectId || !q) {
+      setResults(null);
+      return;
+    }
+    setSearching(true);
+    setNotConfigured(false);
+    try {
+      const r = await engine.stockSearch({
+        provider: filter.key,
+        q,
+        type: filter.type,
+      });
+      setResults(r.results);
+    } catch (e) {
+      if (e instanceof EngineError && e.code === "NOT_CONFIGURED") {
+        setNotConfigured(true);
+        setResults(null);
+      } else {
+        toast.error(e instanceof Error ? e.message : "Search failed");
+        setResults([]);
+      }
+    } finally {
+      setSearching(false);
+    }
+  }, [query, projectId, filter.key, filter.type]);
+
+  // Re-search when the provider filter changes (if there's a query).
+  React.useEffect(() => {
+    if (query.trim()) void runSearch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterIdx]);
+
+  const doImport = async (r: StockResult) => {
+    if (!projectId) return;
+    setImporting(r.id);
+    try {
+      const { asset } = await engine.stockImport(projectId, {
+        provider: r.provider,
+        id: r.id,
+        type: r.type,
+        downloadUrl: r.downloadUrl,
+        filename: r.filename,
+        attribution: r.attribution,
+        sourceUrl: r.sourceUrl,
+        author: r.author,
+      });
+      onImported(asset);
+      toast.success(`Imported ${r.title || r.filename}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Import failed");
+    } finally {
+      setImporting(null);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* provider filter */}
+      <div className="flex gap-1 px-3 pt-3">
+        {STOCK_PROVIDERS.map((p, i) => (
+          <button
+            key={`${p.key}-${p.type}`}
+            onClick={() => setFilterIdx(i)}
+            className={`flex-1 rounded-control border px-2 py-1 text-[11px] font-medium transition-colors ${
+              i === filterIdx
+                ? "border-accent bg-accent-dim text-ink-0"
+                : "border-line-1 text-ink-2 hover:text-ink-0"
+            }`}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <p className="px-3 pt-1 text-[10px] text-ink-2">
+        {filter.key === "pexels" ? "Pexels" : "Freesound"}
+      </p>
+
+      {/* search box */}
+      <div className="px-3 pb-2 pt-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-2" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void runSearch();
+            }}
+            placeholder={
+              filter.type === "audio" ? "Search sound effects…" : "Search stock…"
+            }
+            className="h-8 w-full rounded-control border border-line-1 bg-bg-2 pl-7 pr-7 text-xs text-ink-0 outline-none focus:border-accent"
+          />
+          {query && (
+            <button
+              onClick={() => {
+                setQuery("");
+                setResults(null);
+              }}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-control p-0.5 text-ink-2 hover:text-ink-0"
+              aria-label="Clear"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        {notConfigured || !providerConfigured ? (
+          <div className="mt-6 rounded-card border border-dashed border-line-1 p-4 text-center">
+            <Sparkles className="mx-auto mb-2 h-5 w-5 text-ink-2" />
+            <p className="text-xs text-ink-1">
+              {filter.key === "pexels" ? "Pexels" : "Freesound"} isn’t connected.
+            </p>
+            <p className="mt-1 text-[11px] text-ink-2">
+              Add an API key in Chat settings → Integrations to search stock{" "}
+              {filter.type === "audio" ? "sound effects" : "media"}.
+            </p>
+          </div>
+        ) : searching ? (
+          <div className="mt-4 flex items-center justify-center gap-1.5 text-xs text-ink-2">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> searching…
+          </div>
+        ) : results === null ? (
+          <p className="mt-6 text-center text-xs text-ink-2">
+            Search for {filter.type === "audio" ? "sound effects" : "footage & photos"}
+          </p>
+        ) : results.length === 0 ? (
+          <p className="mt-6 text-center text-xs text-ink-2">No matches</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {results.map((r) => (
+              <StockCard
+                key={`${r.provider}-${r.id}`}
+                result={r}
+                importing={importing === r.id}
+                onImport={() => doImport(r)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StockCard({
+  result,
+  importing,
+  onImport,
+}: {
+  result: StockResult;
+  importing: boolean;
+  onImport: () => void;
+}) {
+  const isAudio = result.type === "audio";
+  return (
+    <div className="group flex items-center gap-2 rounded-card border border-line-0 bg-bg-2 p-2">
+      <div className="flex h-11 w-16 shrink-0 items-center justify-center overflow-hidden rounded-control bg-bg-1">
+        {result.thumbUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={result.thumbUrl} alt="" className="h-full w-full object-cover" />
+        ) : isAudio ? (
+          <Music className="h-4 w-4 text-ink-1" />
+        ) : (
+          <Film className="h-4 w-4 text-ink-1" />
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-xs font-medium text-ink-0">
+          {result.title || result.filename}
+        </div>
+        <div className="flex items-center gap-1.5 text-[11px] text-ink-2">
+          {typeof result.duration === "number" && (
+            <span className="font-mono tabular-nums">
+              {result.duration.toFixed(1)}s
+            </span>
+          )}
+          {result.author && <span className="truncate">· {result.author}</span>}
+          {result.sourceUrl && (
+            <a
+              href={result.sourceUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="text-ink-2 hover:text-ink-0"
+              title="Open source"
+            >
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
+        {result.previewUrl && isAudio && (
+          // eslint-disable-next-line jsx-a11y/media-has-caption
+          <audio
+            src={result.previewUrl}
+            controls
+            preload="none"
+            className="mt-1 h-6 w-full"
+          />
+        )}
+      </div>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={onImport}
+        disabled={importing}
+        title="Import into project"
+      >
+        {importing ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Download className="h-3.5 w-3.5" />
+        )}
+      </Button>
     </div>
   );
 }

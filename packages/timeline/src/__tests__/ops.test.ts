@@ -221,6 +221,74 @@ describe("writeKeyframes — bounds validation", () => {
 });
 
 /* -------------------------------------------------------------------------- */
+/* volume keyframes (Wave 15-P1 auto-ducking)                                  */
+/* -------------------------------------------------------------------------- */
+
+describe("volume keyframes (auto-ducking)", () => {
+  function projectWithAudio(): Project {
+    let p = emptyProject("proj_v", "Vol");
+    p = addTrack(p, { kind: "audio", id: "track_a", index: 1 });
+    p = addItem(p, {
+      trackId: "track_a",
+      item: {
+        type: "audio",
+        assetId: "audio_1",
+        start: 0,
+        end: 10,
+        trackId: "track_a",
+        trimStart: 0,
+        trimEnd: 10,
+        volume: 1,
+      },
+    });
+    return p;
+  }
+
+  it("accepts `volume` as a keyframeable property and stores the keyframes", () => {
+    let p = projectWithAudio();
+    // A duck envelope: full → dip to 0.22 → full, with 80ms ramps.
+    p = writeKeyframes(p, {
+      itemId: "audio_1_1",
+      keyframes: [
+        { property: "volume", time: 0, value: 1 },
+        { property: "volume", time: 1.92, value: 1 },
+        { property: "volume", time: 2, value: 0.22 },
+        { property: "volume", time: 4, value: 0.22 },
+        { property: "volume", time: 4.08, value: 1 },
+        { property: "volume", time: 10, value: 1 },
+      ],
+      mode: "replace",
+    });
+    const kfs = p.tracks[0]!.items[0]!.keyframes.filter(
+      (k) => k.property === "volume",
+    );
+    expect(kfs).toHaveLength(6);
+    // The item keeps its static volume too (fallback outside keyframes).
+    expect((p.tracks[0]!.items[0] as { volume: number }).volume).toBe(1);
+  });
+
+  it("interpolates the ducked volume inside vs outside a speech span", () => {
+    const kfs = [
+      { property: "volume", time: 0, value: 1, easing: "linear" as const },
+      { property: "volume", time: 1.92, value: 1, easing: "linear" as const },
+      { property: "volume", time: 2, value: 0.22, easing: "linear" as const },
+      { property: "volume", time: 4, value: 0.22, easing: "linear" as const },
+      { property: "volume", time: 4.08, value: 1, easing: "linear" as const },
+      { property: "volume", time: 10, value: 1, easing: "linear" as const },
+    ];
+    // Outside the span → full volume.
+    expect(interpolateKeyframes(kfs, "volume", 1)).toBeCloseTo(1, 5);
+    expect(interpolateKeyframes(kfs, "volume", 6)).toBeCloseTo(1, 5);
+    // Inside the span → ducked to 22%.
+    expect(interpolateKeyframes(kfs, "volume", 3)).toBeCloseTo(0.22, 5);
+    // Ducked level is materially lower than the un-ducked level.
+    const inSpan = interpolateKeyframes(kfs, "volume", 3)!;
+    const outSpan = interpolateKeyframes(kfs, "volume", 1)!;
+    expect(inSpan).toBeLessThan(outSpan * 0.5);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
 /* interpolation correctness                                                  */
 /* -------------------------------------------------------------------------- */
 

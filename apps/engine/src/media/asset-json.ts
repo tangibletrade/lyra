@@ -36,6 +36,22 @@ export interface AssetJson {
   isReference?: boolean;
   /** Wave 5: derived transparent PNG URL after background removal. */
   backgroundRemoved?: { url: string };
+  /** Wave 15-P1: cleaned-up ("Fix audio") variant URL. */
+  audioFixedUrl?: string;
+  /** Wave 15-P1: measured loudness/noise stats of the fixed variant. */
+  audioFixStats?: {
+    integratedLufs?: number;
+    noiseFloorDbBefore?: number;
+    noiseFloorDbAfter?: number;
+  };
+  /** Wave 15-P2: stock-provider provenance + attribution string. */
+  stock?: {
+    provider: string;
+    id: string;
+    attribution: string;
+    sourceUrl?: string;
+    author?: string;
+  };
   error?: string;
   createdAt: number;
 }
@@ -74,6 +90,9 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     transcriptSummary: transcriptSummary(a.transcript),
     isReference: a.isReference,
     backgroundRemoved: a.backgroundRemoved,
+    audioFixedUrl: a.audioFixedUrl,
+    audioFixStats: a.audioFixStats,
+    stock: a.stock,
     error: a.error,
     createdAt: a.createdAt,
   };

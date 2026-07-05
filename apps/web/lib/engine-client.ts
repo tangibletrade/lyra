@@ -47,6 +47,14 @@ export interface EngineAsset {
   isReference?: boolean;
   /** Wave 5: derived transparent PNG URL after background removal. */
   backgroundRemoved?: { url: string };
+  /** Wave 15-P1: cleaned-up ("Fix audio") variant URL, when present. */
+  audioFixedUrl?: string;
+  /** Wave 15-P1: measured loudness/noise stats of the fixed variant. */
+  audioFixStats?: {
+    integratedLufs?: number;
+    noiseFloorDbBefore?: number;
+    noiseFloorDbAfter?: number;
+  };
   createdAt?: string | number;
 }
 
@@ -152,6 +160,111 @@ export interface ReframeResponse {
   targetHeight: number;
   results: ReframeItemResult[];
   skipped: Array<{ itemId: string; reason: string }>;
+}
+
+/* ------------------------------- audio (15-P1) ---------------------------- */
+
+/** Result of POST /:id/duck (auto-ducking music under speech). */
+export interface DuckResponse {
+  version: number;
+  checkpointId: string | null;
+  duckTo: number;
+  padding: number;
+  speechSpans: Array<{ start: number; end: number }>;
+  results: Array<{
+    itemId: string;
+    trackId: string;
+    assetId?: string;
+    baseVolume: number;
+    keyframeCount: number;
+    duckedSpans: number;
+  }>;
+  skipped: Array<{ itemId: string; reason: string }>;
+}
+
+/** Result of POST /:id/assets/:aid/fix-audio (audio cleanup). */
+export interface FixAudioResponse {
+  asset: EngineAsset;
+  audioFixedUrl: string;
+  stats: {
+    integratedLufs?: number;
+    noiseFloorDbBefore?: number;
+    noiseFloorDbAfter?: number;
+  };
+}
+
+/* ----------------------------- export matrix (15-P2) ---------------------- */
+
+export type ExportAspect = "16:9" | "9:16" | "1:1";
+
+export interface ExportMatrixJob {
+  aspect: ExportAspect;
+  label: string;
+  width: number;
+  height: number;
+  reframed: boolean;
+  jobId: string;
+  reframe?: {
+    itemCount: number;
+    detector?: string;
+    skipped: Array<{ itemId: string; reason: string }>;
+  };
+}
+
+export interface ExportMatrixResponse {
+  projectId: string;
+  jobs: ExportMatrixJob[];
+}
+
+/* -------------------------------- stock (15-P2) --------------------------- */
+
+export type StockProvider = "pexels" | "freesound";
+export type StockMediaType = "video" | "photo" | "audio";
+
+export interface StockResult {
+  provider: StockProvider;
+  id: string;
+  type: StockMediaType;
+  title: string;
+  thumbUrl?: string;
+  previewUrl?: string;
+  downloadUrl: string;
+  filename: string;
+  duration?: number;
+  width?: number;
+  height?: number;
+  author?: string;
+  attribution: string;
+  sourceUrl?: string;
+}
+
+export interface StockSearchResponse {
+  provider: StockProvider;
+  query: string;
+  configured: boolean;
+  results: StockResult[];
+}
+
+export interface StockImportBody {
+  provider: StockProvider;
+  id: string;
+  type: StockMediaType;
+  downloadUrl: string;
+  filename: string;
+  attribution?: string;
+  sourceUrl?: string;
+  author?: string;
+}
+
+export interface StockSettingsResponse {
+  hasPexelsKey: boolean;
+  pexelsKeyMasked?: string;
+  hasFreesoundKey: boolean;
+  freesoundKeyMasked?: string;
+  hasEnvPexels?: boolean;
+  hasEnvFreesound?: boolean;
+  pexels: boolean;
+  freesound: boolean;
 }
 
 /* ----------------------------- review links (13V) ------------------------- */
@@ -370,6 +483,34 @@ export const engine = {
       body: JSON.stringify(body),
     }),
 
+  /**
+   * Wave 15-P1: auto-duck music/audio-bed items under speech. Writes `volume`
+   * keyframes on overlapping audio items. Non-destructive (checkpoint first).
+   */
+  duck: (
+    id: string,
+    body: {
+      targetItemIds?: string[];
+      duckTo?: number;
+      padding?: number;
+      restoreGap?: number;
+    } = {},
+  ) =>
+    req<DuckResponse>(`/api/projects/${encodeURIComponent(id)}/duck`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  /**
+   * Wave 15-P1: clean up an asset's audio (highpass + denoise + loudnorm) into a
+   * `fixed.m4a` variant. Set an item's `useFixedAudio` to play it.
+   */
+  fixAudio: (id: string, assetId: string) =>
+    req<FixAudioResponse>(
+      `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/fix-audio`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
   uploadAssets: (id: string, files: File[]) => {
     const form = new FormData();
     for (const f of files) form.append("file", f);
@@ -481,6 +622,47 @@ export const engine = {
       outputUrl?: string;
       error?: string;
     }>(`/api/exports/${encodeURIComponent(jobId)}`),
+
+  /**
+   * Wave 15-P2: social export matrix. Queues one export job per requested
+   * aspect; 9:16/1:1 auto-reframe an in-memory copy of the doc (the stored
+   * project is never mutated). Returns the queued jobs to poll via getExport.
+   */
+  exportMatrix: (id: string, body: { aspects: ExportAspect[]; crf?: number }) =>
+    req<ExportMatrixResponse>(
+      `/api/projects/${encodeURIComponent(id)}/export-matrix`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  /* -------------------------------- stock (15-P2) ------------------------- */
+
+  stockStatus: () => req<{ pexels: boolean; freesound: boolean }>("/api/stock/status"),
+
+  stockSearch: (params: {
+    provider: StockProvider;
+    q: string;
+    type?: StockMediaType;
+    perPage?: number;
+  }) => {
+    const qs = new URLSearchParams({ provider: params.provider, q: params.q });
+    if (params.type) qs.set("type", params.type);
+    if (params.perPage) qs.set("perPage", String(params.perPage));
+    return req<StockSearchResponse>(`/api/stock/search?${qs.toString()}`);
+  },
+
+  stockImport: (id: string, body: StockImportBody) =>
+    req<{ asset: EngineAsset }>(
+      `/api/projects/${encodeURIComponent(id)}/stock/import`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  getStockSettings: () => req<StockSettingsResponse>("/api/settings/stock"),
+
+  saveStockSettings: (body: { pexelsKey?: string; freesoundKey?: string }) =>
+    req<StockSettingsResponse & { ok: boolean }>("/api/settings/stock", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   /* -------------------------- review links (13V) ------------------------- */
 

@@ -367,6 +367,7 @@ export function Inspector({ width = 288 }: { width?: number }) {
               });
             }}
           />
+          <AudioToolsSection item={item} onUpdate={updateProp} />
         </Section>
       )}
 
@@ -542,6 +543,137 @@ function ReframeSection({ item }: { item: Item & { type: "video" } }) {
         checkpoint is saved first — undoable.
       </p>
     </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Audio tools — duck under speech + fix audio (Wave 15-P1)                     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Audio-cleanup + ducking controls shown under the Volume slider for video and
+ * audio items:
+ *   - "Duck under speech" runs auto-ducking for the whole project (writes volume
+ *     keyframes on music/audio beds under speech; checkpointed, undoable).
+ *   - "Fix audio" cleans the backing asset (highpass + denoise + loudnorm) into
+ *     a fixed variant, then the "Use cleaned audio" toggle plays it.
+ */
+function AudioToolsSection({
+  item,
+  onUpdate,
+}: {
+  item: Item & { type: "video" | "audio" };
+  onUpdate: (patch: Record<string, unknown>) => void;
+}) {
+  const projectId = useEditorStore((s) => s.projectId);
+  const assets = useEditorStore((s) => s.assets);
+  const setAssets = useEditorStore((s) => s.setAssets);
+  const [ducking, setDucking] = React.useState(false);
+  const [fixing, setFixing] = React.useState(false);
+
+  const asset = assets.find((a) => a.id === item.assetId);
+  const hasFixed = Boolean(asset?.audioFixedUrl);
+  const useFixed = Boolean((item as { useFixedAudio?: boolean }).useFixedAudio);
+  const hasVolumeKfs = item.keyframes.some((k) => k.property === "volume");
+
+  const duck = async () => {
+    if (!projectId) return;
+    setDucking(true);
+    const toastId = toast.loading("Ducking music under speech…");
+    try {
+      const res = await engine.duck(projectId, { targetItemIds: [item.id] });
+      const r = res.results[0];
+      if (!r) {
+        const why = res.skipped[0]?.reason ?? "no speech overlaps this item";
+        toast.error(`Not ducked: ${why}`, { id: toastId });
+      } else {
+        toast.success(
+          `Ducked to ${Math.round(res.duckTo * 100)}% under ${res.speechSpans.length} speech span${res.speechSpans.length === 1 ? "" : "s"} · ${r.keyframeCount} keyframes`,
+          { id: toastId },
+        );
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Ducking failed", { id: toastId });
+    } finally {
+      setDucking(false);
+    }
+  };
+
+  const fix = async () => {
+    if (!projectId || !asset) return;
+    setFixing(true);
+    const toastId = toast.loading("Cleaning audio (highpass + denoise + loudnorm)…");
+    try {
+      const res = await engine.fixAudio(projectId, asset.id);
+      // Merge the updated asset (now carrying audioFixedUrl) into the store.
+      const map = new Map(assets.map((a) => [a.id, a]));
+      map.set(res.asset.id, res.asset);
+      setAssets([...map.values()]);
+      const lufs = res.stats.integratedLufs;
+      toast.success(
+        `Cleaned${lufs != null ? ` · ${lufs} LUFS` : ""}. Enable "Use cleaned audio".`,
+        { id: toastId },
+      );
+      // Auto-enable the cleaned track for this item.
+      onUpdate({ useFixedAudio: true });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Fix audio failed", { id: toastId });
+    } finally {
+      setFixing(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5 pt-1">
+      <button
+        onClick={duck}
+        disabled={ducking || !projectId}
+        className="flex w-full items-center justify-center gap-1.5 rounded-control border border-line-1 py-1.5 text-xs text-ink-0 hover:border-accent disabled:opacity-50"
+      >
+        {ducking ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Music className="h-3.5 w-3.5" />
+        )}
+        Duck under speech
+      </button>
+      {hasVolumeKfs && (
+        <p className="text-[11px] text-ink-2">
+          Volume keyframes are active on this clip (ducked under speech).
+        </p>
+      )}
+
+      <button
+        onClick={fix}
+        disabled={fixing || !asset}
+        className="flex w-full items-center justify-center gap-1.5 rounded-control border border-line-1 py-1.5 text-xs text-ink-0 hover:border-accent disabled:opacity-50"
+      >
+        {fixing ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Wand2 className="h-3.5 w-3.5" />
+        )}
+        Fix audio
+      </button>
+
+      <label
+        className={`flex items-center gap-2 text-xs ${hasFixed ? "text-ink-0" : "text-ink-2"}`}
+      >
+        <input
+          type="checkbox"
+          checked={useFixed}
+          disabled={!hasFixed}
+          onChange={(e) => onUpdate({ useFixedAudio: e.target.checked })}
+          className="accent-accent"
+        />
+        Use cleaned audio
+      </label>
+      <p className="text-[11px] text-ink-2">
+        {hasFixed
+          ? "Plays the cleaned variant in preview and export. The original is untouched."
+          : "Run Fix audio first to create a cleaned variant of this clip."}
+      </p>
+    </div>
   );
 }
 
