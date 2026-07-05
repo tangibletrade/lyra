@@ -11,6 +11,8 @@ import {
   Type,
   Search,
   X,
+  Clapperboard,
+  Scissors,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -24,6 +26,7 @@ import { itemFromAsset, newTextItem } from "@/lib/item-factory";
 import { useEditorStore } from "@/state/editor-store";
 import { Button } from "@/components/ui/button";
 import { Timecode } from "@/components/ui/timecode";
+import { useContextMenu, type MenuItem } from "@/components/ui/context-menu";
 
 export function AssetPanel() {
   const projectId = useEditorStore((s) => s.projectId);
@@ -161,6 +164,80 @@ export function AssetPanel() {
     }
   };
 
+  /* ---- asset-card context menu (item 2) ---- */
+  const menu = useContextMenu();
+
+  const toggleReference = async (asset: EngineAsset) => {
+    if (!projectId) return;
+    try {
+      const { asset: updated } = await engine.setAssetReference(
+        projectId,
+        asset.id,
+        !asset.isReference,
+      );
+      setAssets(allAssets.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)));
+      toast.success(
+        updated.isReference
+          ? "Marked as reference — moved to the Ref tab"
+          : "No longer a reference",
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Reference toggle failed");
+    }
+  };
+
+  const removeBg = async (asset: EngineAsset) => {
+    if (!projectId) return;
+    const toastId = toast.loading(
+      "Removing background… (first run downloads the model)",
+    );
+    try {
+      const { asset: created } = await engine.removeBackground(projectId, asset.id);
+      const map = new Map(allAssets.map((a) => [a.id, a]));
+      map.set(created.id, created);
+      setAssets([...map.values()]);
+      toast.success(`Created ${created.filename}`, { id: toastId });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Background removal failed", {
+        id: toastId,
+      });
+    }
+  };
+
+  const buildAssetMenu = (asset: EngineAsset): MenuItem[] => {
+    const items: MenuItem[] = [
+      {
+        label: "Add at playhead",
+        icon: <Plus />,
+        disabled: asset.status !== "ready",
+        onSelect: () => void addToTimeline(asset),
+      },
+      {
+        label: asset.isReference ? "Unmark reference" : "Mark as reference",
+        icon: <Clapperboard />,
+        onSelect: () => void toggleReference(asset),
+      },
+    ];
+    if (asset.kind === "image") {
+      items.push({
+        label: "Remove background",
+        icon: <Scissors />,
+        disabled: asset.status !== "ready",
+        onSelect: () => void removeBg(asset),
+      });
+    }
+    items.push(
+      { kind: "separator" },
+      {
+        label: "Delete media",
+        icon: <Trash2 />,
+        danger: true,
+        onSelect: () => void removeAsset(asset),
+      },
+    );
+    return items;
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-line-0 px-3 py-2">
@@ -254,12 +331,14 @@ export function AssetPanel() {
                   asset={a}
                   onAdd={() => addToTimeline(a)}
                   onRemove={() => removeAsset(a)}
+                  onMenu={(e) => menu.open(e, () => buildAssetMenu(a))}
                 />
               ))}
             </div>
           </>
         )}
       </div>
+      {menu.node}
     </div>
   );
 }
@@ -346,10 +425,12 @@ function AssetCard({
   asset,
   onAdd,
   onRemove,
+  onMenu,
 }: {
   asset: EngineAsset;
   onAdd: () => void;
   onRemove: () => void;
+  onMenu?: (e: React.MouseEvent) => void;
 }) {
   const thumb = absoluteUrl(asset.thumbUrl);
   const processing = asset.status !== "ready";
@@ -357,6 +438,7 @@ function AssetCard({
     <div
       className="group relative flex cursor-pointer items-center gap-2 rounded-card border border-line-0 bg-bg-2 p-2 hover:border-line-1"
       onClick={onAdd}
+      onContextMenu={onMenu}
       title={processing ? "Processing…" : "Click to add at playhead"}
     >
       <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-control bg-bg-1">

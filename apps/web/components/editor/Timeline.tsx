@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import type { Item, Track } from "@lyra/timeline";
+import type { Item, Track, Transform } from "@lyra/timeline";
 import { projectDuration } from "@lyra/timeline";
 import {
   Scissors,
@@ -14,6 +14,16 @@ import {
   ZoomIn,
   ZoomOut,
   Captions,
+  Eye,
+  EyeOff,
+  Volume2,
+  VolumeX,
+  Lock,
+  LockOpen,
+  ClipboardCopy,
+  ClipboardPaste,
+  Gauge,
+  Delete,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore, MIN_ZOOM, MAX_ZOOM } from "@/state/editor-store";
@@ -23,11 +33,18 @@ import { useTimelineActions, findItemById } from "./timeline-actions";
 import { filmstripStyle, WaveformCanvas } from "./clip-visuals";
 import { Button } from "@/components/ui/button";
 import { Timecode } from "@/components/ui/timecode";
+import { Tooltip } from "@/components/ui/tooltip";
+import { useContextMenu, type MenuItem } from "@/components/ui/context-menu";
 
 const TRACK_HEIGHT = 56;
 const RULER_HEIGHT = 28;
 const SNAP_PX = 8;
 const MIN_DURATION = 0.1;
+/** Fixed track-header rail width (DESIGN-SPEC: 44px mixer edge). */
+const RAIL_WIDTH = 44;
+/** Edge auto-scroll: zone width + px per frame. */
+const EDGE_ZONE = 48;
+const EDGE_STEP = 14;
 
 const KIND_ICON: Record<string, React.ReactNode> = {
   video: <Film className="h-3.5 w-3.5" />,
@@ -35,7 +52,20 @@ const KIND_ICON: Record<string, React.ReactNode> = {
   overlay: <Layers className="h-3.5 w-3.5" />,
 };
 
-export function Timeline() {
+/* -------------------------------------------------------------------------- */
+/* Copy/paste clipboards (module-level, per-session)                          */
+/* -------------------------------------------------------------------------- */
+
+interface CopiedProps {
+  transform?: Transform;
+  blendMode?: string;
+  volume?: number;
+  effects: Array<{ name: string; params: Record<string, unknown> }>;
+}
+let copiedProps: CopiedProps | null = null;
+let copiedClip: Item | null = null;
+
+export function Timeline({ height = 320 }: { height?: number }) {
   const project = useEditorStore((s) => s.project);
   const zoom = useEditorStore((s) => s.zoom);
   const setZoom = useEditorStore((s) => s.setZoom);
@@ -45,9 +75,11 @@ export function Timeline() {
   // re-rendering the whole track/clip tree (and, transitively, nothing here).
   const setPlayhead = useEditorStore((s) => s.setPlayhead);
   const selection = useEditorStore((s) => s.selection);
+  const select = useEditorStore((s) => s.select);
   const toggleSelect = useEditorStore((s) => s.toggleSelect);
   const clearSelection = useEditorStore((s) => s.clearSelection);
   const runOp = useEditorStore((s) => s.runOp);
+  const runOps = useEditorStore((s) => s.runOps);
   const patchLocal = useEditorStore((s) => s.patchLocal);
   const followClaude = useEditorStore((s) => s.followClaude);
   const lastAgentAt = useEditorStore((s) => s.lastAgentAt);
@@ -55,11 +87,13 @@ export function Timeline() {
   const agentFeed = useEditorStore((s) => s.agentFeed);
   const focusAgentFeedRow = useEditorStore((s) => s.focusAgentFeedRow);
   const actions = useTimelineActions();
+  const menu = useContextMenu();
 
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const lanesRef = React.useRef<HTMLDivElement>(null);
   const draggingRef = React.useRef(false);
   const snapGuideRef = React.useRef<HTMLDivElement>(null);
+  const marqueeRef = React.useRef<HTMLDivElement>(null);
   const [now, setNow] = React.useState(0);
 
   // Imperatively flash a vertical snap-guide at `timeSec` (or hide if null).
@@ -170,85 +204,506 @@ export function Timeline() {
     setZoom(next);
   };
 
-  // Ruler / empty-lane seek. Snaps the playhead to frame boundaries.
-  const seekFromClientX = (clientX: number) => {
-    const el = lanesRef.current;
+  // Ruler / empty-lane seek. Snaps the playhead to frame boundaries. (The lanes
+  // rect already shifts with the scroll offset, so no scrollLeft term here.)
+  const seekFromClientX = React.useCallback(
+    (clientX: number) => {
+      const el = lanesRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const proj = useEditorStore.getState().project;
+      let t = Math.max(0, (clientX - rect.left) / zoom);
+      const fps = proj?.fps ?? 30;
+      t = Math.round(t * fps) / fps;
+      setPlayhead(t);
+    },
+    [zoom, setPlayhead],
+  );
+
+  /* ---- edge auto-scroll during drags (item 7) ---- */
+  const scrollDirRef = React.useRef(0);
+  const edgeRafRef = React.useRef<number | null>(null);
+  const edgeScroll = React.useCallback((clientX: number) => {
+    const el = scrollRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const scroll = scrollRef.current?.scrollLeft ?? 0;
-    let t = Math.max(0, (clientX - rect.left + scroll) / zoom);
-    const fps = project?.fps ?? 30;
-    t = Math.round(t * fps) / fps;
-    setPlayhead(t);
+    const r = el.getBoundingClientRect();
+    let dir = 0;
+    if (clientX < r.left + EDGE_ZONE) dir = -1;
+    else if (clientX > r.right - EDGE_ZONE) dir = 1;
+    scrollDirRef.current = dir;
+    if (dir !== 0 && edgeRafRef.current == null) {
+      const step = () => {
+        const s = scrollRef.current;
+        if (!s || scrollDirRef.current === 0 || !draggingRef.current) {
+          edgeRafRef.current = null;
+          return;
+        }
+        s.scrollLeft += scrollDirRef.current * EDGE_STEP;
+        edgeRafRef.current = requestAnimationFrame(step);
+      };
+      edgeRafRef.current = requestAnimationFrame(step);
+    }
+  }, []);
+  const getScrollLeft = React.useCallback(
+    () => scrollRef.current?.scrollLeft ?? 0,
+    [],
+  );
+
+  /* ---- marquee multi-select on empty lane space (item 7) ---- */
+  const marqueeState = React.useRef<{
+    x0: number;
+    y0: number;
+    active: boolean;
+    additive: boolean;
+  } | null>(null);
+
+  const onLanesMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    const isEmptySpace =
+      target === lanesRef.current || target.dataset?.lane != null;
+    if (!isEmptySpace) return;
+    const rect = lanesRef.current!.getBoundingClientRect();
+    marqueeState.current = {
+      x0: e.clientX - rect.left,
+      y0: e.clientY - rect.top,
+      active: false,
+      additive: e.shiftKey,
+    };
+
+    const edgeScrollMarquee = (clientX: number) => {
+      const el = scrollRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (clientX < r.left + EDGE_ZONE) el.scrollLeft -= EDGE_STEP;
+      else if (clientX > r.right - EDGE_ZONE) el.scrollLeft += EDGE_STEP;
+    };
+
+    const onMove = (ev: MouseEvent) => {
+      const st = marqueeState.current;
+      const lanes = lanesRef.current;
+      const box = marqueeRef.current;
+      if (!st || !lanes || !box) return;
+      const r = lanes.getBoundingClientRect();
+      const x = ev.clientX - r.left;
+      const y = ev.clientY - r.top;
+      if (!st.active) {
+        if (Math.abs(x - st.x0) + Math.abs(y - st.y0) < 5) return;
+        st.active = true;
+        box.style.display = "block";
+      }
+      box.style.left = `${Math.min(st.x0, x)}px`;
+      box.style.top = `${Math.min(st.y0, y)}px`;
+      box.style.width = `${Math.abs(x - st.x0)}px`;
+      box.style.height = `${Math.abs(y - st.y0)}px`;
+      edgeScrollMarquee(ev.clientX);
+    };
+
+    const onUp = (ev: MouseEvent) => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      const st = marqueeState.current;
+      marqueeState.current = null;
+      const box = marqueeRef.current;
+      if (box) box.style.display = "none";
+      if (!st) return;
+      if (!st.active) {
+        // Plain click on empty lane space: clear selection + seek (original UX).
+        clearSelection();
+        seekFromClientX(ev.clientX);
+        return;
+      }
+      const lanes = lanesRef.current;
+      const proj = useEditorStore.getState().project;
+      if (!lanes || !proj) return;
+      const r = lanes.getBoundingClientRect();
+      const x1 = ev.clientX - r.left;
+      const y1 = ev.clientY - r.top;
+      const t0 = Math.min(st.x0, x1) / zoom;
+      const t1 = Math.max(st.x0, x1) / zoom;
+      const r0 = Math.max(0, Math.floor(Math.min(st.y0, y1) / TRACK_HEIGHT));
+      const r1 = Math.floor(Math.max(st.y0, y1) / TRACK_HEIGHT);
+      const ordered = [...proj.tracks].sort((a, b) => a.index - b.index);
+      const hitIds: string[] = [];
+      ordered.forEach((t, row) => {
+        if (row < r0 || row > r1) return;
+        if ((t as Track & { locked?: boolean }).locked) return; // locked tracks skipped
+        for (const i of t.items) {
+          if (i.end > t0 && i.start < t1) hitIds.push(i.id);
+        }
+      });
+      const cur = useEditorStore.getState().selection;
+      select(st.additive ? [...new Set([...cur, ...hitIds])] : hitIds);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
+
+  /* ---- context menu builders (item 2) ---- */
+
+  const buildClipMenu = React.useCallback(
+    (item: Item, track: Track): MenuItem[] => {
+      const playhead = useEditorStore.getState().playhead;
+      const audible = item.type === "video" || item.type === "audio";
+      const muted = audible && (item as { volume?: number }).volume === 0;
+      const speed =
+        (item as { timeRemap?: { speed?: number } }).timeRemap?.speed ?? 1;
+      const inRange = playhead > item.start + 0.001 && playhead < item.end - 0.001;
+      const trackLocked = Boolean((track as Track & { locked?: boolean }).locked);
+      const lockedAll = item.locked || trackLocked;
+
+      const items: MenuItem[] = [
+        {
+          label: "Split at playhead",
+          icon: <Scissors />,
+          hint: "S",
+          disabled: !inRange || lockedAll,
+          onSelect: () =>
+            void runOp("splitItem", { itemId: item.id, time: playhead }).catch(
+              (e) => toast.error(e instanceof Error ? e.message : "Split failed"),
+            ),
+        },
+        {
+          label: "Duplicate",
+          icon: <Copy />,
+          hint: "Ctrl+D",
+          disabled: trackLocked,
+          onSelect: () =>
+            void runOp("cloneItem", { itemId: item.id }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Duplicate failed"),
+            ),
+        },
+        { kind: "separator" },
+        {
+          label: "Copy clip",
+          icon: <ClipboardCopy />,
+          onSelect: () => {
+            copiedClip = item;
+            toast.message("Clip copied — right-click a lane to paste");
+          },
+        },
+        {
+          label: "Copy properties",
+          icon: <ClipboardCopy />,
+          onSelect: () => {
+            copiedProps = {
+              transform: (item as { transform?: Transform }).transform,
+              blendMode: (item as { blendMode?: string }).blendMode,
+              volume: (item as { volume?: number }).volume,
+              effects: item.effects.map((fx) => ({
+                name: fx.name,
+                params: fx.params as Record<string, unknown>,
+              })),
+            };
+            toast.message("Properties copied");
+          },
+        },
+        {
+          label: "Paste properties",
+          icon: <ClipboardPaste />,
+          disabled: copiedProps == null || lockedAll,
+          onSelect: () => {
+            const cp = copiedProps;
+            if (!cp) return;
+            const ops: Array<{ op: string; args: Record<string, unknown> }> = [];
+            if (cp.transform && "transform" in item) {
+              ops.push({
+                op: "setTransform",
+                args: { itemId: item.id, transform: cp.transform },
+              });
+            }
+            if (cp.volume != null && audible) {
+              ops.push({
+                op: "setVolume",
+                args: { itemId: item.id, volume: cp.volume },
+              });
+            }
+            if (cp.blendMode !== undefined && item.type !== "audio") {
+              ops.push({
+                op: "setBlendMode",
+                args: { itemId: item.id, blendMode: cp.blendMode ?? null },
+              });
+            }
+            if (cp.effects.length > 0) {
+              ops.push({
+                op: "writeEffects",
+                args: { itemId: item.id, add: cp.effects },
+              });
+            }
+            if (ops.length === 0) {
+              toast.message("Nothing compatible to paste");
+              return;
+            }
+            void runOps(ops).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Paste failed"),
+            );
+          },
+        },
+        { kind: "separator" },
+      ];
+
+      if (audible) {
+        items.push({
+          label: muted ? "Unmute clip" : "Mute clip",
+          icon: muted ? <Volume2 /> : <VolumeX />,
+          disabled: lockedAll,
+          onSelect: () =>
+            void runOp("setVolume", {
+              itemId: item.id,
+              volume: muted ? 1 : 0,
+            }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Volume failed"),
+            ),
+        });
+        for (const s of [0.5, 1, 1.5, 2]) {
+          items.push({
+            label: `Speed ${s}×${speed === s ? "  ·  current" : ""}`,
+            icon: <Gauge />,
+            disabled: lockedAll,
+            onSelect: () =>
+              void runOp("setTimeRemap", {
+                itemId: item.id,
+                timeRemap: s === 1 ? null : { speed: s, reverse: false },
+              }).catch((e) =>
+                toast.error(e instanceof Error ? e.message : "Speed failed"),
+              ),
+          });
+        }
+        items.push({ kind: "separator" });
+      }
+
+      items.push(
+        {
+          label: "Ripple delete",
+          icon: <Delete />,
+          hint: "Shift+Del",
+          disabled: trackLocked,
+          onSelect: () => {
+            select([item.id]);
+            void actions.rippleDeleteSelected();
+          },
+        },
+        {
+          label: "Delete",
+          icon: <Trash2 />,
+          hint: "Del",
+          danger: true,
+          disabled: trackLocked,
+          onSelect: () =>
+            void runOp("deleteItems", { itemIds: [item.id] }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Delete failed"),
+            ),
+        },
+      );
+      return items;
+    },
+    [runOp, runOps, actions, select],
+  );
+
+  const buildLaneMenu = React.useCallback(
+    (track: Track, clientX: number): MenuItem[] => {
+      const t = track as Track & {
+        muted?: boolean;
+        hidden?: boolean;
+        locked?: boolean;
+      };
+      const lanes = lanesRef.current;
+      const rect = lanes?.getBoundingClientRect();
+      const atTime = rect ? Math.max(0, (clientX - rect.left) / zoom) : 0;
+      const audible = track.kind !== "overlay";
+      const visual = track.kind !== "audio";
+
+      const items: MenuItem[] = [
+        {
+          label: "Paste clip here",
+          icon: <ClipboardPaste />,
+          disabled: copiedClip == null || Boolean(t.locked),
+          onSelect: () => {
+            const src = copiedClip;
+            if (!src) return;
+            const dur = src.end - src.start;
+            const { id: _id, trackId: _tid, ...rest } = src as unknown as Record<
+              string,
+              unknown
+            >;
+            void runOp("addItem", {
+              item: { ...rest, start: atTime, end: atTime + dur },
+              trackId: track.id,
+            }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Paste failed"),
+            );
+          },
+        },
+        { kind: "separator" },
+        {
+          label: "Add video track",
+          icon: <Film />,
+          onSelect: () =>
+            void runOp("addTrack", { kind: "video" }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Add track failed"),
+            ),
+        },
+        {
+          label: "Add audio track",
+          icon: <Music />,
+          onSelect: () =>
+            void runOp("addTrack", { kind: "audio" }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Add track failed"),
+            ),
+        },
+        {
+          label: "Add overlay track",
+          icon: <Layers />,
+          onSelect: () =>
+            void runOp("addTrack", { kind: "overlay" }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Add track failed"),
+            ),
+        },
+        { kind: "separator" },
+      ];
+      if (visual) {
+        items.push({
+          label: t.hidden ? "Show track" : "Hide track",
+          icon: t.hidden ? <Eye /> : <EyeOff />,
+          onSelect: () =>
+            void runOp("setTrackProps", {
+              trackId: track.id,
+              hidden: !t.hidden,
+            }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Track update failed"),
+            ),
+        });
+      }
+      if (audible) {
+        items.push({
+          label: t.muted ? "Unmute track" : "Mute track",
+          icon: t.muted ? <Volume2 /> : <VolumeX />,
+          onSelect: () =>
+            void runOp("setTrackProps", {
+              trackId: track.id,
+              muted: !t.muted,
+            }).catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Track update failed"),
+            ),
+        });
+      }
+      items.push({
+        label: t.locked ? "Unlock track" : "Lock track",
+        icon: t.locked ? <LockOpen /> : <Lock />,
+        onSelect: () =>
+          void runOp("setTrackProps", {
+            trackId: track.id,
+            locked: !t.locked,
+          }).catch((e) =>
+            toast.error(e instanceof Error ? e.message : "Track update failed"),
+          ),
+      });
+      return items;
+    },
+    [runOp, zoom],
+  );
+
+  /* ---- alt-drag duplicate (item 7): add a copy at the drop position ---- */
+  const duplicateAt = React.useCallback(
+    (itemId: string, start: number, trackId: string) => {
+      const proj = useEditorStore.getState().project;
+      if (!proj) return;
+      const src = findItemById(proj, itemId);
+      if (!src) return;
+      const dur = src.end - src.start;
+      const { id: _id, trackId: _tid, ...rest } = src as unknown as Record<
+        string,
+        unknown
+      >;
+      void runOp("addItem", {
+        item: { ...rest, start, end: start + dur },
+        trackId,
+      }).catch((e) =>
+        toast.error(e instanceof Error ? e.message : "Duplicate failed"),
+      );
+    },
+    [runOp],
+  );
 
   if (!project) return null;
 
   return (
-    <div className="relative flex h-[320px] shrink-0 flex-col border-t border-line-0 bg-bg-1">
+    <div
+      className="relative flex shrink-0 flex-col border-t border-line-0 bg-bg-1"
+      style={{ height }}
+    >
       {followClaude && agentFeed.length > 0 && (
         <AgentActivityFeed rows={agentFeed} onSelect={focusAgentFeedRow} />
       )}
       {/* Toolbar */}
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line-0 px-2">
-        <Button size="sm" variant="ghost" onClick={() => void actions.splitAtPlayhead()} title="Split (S)">
-          <Scissors className="h-3.5 w-3.5" /> Split
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => void actions.deleteSelected()}
-          disabled={selection.length === 0}
-          title="Delete (Del)"
-        >
-          <Trash2 className="h-3.5 w-3.5" /> Delete
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => void actions.duplicateSelected()}
-          disabled={selection.length === 0}
-          title="Duplicate (Ctrl+D)"
-        >
-          <Copy className="h-3.5 w-3.5" /> Duplicate
-        </Button>
-        <div className="mx-1 h-4 w-px bg-line-0" />
-        <Button size="sm" variant="ghost" onClick={() => void actions.undo()} title="Undo (Ctrl+Z)">
-          <Undo2 className="h-3.5 w-3.5" />
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => void actions.redo()} title="Redo (Ctrl+Shift+Z)">
-          <Redo2 className="h-3.5 w-3.5" />
-        </Button>
-        <div className="ml-auto flex items-center gap-1">
-          <Button size="icon" variant="ghost" onClick={() => setZoom(zoom * 0.85)} title="Zoom out">
-            <ZoomOut className="h-3.5 w-3.5" />
+        <Tooltip label="Split at playhead" hint="S">
+          <Button size="sm" variant="ghost" onClick={() => void actions.splitAtPlayhead()}>
+            <Scissors className="h-3.5 w-3.5" /> Split
           </Button>
+        </Tooltip>
+        <Tooltip label="Delete selected" hint="Del">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void actions.deleteSelected()}
+            disabled={selection.length === 0}
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Delete
+          </Button>
+        </Tooltip>
+        <Tooltip label="Duplicate selected" hint="Ctrl+D">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void actions.duplicateSelected()}
+            disabled={selection.length === 0}
+          >
+            <Copy className="h-3.5 w-3.5" /> Duplicate
+          </Button>
+        </Tooltip>
+        <div className="mx-1 h-4 w-px bg-line-0" />
+        <Tooltip label="Undo" hint="Ctrl+Z">
+          <Button size="icon" variant="ghost" onClick={() => void actions.undo()} aria-label="Undo">
+            <Undo2 className="h-3.5 w-3.5" />
+          </Button>
+        </Tooltip>
+        <Tooltip label="Redo" hint="Ctrl+Shift+Z">
+          <Button size="icon" variant="ghost" onClick={() => void actions.redo()} aria-label="Redo">
+            <Redo2 className="h-3.5 w-3.5" />
+          </Button>
+        </Tooltip>
+        <div className="ml-auto flex items-center gap-1">
+          <Tooltip label="Zoom out" hint="−">
+            <Button size="icon" variant="ghost" onClick={() => setZoom(zoom * 0.85)} aria-label="Zoom out">
+              <ZoomOut className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
           <span className="w-14 text-center font-mono tabular-nums text-[11px] text-ink-2">
             {Math.round(zoom)}px/s
           </span>
-          <Button size="icon" variant="ghost" onClick={() => setZoom(zoom * 1.15)} title="Zoom in">
-            <ZoomIn className="h-3.5 w-3.5" />
-          </Button>
+          <Tooltip label="Zoom in" hint="+">
+            <Button size="icon" variant="ghost" onClick={() => setZoom(zoom * 1.15)} aria-label="Zoom in">
+              <ZoomIn className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
         </div>
       </div>
 
-      {/* Scroll area: fixed left gutter + scrollable lanes */}
+      {/* Scroll area: fixed 44px header rail + scrollable lanes */}
       <div className="flex min-h-0 flex-1">
-        {/* Track gutter */}
+        {/* Track header rail (item 3) — mixer edge */}
         <div
-          className="w-28 shrink-0 border-r border-line-1 bg-bg-1"
-          style={{ paddingTop: RULER_HEIGHT }}
+          className="shrink-0 border-r border-line-1 bg-bg-1"
+          style={{ width: RAIL_WIDTH, paddingTop: RULER_HEIGHT }}
         >
           {tracks.map((t) => (
-            <div
+            <TrackHeaderCell
               key={t.id}
-              className="flex items-center gap-1.5 border-b border-line-0 px-2 text-[11px] text-ink-1"
-              style={{ height: TRACK_HEIGHT }}
-            >
-              {KIND_ICON[t.kind]}
-              <span className="capitalize">{t.kind}</span>
-              <span className="ml-auto font-mono tabular-nums text-ink-2">{t.index}</span>
-            </div>
+              track={t}
+              onMenu={(e) => menu.open(e, () => buildLaneMenu(t, e.clientX))}
+            />
           ))}
         </div>
 
@@ -272,13 +727,7 @@ export function Timeline() {
             <div
               ref={lanesRef}
               className="relative"
-              onMouseDown={(e) => {
-                // Click empty lane area → seek + clear selection.
-                if (e.target === e.currentTarget) {
-                  clearSelection();
-                  seekFromClientX(e.clientX);
-                }
-              }}
+              onMouseDown={onLanesMouseDown}
             >
               {tracks.map((track) => (
                 <TrackLane
@@ -290,13 +739,22 @@ export function Timeline() {
                   onSelect={(id, additive) => toggleSelect(id, additive)}
                   snap={snap}
                   tracks={tracks}
-                  onSeekEmpty={seekFromClientX}
-                  clearSelection={clearSelection}
                   highlightedIds={highlightedIds}
                   showSnapGuide={showSnapGuide}
+                  onClipMenu={(e, item) =>
+                    menu.open(e, () => buildClipMenu(item, track))
+                  }
+                  onLaneMenu={(e) =>
+                    menu.open(e, () => buildLaneMenu(track, e.clientX))
+                  }
+                  edgeScroll={edgeScroll}
+                  getScrollLeft={getScrollLeft}
                   onDragState={(active) => {
                     draggingRef.current = active;
-                    if (!active) showSnapGuide(null);
+                    if (!active) {
+                      scrollDirRef.current = 0;
+                      showSnapGuide(null);
+                    }
                   }}
                   onMove={(itemId, start, trackId) => {
                     const cur = findItemById(project, itemId);
@@ -309,6 +767,7 @@ export function Timeline() {
                         toast.error(err instanceof Error ? err.message : "move failed"),
                     );
                   }}
+                  onDuplicate={duplicateAt}
                   onTrim={(itemId, edge, timeSec) => {
                     const cur = findItemById(project, itemId);
                     if (!cur) return;
@@ -328,6 +787,13 @@ export function Timeline() {
                   Drop media here or ask Claude
                 </div>
               )}
+
+              {/* Marquee rect (imperative — display:none until active) */}
+              <div
+                ref={marqueeRef}
+                className="pointer-events-none absolute z-40 border border-accent bg-sel"
+                style={{ display: "none" }}
+              />
             </div>
 
             {/* Snap guide (imperative — flashes on snap during a drag) */}
@@ -364,7 +830,138 @@ export function Timeline() {
           </div>
         </div>
       </div>
+      {menu.node}
     </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Track header rail cell (item 3)                                            */
+/* -------------------------------------------------------------------------- */
+
+function TrackHeaderCell({
+  track,
+  onMenu,
+}: {
+  track: Track;
+  onMenu: (e: React.MouseEvent) => void;
+}) {
+  const runOp = useEditorStore((s) => s.runOp);
+  const t = track as Track & {
+    name?: string;
+    muted?: boolean;
+    hidden?: boolean;
+    locked?: boolean;
+  };
+  const [renaming, setRenaming] = React.useState(false);
+  const [draft, setDraft] = React.useState("");
+  const label = t.name ?? `${track.kind} ${track.index}`;
+  const visual = track.kind !== "audio";
+
+  const setProps = (patch: Record<string, unknown>) =>
+    void runOp("setTrackProps", { trackId: track.id, ...patch }).catch((e) =>
+      toast.error(e instanceof Error ? e.message : "Track update failed"),
+    );
+
+  const saveRename = () => {
+    setRenaming(false);
+    const name = draft.trim();
+    if (name !== (t.name ?? "")) setProps({ name: name || null });
+  };
+
+  return (
+    <div
+      className="relative flex flex-col items-center justify-center gap-1 border-b border-line-0"
+      style={{ height: TRACK_HEIGHT }}
+      onDoubleClick={() => {
+        setDraft(t.name ?? "");
+        setRenaming(true);
+      }}
+      onContextMenu={onMenu}
+      data-track-header={track.id}
+    >
+      <Tooltip label={`${label} — double-click to rename`} side="right">
+        <span className={t.hidden ? "text-ink-2" : "text-ink-1"}>
+          {KIND_ICON[track.kind]}
+        </span>
+      </Tooltip>
+      <div className="flex items-center gap-px">
+        {visual ? (
+          <RailToggle
+            active={Boolean(t.hidden)}
+            label={t.hidden ? "Show track" : "Hide track"}
+            onClick={() => setProps({ hidden: !t.hidden })}
+          >
+            {t.hidden ? <EyeOff /> : <Eye />}
+          </RailToggle>
+        ) : (
+          <RailToggle
+            active={Boolean(t.muted)}
+            label={t.muted ? "Unmute track" : "Mute track"}
+            onClick={() => setProps({ muted: !t.muted })}
+          >
+            {t.muted ? <VolumeX /> : <Volume2 />}
+          </RailToggle>
+        )}
+        <RailToggle
+          active={Boolean(t.locked)}
+          label={t.locked ? "Unlock track" : "Lock track"}
+          onClick={() => setProps({ locked: !t.locked })}
+        >
+          {t.locked ? <Lock /> : <LockOpen />}
+        </RailToggle>
+      </div>
+
+      {renaming && (
+        <div className="absolute left-full top-1 z-50 ml-1">
+          <input
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={saveRename}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              if (e.key === "Escape") setRenaming(false);
+            }}
+            placeholder={`${track.kind} ${track.index}`}
+            className="h-6 w-36 rounded-control border border-accent bg-bg-0 px-1.5 text-[11px] text-ink-0 outline-none"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RailToggle({
+  active,
+  label,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip label={label} side="right">
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick();
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+        aria-label={label}
+        aria-pressed={active}
+        className={`flex h-4 w-4 items-center justify-center rounded-[3px] transition-colors [&>svg]:h-3 [&>svg]:w-3 ${
+          active
+            ? "bg-accent-dim text-accent"
+            : "text-ink-2 hover:bg-bg-3 hover:text-ink-0"
+        }`}
+      >
+        {children}
+      </button>
+    </Tooltip>
   );
 }
 
@@ -427,8 +1024,20 @@ function Ruler({
   for (let t = 0; t <= total; t += step) ticks.push(t);
 
   const dragging = React.useRef(false);
+  // Hover timecode ghost (item 7) — shows the exact time under the cursor.
+  const [hover, setHover] = React.useState<number | null>(null);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+
+  const timeFromClientX = (clientX: number): number => {
+    const el = rootRef.current;
+    if (!el) return 0;
+    const r = el.getBoundingClientRect();
+    return Math.max(0, (clientX - r.left) / zoom);
+  };
+
   return (
     <div
+      ref={rootRef}
       className="relative select-none border-b border-line-0 bg-bg-1"
       style={{ height }}
       onMouseDown={(e) => {
@@ -437,9 +1046,13 @@ function Ruler({
       }}
       onMouseMove={(e) => {
         if (dragging.current) onSeek(e.clientX);
+        setHover(timeFromClientX(e.clientX));
       }}
       onMouseUp={() => (dragging.current = false)}
-      onMouseLeave={() => (dragging.current = false)}
+      onMouseLeave={() => {
+        dragging.current = false;
+        setHover(null);
+      }}
     >
       {ticks.map((t) => (
         <div
@@ -455,6 +1068,18 @@ function Ruler({
           />
         </div>
       ))}
+      {hover != null && (
+        <div
+          className="pointer-events-none absolute top-0 z-10 h-full w-px bg-line-1"
+          style={{ left: hover * zoom }}
+        >
+          <Timecode
+            seconds={Math.round(hover * fps) / fps}
+            fps={fps}
+            className="absolute left-1.5 top-0.5 rounded-control bg-bg-3 px-1 text-[11px] text-ink-1"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -473,11 +1098,14 @@ function TrackLane({
   tracks,
   onMove,
   onTrim,
-  onSeekEmpty,
-  clearSelection,
+  onDuplicate,
   highlightedIds,
   showSnapGuide,
   onDragState,
+  onClipMenu,
+  onLaneMenu,
+  edgeScroll,
+  getScrollLeft,
 }: {
   track: Track;
   zoom: number;
@@ -488,22 +1116,24 @@ function TrackLane({
   tracks: Track[];
   onMove: (itemId: string, start: number, trackId: string) => void;
   onTrim: (itemId: string, edge: "start" | "end", timeSec: number) => void;
-  onSeekEmpty: (clientX: number) => void;
-  clearSelection: () => void;
+  onDuplicate: (itemId: string, start: number, trackId: string) => void;
   highlightedIds: Set<string>;
   showSnapGuide: (timeSec: number | null) => void;
   onDragState: (active: boolean) => void;
+  onClipMenu: (e: React.MouseEvent, item: Item) => void;
+  onLaneMenu: (e: React.MouseEvent) => void;
+  edgeScroll: (clientX: number) => void;
+  getScrollLeft: () => number;
 }) {
+  const t = track as Track & { hidden?: boolean; locked?: boolean };
   return (
     <div
-      className="relative border-b border-line-0"
+      className={`relative border-b border-line-0 ${t.hidden ? "opacity-40" : ""}`}
       style={{ height }}
       data-track-id={track.id}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          clearSelection();
-          onSeekEmpty(e.clientX);
-        }
+      data-lane
+      onContextMenu={(e) => {
+        if (e.target === e.currentTarget) onLaneMenu(e);
       }}
     >
       {track.items.map((item) => (
@@ -516,11 +1146,16 @@ function TrackLane({
           onSelect={onSelect}
           snap={snap}
           tracks={tracks}
+          trackLocked={Boolean(t.locked)}
           highlighted={highlightedIds.has(item.id)}
           onDragState={onDragState}
           showSnapGuide={showSnapGuide}
           onMove={onMove}
           onTrim={onTrim}
+          onDuplicate={onDuplicate}
+          onMenu={onClipMenu}
+          edgeScroll={edgeScroll}
+          getScrollLeft={getScrollLeft}
         />
       ))}
     </div>
@@ -548,9 +1183,17 @@ function clipColor(type: Item["type"], selected: boolean): string {
 }
 
 type DragMode =
-  | { kind: "move"; startX: number; startY: number; origStart: number }
-  | { kind: "trim-start"; startX: number; origStart: number }
-  | { kind: "trim-end"; startX: number; origEnd: number };
+  | {
+      kind: "move";
+      startX: number;
+      startY: number;
+      origStart: number;
+      startScroll: number;
+      /** Alt held at drag start → duplicate on drop instead of move. */
+      dup: boolean;
+    }
+  | { kind: "trim-start"; startX: number; origStart: number; startScroll: number }
+  | { kind: "trim-end"; startX: number; origEnd: number; startScroll: number };
 
 function ClipView({
   item,
@@ -560,11 +1203,16 @@ function ClipView({
   onSelect,
   snap,
   tracks,
+  trackLocked,
   onMove,
   onTrim,
+  onDuplicate,
   highlighted,
   onDragState,
   showSnapGuide,
+  onMenu,
+  edgeScroll,
+  getScrollLeft,
 }: {
   item: Item;
   zoom: number;
@@ -573,11 +1221,16 @@ function ClipView({
   onSelect: (id: string, additive: boolean) => void;
   snap: (t: number, excludeId?: string) => number;
   tracks: Track[];
+  trackLocked: boolean;
   highlighted: boolean;
   onDragState: (active: boolean) => void;
   showSnapGuide: (timeSec: number | null) => void;
   onMove: (itemId: string, start: number, trackId: string) => void;
   onTrim: (itemId: string, edge: "start" | "end", timeSec: number) => void;
+  onDuplicate: (itemId: string, start: number, trackId: string) => void;
+  onMenu: (e: React.MouseEvent, item: Item) => void;
+  edgeScroll: (clientX: number) => void;
+  getScrollLeft: () => number;
 }) {
   const drag = React.useRef<DragMode | null>(null);
   const [preview, setPreview] = React.useState<{
@@ -585,6 +1238,8 @@ function ClipView({
     end: number;
     dy: number;
   } | null>(null);
+
+  const locked = item.locked || trackLocked;
 
   // One-shot selection glow: pulse when this clip transitions to selected.
   const [glow, setGlow] = React.useState(false);
@@ -600,14 +1255,17 @@ function ClipView({
   }, [selected]);
 
   const onPointerDownBody = (e: React.PointerEvent) => {
+    if (e.button === 2) return; // right-click → context menu path
     e.stopPropagation();
     onSelect(item.id, e.shiftKey);
-    if (item.locked) return;
+    if (locked) return;
     drag.current = {
       kind: "move",
       startX: e.clientX,
       startY: e.clientY,
       origStart: item.start,
+      startScroll: getScrollLeft(),
+      dup: e.altKey,
     };
     onDragState(true);
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -615,13 +1273,24 @@ function ClipView({
 
   const onPointerDownEdge =
     (edge: "start" | "end") => (e: React.PointerEvent) => {
+      if (e.button === 2) return;
       e.stopPropagation();
       onSelect(item.id, false);
-      if (item.locked) return;
+      if (locked) return;
       drag.current =
         edge === "start"
-          ? { kind: "trim-start", startX: e.clientX, origStart: item.start }
-          : { kind: "trim-end", startX: e.clientX, origEnd: item.end };
+          ? {
+              kind: "trim-start",
+              startX: e.clientX,
+              origStart: item.start,
+              startScroll: getScrollLeft(),
+            }
+          : {
+              kind: "trim-end",
+              startX: e.clientX,
+              origEnd: item.end,
+              startScroll: getScrollLeft(),
+            };
       onDragState(true);
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
     };
@@ -630,7 +1299,11 @@ function ClipView({
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
-    const dxSec = (e.clientX - d.startX) / zoom;
+    // Include the scroll delta so edge auto-scroll keeps the clip under the
+    // pointer instead of drifting.
+    const dxSec =
+      (e.clientX - d.startX + (getScrollLeft() - d.startScroll)) / zoom;
+    edgeScroll(e.clientX);
     if (d.kind === "move") {
       const rawStart = Math.max(0, d.origStart + dxSec);
       const newStart = snap(rawStart, item.id);
@@ -678,10 +1351,19 @@ function ClipView({
         Math.min(tracks.length - 1, curIdx + laneShift),
       );
       const targetTrack = tracks[targetIdx]!;
+      const targetLocked = Boolean(
+        (targetTrack as Track & { locked?: boolean }).locked,
+      );
       const moved =
         Math.abs(p.start - d.origStart) > 0.001 ||
         targetTrack.id !== item.trackId;
-      if (moved) onMove(item.id, p.start, targetTrack.id);
+      if (!moved) return;
+      if (targetLocked && targetTrack.id !== item.trackId) {
+        toast.message("Target track is locked");
+        return;
+      }
+      if (d.dup) onDuplicate(item.id, p.start, targetTrack.id);
+      else onMove(item.id, p.start, targetTrack.id);
     } else if (d.kind === "trim-start") {
       if (Math.abs(p.start - item.start) > 0.001)
         onTrim(item.id, "start", p.start);
@@ -739,7 +1421,7 @@ function ClipView({
       className={`absolute top-1 flex flex-col overflow-hidden rounded-clip border text-[11px] ${clipColor(
         item.type,
         selected,
-      )} ${item.locked ? "opacity-60" : "cursor-grab active:cursor-grabbing"} ${
+      )} ${locked ? "opacity-60" : "cursor-grab active:cursor-grabbing"} ${
         glow && !highlighted ? "lyra-flash" : ""
       }`}
       style={{
@@ -756,7 +1438,11 @@ function ClipView({
       onPointerDown={onPointerDownBody}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      title={`${item.type} ${item.id}`}
+      onContextMenu={(e) => {
+        onSelect(item.id, false);
+        onMenu(e, item);
+      }}
+      title={`${item.type} ${item.id}${locked ? " (locked)" : " — Alt-drag duplicates"}`}
     >
       {/* Media background: filmstrip (video) / tiled thumb (image) */}
       {mediaBg && (
@@ -795,6 +1481,7 @@ function ClipView({
         {item.type === "caption" && (
           <Captions className="h-3 w-3 shrink-0" aria-label="Captions" />
         )}
+        {locked && <Lock className="h-3 w-3 shrink-0 text-ink-2" aria-label="Locked" />}
         <span className="truncate">{clipLabel(item)}</span>
       </div>
 
@@ -823,7 +1510,7 @@ function AgentActivityFeed({
 }) {
   const [collapsed, setCollapsed] = React.useState(false);
   return (
-    <div className="absolute bottom-3 left-32 z-50 w-72 overflow-hidden rounded-card border border-ai/20 bg-bg-1 shadow-float backdrop-blur">
+    <div className="absolute bottom-3 left-16 z-50 w-72 overflow-hidden rounded-card border border-ai/20 bg-bg-1 shadow-float backdrop-blur">
       <button
         className="flex h-7 w-full items-center justify-between border-b border-line-0 px-2 text-left text-[11px] font-semibold text-ai"
         onClick={() => setCollapsed((v) => !v)}

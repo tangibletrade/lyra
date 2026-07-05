@@ -14,7 +14,13 @@ import { RightRail } from "./RightRail";
 import { PresetBrowser } from "./PresetBrowser";
 import { VoiceOverDrawer } from "./VoiceOverDrawer";
 import { ChatDrawer } from "../chat/ChatDrawer";
+import { useChatStore } from "../chat/chat-store";
 import { useEditorKeyboard } from "./useEditorKeyboard";
+import { usePanelLayout } from "./panel-layout";
+import { Splitter } from "./Splitter";
+import { CommandPalette } from "./CommandPalette";
+import { ShortcutsOverlay } from "./ShortcutsOverlay";
+import { OnboardingHints } from "./OnboardingHints";
 
 export function Editor({
   projectId,
@@ -58,6 +64,16 @@ export function Editor({
 
   useEditorKeyboard();
 
+  // Global `lyra:toggle-chat` (bindings registry "C" + palette) → chat drawer.
+  React.useEffect(() => {
+    const onToggle = () => useChatStore.getState().toggle();
+    window.addEventListener("lyra:toggle-chat", onToggle);
+    return () => window.removeEventListener("lyra:toggle-chat", onToggle);
+  }, []);
+
+  // Resizable panel layout (item 4) — persisted, double-click resets.
+  const { layout, setDim, commit, reset: resetDim } = usePanelLayout();
+
   const project = useEditorStore((s) => s.project);
   const railDrawer = useEditorStore((s) => s.railDrawer);
   if (!project) return null;
@@ -67,22 +83,49 @@ export function Editor({
       <TopBar />
       <div className="flex min-h-0 flex-1">
         <div className="lyra-settle lyra-settle-1 flex min-h-0">
-          <LeftPanel />
+          <LeftPanel width={layout.left} />
         </div>
+        <Splitter
+          orientation="vertical"
+          start={layout.left}
+          sign={1}
+          onDrag={(v) => setDim("left", v)}
+          onCommit={commit}
+          onReset={() => resetDim("left")}
+        />
         <div className="lyra-settle lyra-settle-2 flex min-w-0 flex-1 flex-col">
           <PreviewPanel />
+          <Splitter
+            orientation="horizontal"
+            start={layout.timeline}
+            sign={-1}
+            onDrag={(v) => setDim("timeline", v)}
+            onCommit={commit}
+            onReset={() => resetDim("timeline")}
+          />
           <div className="lyra-settle lyra-settle-4 flex min-h-0 flex-col">
-            <Timeline />
+            <Timeline height={layout.timeline} />
           </div>
         </div>
+        <Splitter
+          orientation="vertical"
+          start={layout.inspector}
+          sign={-1}
+          onDrag={(v) => setDim("inspector", v)}
+          onCommit={commit}
+          onReset={() => resetDim("inspector")}
+        />
         <div className="lyra-settle lyra-settle-3 flex min-h-0">
-          <Inspector />
+          <Inspector width={layout.inspector} />
         </div>
         {railDrawer === "presets" && <PresetBrowser />}
         {railDrawer === "voiceover" && <VoiceOverDrawer />}
         <RightRail />
         <ChatDrawer />
       </div>
+      <CommandPalette />
+      <ShortcutsOverlay />
+      <OnboardingHints />
     </div>
   );
 }

@@ -2,16 +2,37 @@
 import * as React from "react";
 import type { Item, Mask, Project } from "@lyra/timeline";
 import { EFFECT_REGISTRY, listEffects, CAPTION_TEMPLATES } from "@lyra/timeline";
-import { Plus, Trash2, Wand2, Square, Circle, X, Scissors, Loader2 } from "lucide-react";
+import {
+  Plus,
+  Trash2,
+  Wand2,
+  Square,
+  Circle,
+  X,
+  Scissors,
+  Loader2,
+  ChevronRight,
+  Film,
+  Music,
+  Image as ImageIcon,
+  Type as TypeIcon,
+  Captions as CaptionsIcon,
+  Sparkles,
+  Copy,
+  AlignStartVertical,
+  AlignCenterVertical,
+  AlignEndVertical,
+} from "lucide-react";
 import { toast } from "sonner";
 import { engine } from "@/lib/engine-client";
 import { useEditorStore } from "@/state/editor-store";
 import { useDebouncedOp } from "./useDebouncedOp";
-import { findItemById } from "./timeline-actions";
+import { findItemById, useTimelineActions } from "./timeline-actions";
 import { KeyframeControl } from "./keyframe-control";
 import { ScrubNumber } from "@/components/ui/scrub-number";
 import { Slider } from "@/components/ui/slider";
 import { Dropdown, DropdownItem } from "@/components/ui/dropdown";
+import { Timecode } from "@/components/ui/timecode";
 
 /** Visual items that support a CSS mix-blend-mode. */
 const BLEND_MODES = [
@@ -65,7 +86,18 @@ function patchLocalItem(
   };
 }
 
-export function Inspector() {
+/** Type icon shown in the sticky selection header. */
+const TYPE_ICON: Record<string, React.ReactNode> = {
+  video: <Film className="h-3.5 w-3.5" />,
+  audio: <Music className="h-3.5 w-3.5" />,
+  image: <ImageIcon className="h-3.5 w-3.5" />,
+  text: <TypeIcon className="h-3.5 w-3.5" />,
+  shape: <Square className="h-3.5 w-3.5" />,
+  caption: <CaptionsIcon className="h-3.5 w-3.5" />,
+  motionGraphic: <Sparkles className="h-3.5 w-3.5" />,
+};
+
+export function Inspector({ width = 288 }: { width?: number }) {
   const project = useEditorStore((s) => s.project);
   const selection = useEditorStore((s) => s.selection);
   const patchLocal = useEditorStore((s) => s.patchLocal);
@@ -94,17 +126,29 @@ export function Inspector() {
 
   if (!project) return null;
 
+  // Multi-select: shared actions instead of a blank panel (item 6).
+  if (!item && selection.length > 1) {
+    return (
+      <aside
+        ref={asideRef}
+        className="flex shrink-0 flex-col border-l border-line-0 bg-bg-1"
+        style={{ width }}
+      >
+        <MultiSelectPanel project={project} selection={selection} />
+      </aside>
+    );
+  }
+
   if (!item) {
     return (
       <aside
         ref={asideRef}
-        className="flex w-72 shrink-0 flex-col border-l border-line-0 bg-bg-1"
+        className="flex shrink-0 flex-col border-l border-line-0 bg-bg-1"
+        style={{ width }}
       >
         <Header>Inspector</Header>
         <div className="p-4 text-center text-xs text-ink-2">
-          {selection.length > 1
-            ? `${selection.length} items selected`
-            : "Select a clip to edit its properties"}
+          Select a clip to edit its properties
         </div>
       </aside>
     );
@@ -138,12 +182,22 @@ export function Inspector() {
   return (
     <aside
       ref={asideRef}
-      className="lyra-scroll flex w-72 shrink-0 flex-col overflow-y-auto border-l border-line-0 bg-bg-1"
+      className="lyra-scroll flex shrink-0 flex-col overflow-y-auto border-l border-line-0 bg-bg-1"
+      style={{ width }}
     >
-      <Header>
-        <span className="capitalize">{item.type}</span>
-        <span className="ml-2 font-mono tabular-nums text-[11px] text-ink-2">{item.id}</span>
-      </Header>
+      {/* Sticky selection header: type icon + label + timecode range (item 6). */}
+      <div className="sticky top-0 z-10 flex h-9 shrink-0 items-center gap-2 border-b border-line-0 bg-bg-1 px-3">
+        <span className="text-ink-1">{TYPE_ICON[item.type]}</span>
+        <span className="micro-label">{item.type}</span>
+        <span className="truncate font-mono tabular-nums text-[11px] text-ink-2" title={item.id}>
+          {item.id}
+        </span>
+        <span className="ml-auto flex items-center gap-1 text-[11px] text-ink-1">
+          <Timecode seconds={item.start} fps={project.fps} />
+          <span className="text-ink-2">→</span>
+          <Timecode seconds={item.end} fps={project.fps} />
+        </span>
+      </div>
 
       {hasTransform && transform && (
         <Section title="Transform">
@@ -1180,6 +1234,132 @@ function Header({ children }: { children: React.ReactNode }) {
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* Multi-select shared actions (item 6)                                       */
+/* -------------------------------------------------------------------------- */
+
+function MultiSelectPanel({
+  project,
+  selection,
+}: {
+  project: Project;
+  selection: string[];
+}) {
+  const runOps = useEditorStore((s) => s.runOps);
+  const actions = useTimelineActions();
+
+  const items = selection
+    .map((id) => findItemById(project, id))
+    .filter((i): i is Item => Boolean(i));
+  const transformables = items.filter((i) => "transform" in i);
+
+  /** Align selected items on the canvas via a batched setTransform. */
+  const align = (pos: "left" | "center" | "right") => {
+    if (transformables.length === 0) return;
+    const offset = Math.round(project.width * 0.25);
+    const x = pos === "left" ? -offset : pos === "right" ? offset : 0;
+    void runOps(
+      transformables.map((i) => ({
+        op: "setTransform",
+        args: { itemId: i.id, transform: { x } },
+      })),
+    ).catch((e) =>
+      toast.error(e instanceof Error ? e.message : "Align failed"),
+    );
+  };
+
+  const t0 = items.length ? Math.min(...items.map((i) => i.start)) : 0;
+  const t1 = items.length ? Math.max(...items.map((i) => i.end)) : 0;
+
+  return (
+    <>
+      <div className="sticky top-0 z-10 flex h-9 shrink-0 items-center gap-2 border-b border-line-0 bg-bg-1 px-3">
+        <span className="micro-label">{selection.length} selected</span>
+        <span className="ml-auto flex items-center gap-1 text-[11px] text-ink-1">
+          <Timecode seconds={t0} fps={project.fps} />
+          <span className="text-ink-2">→</span>
+          <Timecode seconds={t1} fps={project.fps} />
+        </span>
+      </div>
+      <Section title="Shared actions">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => void actions.duplicateSelected()}
+            className="flex items-center justify-center gap-1.5 rounded-control border border-line-1 py-1.5 text-xs text-ink-0 transition-colors hover:border-accent"
+          >
+            <Copy className="h-3.5 w-3.5" /> Duplicate
+          </button>
+          <button
+            onClick={() => void actions.deleteSelected()}
+            className="flex items-center justify-center gap-1.5 rounded-control border border-line-1 py-1.5 text-xs text-danger transition-colors hover:border-danger"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Delete
+          </button>
+        </div>
+      </Section>
+      {transformables.length > 0 && (
+        <Section title="Align on canvas">
+          <div className="grid grid-cols-3 gap-1">
+            <button
+              onClick={() => align("left")}
+              className="flex items-center justify-center gap-1 rounded-control border border-line-1 py-1.5 text-[11px] text-ink-1 transition-colors hover:border-accent hover:text-ink-0"
+              title="Align left"
+            >
+              <AlignStartVertical className="h-3.5 w-3.5" /> Left
+            </button>
+            <button
+              onClick={() => align("center")}
+              className="flex items-center justify-center gap-1 rounded-control border border-line-1 py-1.5 text-[11px] text-ink-1 transition-colors hover:border-accent hover:text-ink-0"
+              title="Align center"
+            >
+              <AlignCenterVertical className="h-3.5 w-3.5" /> Center
+            </button>
+            <button
+              onClick={() => align("right")}
+              className="flex items-center justify-center gap-1 rounded-control border border-line-1 py-1.5 text-[11px] text-ink-1 transition-colors hover:border-accent hover:text-ink-0"
+              title="Align right"
+            >
+              <AlignEndVertical className="h-3.5 w-3.5" /> Right
+            </button>
+          </div>
+          <p className="text-[11px] text-ink-2">
+            Applies to the {transformables.length} visual item
+            {transformables.length === 1 ? "" : "s"} in the selection.
+          </p>
+        </Section>
+      )}
+    </>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Collapsible section with open-state memory (item 6)                        */
+/* -------------------------------------------------------------------------- */
+
+const SECTIONS_KEY = "lyra.inspectorSections";
+
+function loadSectionState(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(SECTIONS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : {};
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, boolean>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSectionState(title: string, open: boolean) {
+  try {
+    const cur = loadSectionState();
+    cur[title] = open;
+    window.localStorage.setItem(SECTIONS_KEY, JSON.stringify(cur));
+  } catch {
+    /* ignore */
+  }
+}
+
 function Section({
   title,
   children,
@@ -1190,15 +1370,47 @@ function Section({
   /** Optional data-* marker used to scroll/flash this section from the rail. */
   marker?: string;
 }) {
+  // Memory key ignores dynamic suffixes ("Graphic · Title Card" → "Graphic").
+  const memKey = title.split("·")[0]!.trim();
+  const [open, setOpen] = React.useState(true);
+  React.useEffect(() => {
+    setOpen(loadSectionState()[memKey] !== false);
+  }, [memKey]);
+
+  // The rail "Effects" button focuses this section — make sure it's expanded.
+  React.useEffect(() => {
+    if (marker !== "effects-section") return;
+    const onFocus = () => setOpen(true);
+    window.addEventListener("lyra:focus-effects", onFocus);
+    return () => window.removeEventListener("lyra:focus-effects", onFocus);
+  }, [marker]);
+
+  const toggle = () => {
+    setOpen((v) => {
+      saveSectionState(memKey, !v);
+      return !v;
+    });
+  };
+
   return (
     <div
-      className="border-b border-line-0 p-3 transition-colors"
+      className="border-b border-line-0 transition-colors"
       {...(marker ? { [`data-${marker}`]: "" } : {})}
     >
-      <div className="micro-label mb-2">
-        {title}
-      </div>
-      <div className="flex flex-col gap-2">{children}</div>
+      <button
+        onClick={toggle}
+        aria-expanded={open}
+        className="flex w-full items-center gap-1 px-3 pb-1 pt-3 text-left"
+      >
+        <ChevronRight
+          className={`h-3 w-3 text-ink-2 transition-transform duration-[120ms] ${
+            open ? "rotate-90" : ""
+          }`}
+        />
+        <span className="micro-label">{title}</span>
+      </button>
+      {open && <div className="flex flex-col gap-2 p-3 pt-1">{children}</div>}
+      {!open && <div className="pb-2" />}
     </div>
   );
 }

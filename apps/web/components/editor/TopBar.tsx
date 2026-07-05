@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp } from "lucide-react";
 import { toast } from "sonner";
 import {
   STYLE_PRESETS,
@@ -14,6 +14,7 @@ import { ENGINE_URL } from "@/lib/config";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Dropdown, DropdownItem } from "@/components/ui/dropdown";
+import { Tooltip } from "@/components/ui/tooltip";
 import { ExportDialog } from "./ExportDialog";
 import { HistoryDrawer, useCheckpointShortcut } from "./HistoryDrawer";
 import { ArticleDrawer } from "./ArticleDrawer";
@@ -50,6 +51,13 @@ export function TopBar() {
 
   // Ctrl+S / Cmd+S → save a manual checkpoint ("Saved ✓" toast).
   useCheckpointShortcut();
+
+  // Command palette "Export MP4" → open the export dialog.
+  React.useEffect(() => {
+    const onOpen = () => setExportOpen(true);
+    window.addEventListener("lyra:open-export", onOpen);
+    return () => window.removeEventListener("lyra:open-export", onOpen);
+  }, []);
 
   React.useEffect(() => {
     const tick = () => setNow(Date.now());
@@ -158,15 +166,28 @@ export function TopBar() {
           {pending > 0 ? "Saving…" : wsStatus === "open" ? "All changes saved" : wsStatus}
         </div>
         <ChatToggleButton />
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setHistoryOpen((v) => !v)}
-          title="History & checkpoints (Ctrl+S saves)"
-          aria-label="History"
-        >
-          <History className="h-4 w-4" />
-        </Button>
+        <Tooltip label="History & checkpoints" hint="Ctrl+S">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setHistoryOpen((v) => !v)}
+            aria-label="History"
+          >
+            <History className="h-4 w-4" />
+          </Button>
+        </Tooltip>
+        <Tooltip label="Keyboard shortcuts" hint="?">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent("lyra:shortcuts"))
+            }
+            aria-label="Keyboard shortcuts"
+          >
+            <CircleHelp className="h-4 w-4" />
+          </Button>
+        </Tooltip>
         <Button variant="ghost" size="sm" onClick={() => setArticleOpen(true)} title="Write a LinkedIn article from this video">
           <PenLine className="h-3.5 w-3.5" /> Article
         </Button>
@@ -205,15 +226,16 @@ function ChatToggleButton() {
   const open = useChatStore((s) => s.open);
   const toggle = useChatStore((s) => s.toggle);
   return (
-    <Button
-      variant={open ? "outline" : "ghost"}
-      size="icon"
-      onClick={toggle}
-      title="AI Copilot (C)"
-      aria-label="AI Copilot"
-    >
-      <MessageSquare className={cn("h-4 w-4", open && "text-ai")} />
-    </Button>
+    <Tooltip label="AI Copilot" hint="C">
+      <Button
+        variant={open ? "outline" : "ghost"}
+        size="icon"
+        onClick={toggle}
+        aria-label="AI Copilot"
+      >
+        <MessageSquare className={cn("h-4 w-4", open && "text-ai")} />
+      </Button>
+    </Tooltip>
   );
 }
 

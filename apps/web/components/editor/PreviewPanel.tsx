@@ -7,13 +7,21 @@ import {
   SkipBack,
   SkipForward,
   Maximize,
+  ArrowUp,
+  ArrowDown,
+  Square,
+  Circle,
+  X,
+  Wand2,
 } from "lucide-react";
+import { toast } from "sonner";
 import { TimelineComposition } from "@lyra/compositions";
-import { projectDuration } from "@lyra/timeline";
+import { projectDuration, type Item, type Track } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
 import { buildAssetMap } from "@/lib/assets";
 import { Button } from "@/components/ui/button";
 import { Timecode } from "@/components/ui/timecode";
+import { useContextMenu, type MenuItem } from "@/components/ui/context-menu";
 import {
   PlatformPreview,
   PREVIEW_MODES,
@@ -153,6 +161,127 @@ export function PreviewPanel() {
     setPlayhead(next / fps);
   };
 
+  /* ---- canvas-item context menu (item 2): arrange z / mask / effects ---- */
+  const menu = useContextMenu();
+
+  const buildCanvasMenu = React.useCallback((): MenuItem[] => {
+    const st = useEditorStore.getState();
+    const proj = st.project;
+    if (!proj) return [];
+    // Target: the selected item, else the topmost visual item under the playhead.
+    let target: Item | undefined;
+    if (st.selection.length >= 1) {
+      target = proj.tracks
+        .flatMap((t) => t.items)
+        .find((i) => i.id === st.selection[0]);
+    }
+    if (!target) {
+      const ordered = [...proj.tracks].sort((a, b) => a.index - b.index);
+      for (const t of ordered) {
+        const hit = t.items.find(
+          (i) =>
+            i.type !== "audio" && st.playhead >= i.start && st.playhead < i.end,
+        );
+        if (hit) {
+          target = hit;
+          break;
+        }
+      }
+    }
+    if (!target) return [];
+    const item = target;
+    st.select([item.id]);
+
+    const visualTracks = [...proj.tracks]
+      .filter((t) => t.kind !== "audio")
+      .sort((a, b) => a.index - b.index); // topmost first
+    const pos = visualTracks.findIndex((t) => t.id === item.trackId);
+    const above: Track | undefined = pos > 0 ? visualTracks[pos - 1] : undefined;
+    const below: Track | undefined =
+      pos >= 0 && pos < visualTracks.length - 1 ? visualTracks[pos + 1] : undefined;
+
+    const move = (track: Track) =>
+      void st
+        .runOp("moveItem", {
+          itemId: item.id,
+          start: item.start,
+          trackId: track.id,
+        })
+        .catch((e) =>
+          toast.error(e instanceof Error ? e.message : "Arrange failed"),
+        );
+
+    const addMask = (shape: "rect" | "ellipse") =>
+      void st
+        .runOp("setMask", {
+          itemId: item.id,
+          mask: {
+            shape,
+            points: [
+              { x: 0.1, y: 0.1 },
+              { x: 0.9, y: 0.9 },
+            ],
+            feather: 0,
+            inverted: false,
+            keyframes: [],
+          },
+        })
+        .catch((e) =>
+          toast.error(e instanceof Error ? e.message : "Add mask failed"),
+        );
+
+    const items: MenuItem[] = [
+      {
+        label: `Bring forward (${item.id})`,
+        icon: <ArrowUp />,
+        disabled: !above || item.locked,
+        onSelect: () => above && move(above),
+      },
+      {
+        label: "Send backward",
+        icon: <ArrowDown />,
+        disabled: !below || item.locked,
+        onSelect: () => below && move(below),
+      },
+      { kind: "separator" },
+      {
+        label: "Add rect mask",
+        icon: <Square />,
+        disabled: item.locked || item.type === "audio",
+        onSelect: () => addMask("rect"),
+      },
+      {
+        label: "Add ellipse mask",
+        icon: <Circle />,
+        disabled: item.locked || item.type === "audio",
+        onSelect: () => addMask("ellipse"),
+      },
+    ];
+    if (item.mask) {
+      items.push({
+        label: "Remove mask",
+        icon: <X />,
+        disabled: item.locked,
+        onSelect: () =>
+          void st
+            .runOp("removeMask", { itemId: item.id })
+            .catch((e) =>
+              toast.error(e instanceof Error ? e.message : "Remove mask failed"),
+            ),
+      });
+    }
+    items.push(
+      { kind: "separator" },
+      {
+        label: "Edit effects…",
+        icon: <Wand2 />,
+        onSelect: () =>
+          window.dispatchEvent(new CustomEvent("lyra:focus-effects")),
+      },
+    );
+    return items;
+  }, []);
+
   if (!project) return null;
 
   // Fitted canvas size (aspect-correct letterboxing inside the padded box).
@@ -216,6 +345,7 @@ export function PreviewPanel() {
         className={`relative min-h-0 flex-1 bg-black ${
           zoomMode === "fit" || platformActive ? "overflow-auto" : "overflow-auto"
         }`}
+        onContextMenu={(e) => menu.open(e, buildCanvasMenu)}
       >
         {platformActive ? (
           <div
@@ -323,6 +453,7 @@ export function PreviewPanel() {
           </Button>
         </div>
       </div>
+      {menu.node}
     </div>
   );
 }

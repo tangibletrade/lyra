@@ -23,7 +23,7 @@ const TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
 
 const KNOWN_TABS = new Set<Tab>(["assets", "reference", "transcript"]);
 
-export function LeftPanel() {
+export function LeftPanel({ width = 256 }: { width?: number }) {
   const [tab, setTab] = React.useState<Tab>("assets");
   const leftTab = useEditorStore((s) => s.leftTab);
   const clearLeftTabRequest = useEditorStore((s) => s.clearLeftTabRequest);
@@ -37,7 +37,10 @@ export function LeftPanel() {
   }, [leftTab, clearLeftTabRequest]);
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-line-0 bg-bg-1">
+    <aside
+      className="flex shrink-0 flex-col border-r border-line-0 bg-bg-1"
+      style={{ width }}
+    >
       <div className="flex shrink-0 border-b border-line-0">
         {TABS.map((t) => (
           <button
