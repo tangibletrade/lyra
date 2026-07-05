@@ -2,7 +2,8 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Plus, Trash2, Loader2, PlugZap, Pencil, Copy } from "lucide-react";
+import Link from "next/link";
+import { Film, Plus, Trash2, Loader2, PlugZap, Pencil, Copy, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { engine, type ProjectSummary } from "@/lib/engine-client";
 import { timeAgo } from "@/lib/format";
@@ -61,10 +62,18 @@ export default function HomePage() {
             <p className="text-sm text-ink-2">Self-hosted AI video editor</p>
           </div>
         </div>
-        <Button variant="primary" onClick={openWizard}>
-          <Plus className="h-4 w-4" />
-          New project
-        </Button>
+        <div className="flex items-center gap-2">
+          <Link href="/farm">
+            <Button variant="outline">
+              <Sparkles className="h-4 w-4 text-ai" />
+              Clip Farm
+            </Button>
+          </Link>
+          <Button variant="primary" onClick={openWizard}>
+            <Plus className="h-4 w-4" />
+            New project
+          </Button>
+        </div>
       </header>
 
       <NewProjectWizard

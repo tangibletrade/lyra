@@ -397,6 +397,71 @@ export interface SfxEntry {
   duration: number;
 }
 
+/* -------------------------------- clip farm (18) -------------------------- */
+
+export type FarmRunStatus =
+  | "queued"
+  | "mining"
+  | "assembling"
+  | "done"
+  | "error"
+  | "deleted";
+
+export type FarmClipStatus =
+  | "assembling"
+  | "exporting"
+  | "ready"
+  | "error"
+  | "flagged";
+
+export interface FarmRun {
+  id: string;
+  sourceProjectId: string;
+  sourceAssetIds: string[];
+  personas: string[];
+  params: { clipsPerPersona: number; variation?: number };
+  status: FarmRunStatus;
+  note: string;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+  /** Present on list responses. */
+  clipCount?: number;
+  readyCount?: number;
+  approvedCount?: number;
+}
+
+export interface FarmClipExportStatus {
+  aspect: string;
+  jobId: string;
+  status: string;
+  progress: number;
+  outputUrl?: string;
+}
+
+export interface FarmClip {
+  id: string;
+  runId: string;
+  projectId: string;
+  persona: string;
+  personaName: string;
+  score: number;
+  hook: string;
+  caption: string;
+  segmentStart: number;
+  segmentEnd: number;
+  durationSec: number;
+  mainItemId: string | null;
+  exports: Array<{ aspect: string; jobId: string }>;
+  status: FarmClipStatus;
+  approved: boolean;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+  /** Attached by GET run / PATCH clip. */
+  exportStatuses?: FarmClipExportStatus[];
+}
+
 export class EngineError extends Error {
   status: number;
   code?: string;
@@ -1027,6 +1092,57 @@ export const engine = {
       method: "POST",
       body: JSON.stringify({ ...body, responseType: "json" }),
     }),
+
+  /* -------------------------------- clip farm (18) ----------------------- */
+
+  /** Create a dedicated "farm inbox" project to drop raw footage into. */
+  createFarmInbox: (name?: string) =>
+    req<{ project: ProjectSummary }>("/api/farm/inbox", {
+      method: "POST",
+      body: JSON.stringify(name ? { name } : {}),
+    }),
+
+  /** Start a farm run: mine + assemble clips per persona from the source project. */
+  startFarmRun: (body: {
+    sourceProjectId: string;
+    personas: string[];
+    clipsPerPersona?: number;
+    assetIds?: string[];
+  }) =>
+    req<{ run: FarmRun }>("/api/farm/runs", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listFarmRuns: () => req<{ runs: FarmRun[] }>("/api/farm/runs"),
+
+  getFarmRun: (id: string) =>
+    req<{ run: FarmRun; clips: FarmClip[] }>(
+      `/api/farm/runs/${encodeURIComponent(id)}`,
+    ),
+
+  deleteFarmRun: (id: string) =>
+    req<{ ok: boolean; note: string }>(
+      `/api/farm/runs/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+
+  /** Edit a clip's caption/hook or approve/reject it. */
+  updateFarmClip: (
+    id: string,
+    body: { caption?: string; hook?: string; approved?: boolean },
+  ) =>
+    req<{ clip: FarmClip }>(`/api/farm/clips/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
+  /** Regenerate a clip (re-assemble with variation) — yields a fresh project. */
+  regenerateFarmClip: (id: string) =>
+    req<{ clip: FarmClip }>(
+      `/api/farm/clips/${encodeURIComponent(id)}/regenerate`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
 };
 
 export interface ThumbnailCanvasSize {

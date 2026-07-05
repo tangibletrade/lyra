@@ -20,6 +20,7 @@ import { reviewRoute, sharesRoute } from "./routes/review.js";
 import { stockRoute } from "./routes/stock.js";
 import { personasRoute } from "./routes/personas.js";
 import { memeRoute } from "./routes/meme.js";
+import { farmRoute } from "./routes/farm.js";
 import { loadOptionalToolModules } from "./mcp/tools.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
@@ -71,6 +72,7 @@ app.route("/api/projects", sharesRoute); // Wave 13V: share management
 app.route("/api", stockRoute); // Wave 15-P2: stock media search/import + settings
 app.route("/api", personasRoute); // Wave 17: personas ("modes") CRUD
 app.route("/api", memeRoute); // Wave 17: meme SFX library + meme moves
+app.route("/api", farmRoute); // Wave 18: Clip Farm (mine → assemble → board)
 
 async function main(): Promise<void> {
   ensureDataDirs();

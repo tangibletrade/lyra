@@ -457,6 +457,24 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-meme.ts not present — fine.
   }
+
+  // Wave 18: Clip Farm tools (runClipFarm, getFarmStatus, listFarmClips). Same
+  // flat register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-farm.js")) as {
+      registerFarmTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerFarmTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerFarmTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-farm.ts not present — fine.
+  }
 }
 
 /**
