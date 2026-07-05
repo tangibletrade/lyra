@@ -1,6 +1,6 @@
 import type { Project } from "@lyra/timeline";
 import type { AssetMeta } from "../db/repo.js";
-import type { Transcript, TranscriptWord } from "./whisper.js";
+import type { Transcript, TranscriptWord, TranscriptUtterance } from "./whisper.js";
 
 /**
  * Map asset transcripts onto timeline placement. Shared by the MCP `context`
@@ -23,6 +23,8 @@ export interface TimelineWord {
   /** Original asset-time (for reference). */
   assetStart: number;
   assetEnd: number;
+  /** Wave 14D: diarized speaker label ("SPEAKER_1"), when present. */
+  speaker?: string;
 }
 
 export interface TimelineUtterance {
@@ -32,6 +34,8 @@ export interface TimelineUtterance {
   start: number;
   end: number;
   words: TimelineWord[];
+  /** Wave 14D: diarized speaker label ("SPEAKER_1"), when present. */
+  speaker?: string;
 }
 
 interface MediaItemLike {
@@ -118,6 +122,7 @@ export function timelineWords(
         end: round(end),
         assetStart: w.start,
         assetEnd: w.end,
+        speaker: (w as TranscriptWord & { speaker?: string }).speaker,
       });
     }
   }
@@ -156,6 +161,7 @@ export function timelineUtterances(
           end: round(tEnd),
           assetStart: w.start,
           assetEnd: w.end,
+          speaker: (w as TranscriptWord & { speaker?: string }).speaker,
         });
       }
       if (words.length === 0) continue;
@@ -169,6 +175,7 @@ export function timelineUtterances(
         start,
         end,
         words,
+        speaker: (u as TranscriptUtterance & { speaker?: string }).speaker,
       });
     }
   }

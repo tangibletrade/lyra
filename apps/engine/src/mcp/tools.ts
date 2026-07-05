@@ -845,12 +845,13 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
     "addCaptions",
     {
       description:
-        "Add caption items (one per chunk of up to 5 words) to an overlay track. Pass explicit utterances:[{words:[{text,start,end}]}], OR omit them to auto-build captions from the transcripts of video/audio items already on the timeline (word times are mapped to timeline time). style may be a template NAME (clean-bottom | karaoke-highlight | bold-center-word | subtle-lower — see listCaptionTemplates) or an inline style object. Optional trackId (defaults to an overlay track).",
+        "Add caption items (one per chunk of up to 5 words) to an overlay track. Pass explicit utterances:[{words:[{text,start,end}], speaker?}], OR omit them to auto-build captions from the transcripts of video/audio items already on the timeline (word times are mapped to timeline time; diarized speaker labels are carried through). style may be a template NAME (clean-bottom | karaoke-highlight | bold-center-word | subtle-lower — see listCaptionTemplates) or an inline style object. perSpeakerStyles maps a speaker label (e.g. \"SPEAKER_1\") to a template name or inline style, overriding `style` for that speaker's captions (each caption carries its speaker's style + a `speaker` field). Optional trackId (defaults to an overlay track).",
       inputSchema: {
         ...projectIdParam,
         utterances: z
           .array(
             z.object({
+              speaker: z.string().optional(),
               words: z
                 .array(
                   z.object({
@@ -867,6 +868,12 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           .union([z.string(), z.record(z.unknown())])
           .optional()
           .describe("Template name or inline CaptionStyle object."),
+        perSpeakerStyles: z
+          .record(z.union([z.string(), z.record(z.unknown())]))
+          .optional()
+          .describe(
+            'Per-speaker style overrides, keyed by diarized label, e.g. {"SPEAKER_1":"bold-center-word","SPEAKER_2":"karaoke-highlight"}. Value is a template name or inline CaptionStyle.',
+          ),
         trackId: z.string().optional(),
         maxWordsPerCaption: z
           .number()
@@ -877,17 +884,19 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           .describe("Words per caption chunk (default 5)."),
       },
     },
-    async ({ projectId, utterances, style, trackId, maxWordsPerCaption }) =>
+    async ({ projectId, utterances, style, perSpeakerStyles, trackId, maxWordsPerCaption }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         const project = await loadProject(id);
         const chunkSize = maxWordsPerCaption ?? 5;
 
-        // Source utterances: explicit, or built from timeline transcripts.
+        // Source utterances: explicit, or built from timeline transcripts. Each
+        // group carries an optional speaker label for per-speaker styling.
         type W = { text: string; start: number; end: number };
-        let wordGroups: W[][];
+        type Group = { words: W[]; speaker?: string };
+        let groups: Group[];
         if (utterances && utterances.length > 0) {
-          wordGroups = utterances.map((u) => u.words);
+          groups = utterances.map((u) => ({ words: u.words, speaker: u.speaker }));
         } else {
           const assets = await dbListAssets(id);
           const utts = timelineUtterances(project, assets);
@@ -896,20 +905,40 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
               "NO_UTTERANCES: No utterances provided and no timeline media has a transcript yet. Upload/place a video or audio clip and wait for analysis, or pass utterances explicitly.",
             );
           }
-          wordGroups = utts.map((u) =>
-            u.words.map((w) => ({ text: w.text.trim(), start: w.start, end: w.end })),
-          );
+          groups = utts.map((u) => ({
+            words: u.words.map((w) => ({ text: w.text.trim(), start: w.start, end: w.end })),
+            speaker: u.speaker,
+          }));
         }
 
-        // Resolve style (template name or inline object) once.
-        const resolvedStyle = resolveCaptionStyle(
+        // Resolve the base style once, and each per-speaker style once (cached).
+        const baseStyle = resolveCaptionStyle(
           style as string | Record<string, unknown> | undefined,
         );
+        const speakerStyleCache = new Map<string, ReturnType<typeof resolveCaptionStyle>>();
+        const styleForSpeaker = (speaker?: string) => {
+          if (speaker && perSpeakerStyles && speaker in perSpeakerStyles) {
+            if (!speakerStyleCache.has(speaker)) {
+              speakerStyleCache.set(
+                speaker,
+                resolveCaptionStyle(
+                  perSpeakerStyles[speaker] as string | Record<string, unknown>,
+                ),
+              );
+            }
+            return speakerStyleCache.get(speaker);
+          }
+          return baseStyle;
+        };
 
-        // Chunk each utterance into <=chunkSize-word captions.
+        // Chunk each utterance into <=chunkSize-word captions, styling by speaker.
         const ops: { op: string; args?: unknown }[] = [];
         let count = 0;
-        for (const words of wordGroups) {
+        const speakersSeen = new Set<string>();
+        for (const group of groups) {
+          const words = group.words;
+          const resolvedStyle = styleForSpeaker(group.speaker);
+          if (group.speaker) speakersSeen.add(group.speaker);
           for (let i = 0; i < words.length; i += chunkSize) {
             const chunk = words.slice(i, i + chunkSize);
             if (chunk.length === 0) continue;
@@ -923,6 +952,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
               words: chunk,
             };
             if (resolvedStyle) item.style = resolvedStyle;
+            if (group.speaker) item.speaker = group.speaker;
             ops.push({ op: "addItem", args: { item, trackId } });
             count++;
           }
@@ -930,8 +960,12 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
         if (ops.length === 0) {
           throw new Error("NO_CAPTIONS: nothing to caption (empty word set).");
         }
+        const speakerNote =
+          speakersSeen.size > 0
+            ? ` across ${speakersSeen.size} speaker(s)`
+            : "";
         return mutate(id, ops, (before, after) => ({
-          summary: `Added ${count} caption item(s)${utterances ? "" : " from timeline transcripts"}.`,
+          summary: `Added ${count} caption item(s)${utterances ? "" : " from timeline transcripts"}${speakerNote}.`,
           affectedItemIds: newItemIds(before, after),
         }));
       }),

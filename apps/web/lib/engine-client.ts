@@ -39,6 +39,8 @@ export interface EngineAsset {
   transcriptSummary?: string;
   tags?: string[];
   analysis?: Record<string, string>;
+  /** Wave 14D: friendly display names for diarized speaker labels. */
+  speakerNames?: Record<string, string>;
   /** Wave 12B: beat grid + onsets for audio/music assets (source-time seconds). */
   beats?: { bpm: number; offset: number; beats: number[]; onsets: number[] };
   /** Wave 5: marks a style/inspiration reference (hidden from Footage tab). */
@@ -401,6 +403,34 @@ export const engine = {
       { method: "PATCH", body: JSON.stringify({ isReference }) },
     ),
 
+  /**
+   * Wave 14D: rename diarized speakers. Pass a partial map (label → display
+   * name); an empty string clears an override. Returns the updated asset.
+   */
+  setSpeakerNames: (
+    id: string,
+    assetId: string,
+    speakerNames: Record<string, string>,
+  ) =>
+    req<{ asset: EngineAsset }>(
+      `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}`,
+      { method: "PATCH", body: JSON.stringify({ speakerNames }) },
+    ),
+
+  /** Wave 14D: (re)run speaker diarization on an asset that has a transcript. */
+  diarizeAsset: (id: string, assetId: string) =>
+    req<{
+      status: "done" | "skipped";
+      speakers: number;
+      labels: string[];
+      model?: string;
+      reason?: string;
+      asset: EngineAsset;
+    }>(
+      `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/diarize`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
   /** Remove the background from an image asset → new transparent-PNG asset. */
   removeBackground: (id: string, assetId: string) =>
     req<{ asset: EngineAsset }>(
@@ -542,6 +572,17 @@ export const engine = {
       `/api/projects/${encodeURIComponent(id)}/thumbnails/${encodeURIComponent(tid)}`,
       { method: "DELETE" },
     ),
+
+  /**
+   * Absolute URL for the engine-composited still at `tSeconds`
+   * (GET /api/projects/:id/frame?t=…, returns image/png). Used by the color
+   * scopes as the "composited truth" fallback when DOM sampling of the preview
+   * video isn't representative (multiple stacked layers, image/text-only, etc).
+   */
+  frameUrl: (id: string, tSeconds: number) =>
+    `${ENGINE_URL}/api/projects/${encodeURIComponent(id)}/frame?t=${encodeURIComponent(
+      String(Math.max(0, tSeconds)),
+    )}`,
 
   /** ffmpeg full-res frame grab → new image asset. */
   extractFrame: (id: string, assetId: string, tSeconds: number) =>

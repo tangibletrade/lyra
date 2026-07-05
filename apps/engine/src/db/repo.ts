@@ -71,6 +71,12 @@ export interface AssetMeta {
   }>;
   /** Detected transcript language (whisper). */
   language?: string;
+  /**
+   * Wave 14D: user-facing display names for diarized speaker labels, e.g.
+   * `{ SPEAKER_1: "Host", SPEAKER_2: "Guest" }`. The transcript keeps the stable
+   * SPEAKER_N ids; this maps them to friendly names shown across the UI.
+   */
+  speakerNames?: Record<string, string>;
   /** Wave 5: marks a style/inspiration reference (excluded from Footage tab). */
   isReference?: boolean;
   /** Wave 5: derived transparent PNG URL after background removal. */

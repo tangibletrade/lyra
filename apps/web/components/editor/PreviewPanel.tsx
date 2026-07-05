@@ -27,6 +27,7 @@ import {
   PREVIEW_MODES,
 } from "@/components/preview-overlays/PlatformPreview";
 import type { PlatformId } from "@/components/preview-overlays/platforms";
+import { ScopesPanel } from "@/components/scopes/ScopesPanel";
 
 /**
  * Center preview. Renders TimelineComposition via @remotion/player. Keeps
@@ -46,6 +47,8 @@ export function PreviewPanel() {
   const assets = useEditorStore((s) => s.assets);
   const setPlayhead = useEditorStore((s) => s.setPlayhead);
   const playhead = useEditorStore((s) => s.playhead);
+  const scopesOpen = useEditorStore((s) => s.scopesOpen);
+  const setScopesOpen = useEditorStore((s) => s.setScopesOpen);
 
   const playerRef = React.useRef<PlayerRef>(null);
   const [playing, setPlaying] = React.useState(false);
@@ -368,7 +371,16 @@ export function PreviewPanel() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-bg-0">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-bg-0">
+      {/* Color scopes overlay — anchored to the panel frame (not the scrollable
+          stage) so it stays put while the canvas pans/zooms. Reads the stage
+          ref to locate preview <video> elements for DOM sampling. */}
+      {scopesOpen && (
+        <ScopesPanel
+          stageRef={containerRef}
+          onClose={() => setScopesOpen(false)}
+        />
+      )}
       {/* Stage/letterbox behind the canvas must be pure black (rule 8) so warm-
           black chrome never touches the image area. */}
       <div

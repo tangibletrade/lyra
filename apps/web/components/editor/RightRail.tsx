@@ -11,6 +11,7 @@ import {
   Mic,
   Ratio,
   Check,
+  Activity,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore } from "@/state/editor-store";
@@ -45,6 +46,8 @@ export function RightRail() {
   const requestLeftTab = useEditorStore((s) => s.requestLeftTab);
   const runOp = useEditorStore((s) => s.runOp);
   const playhead = useEditorStore((s) => s.playhead);
+  const scopesOpen = useEditorStore((s) => s.scopesOpen);
+  const setScopesOpen = useEditorStore((s) => s.setScopesOpen);
   const [resizeOpen, setResizeOpen] = React.useState(false);
 
   const addText = async () => {
@@ -130,6 +133,13 @@ export function RightRail() {
       />
 
       <div className="my-1 h-px w-7 bg-line-0" />
+
+      <RailButton
+        icon={<Activity />}
+        label="Color scopes"
+        active={scopesOpen}
+        onClick={() => setScopesOpen(!scopesOpen)}
+      />
 
       <div className="relative">
         <RailButton

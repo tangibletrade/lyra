@@ -183,6 +183,68 @@ export async function clipEmbedImage(image: any): Promise<number[]> {
   return l2normalize(row);
 }
 
+/* ---------------------------- Speaker embedding --------------------------- */
+
+/**
+ * Wave 14D speaker-verification encoder. WavLMForXVector produces a speaker
+ * "x-vector" embedding from 16kHz mono audio; cosine distance between two
+ * utterance embeddings separates speakers. We try a small set of ONNX-exported
+ * models in order and use whichever loads (transformers.js CPU / onnxruntime).
+ *
+ * Returns { processor, model, id } or throws if none load (caller marks the
+ * diarization stage "skipped" and the rest of analysis is unaffected).
+ */
+export interface SpeakerEncoder {
+  processor: any;
+  model: any;
+  id: string;
+}
+
+/** Candidate speaker-verification models, tried in order. */
+const SPEAKER_MODELS = [
+  "Xenova/wavlm-base-plus-sv",
+  "onnx-community/wavlm-base-plus-sv-ONNX",
+];
+
+let speakerPromise: Promise<SpeakerEncoder> | null = null;
+
+export function getSpeakerEncoder(): Promise<SpeakerEncoder> {
+  if (!speakerPromise) {
+    speakerPromise = (async () => {
+      const mod = await loadTransformers();
+      let lastErr: unknown;
+      for (const id of SPEAKER_MODELS) {
+        try {
+          const t0 = Date.now();
+          log(`loading speaker encoder (${id})…`);
+          const processor = await mod.AutoProcessor.from_pretrained(id, {
+            progress_callback: progressLogger("speaker"),
+          });
+          // WavLMForXVector is the x-vector head; fall back to AutoModel if the
+          // class name is unavailable in this transformers build.
+          const Cls = mod.WavLMForXVector ?? mod.AutoModel;
+          const model = await Cls.from_pretrained(id, {
+            dtype: "fp32",
+            progress_callback: progressLogger("speaker"),
+          });
+          log(`speaker encoder loaded (${id}) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+          return { processor, model, id };
+        } catch (err) {
+          lastErr = err;
+          log(`speaker encoder ${id} failed to load: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error("no speaker-verification model could be loaded");
+    })().catch((err) => {
+      speakerPromise = null; // allow retry on a later job
+      throw err;
+    });
+  }
+  return speakerPromise;
+}
+
 /* ---------------------------------- MiniLM -------------------------------- */
 
 let miniLmPromise: Promise<any> | null = null;

@@ -298,6 +298,14 @@ export const CaptionItem = z.object({
   words: z.array(CaptionWord).default([]),
   style: CaptionStyle.default({}),
   transform: Transform.default(DEFAULT_TRANSFORM),
+  /**
+   * Wave 14D: the diarized speaker label this caption belongs to
+   * (e.g. "SPEAKER_1"), when the source utterance was attributed to a speaker.
+   * Purely informational on the item — style stays per-item, so per-speaker
+   * styling is expressed by giving each speaker's captions a different `style`.
+   * The UI reads this to color chips and batch-restyle captions by speaker.
+   */
+  speaker: z.string().optional(),
 });
 export type CaptionItem = z.infer<typeof CaptionItem>;
 

@@ -7,6 +7,11 @@ import { useEditorStore } from "@/state/editor-store";
 import { engine, type EngineAsset, type FillerHit } from "@/lib/engine-client";
 import { Timecode } from "@/components/ui/timecode";
 import { Dialog } from "@/components/ui/dialog";
+import {
+  speakerColor,
+  speakerDisplayName,
+  transcriptSpeakers,
+} from "@/lib/speakers";
 
 /**
  * TranscriptPanel v2 — Descript-style text-based editing (Wave 12T).
@@ -40,6 +45,8 @@ interface RawWord {
   text: string;
   start: number;
   end: number;
+  /** Wave 14D: diarized speaker label, when present. */
+  speaker?: string;
 }
 interface RawTranscript {
   words: RawWord[];
@@ -85,6 +92,8 @@ interface ClipWord {
   assetStart: number;
   assetEnd: number;
   removed: boolean;
+  /** Wave 14D: diarized speaker label, when present. */
+  speaker?: string;
 }
 
 interface Clip {
@@ -157,6 +166,7 @@ function buildClips(
           assetStart: w.start,
           assetEnd: w.end,
           removed: !covered,
+          speaker: w.speaker,
         });
       }
       if (words.length === 0) continue;
@@ -445,6 +455,8 @@ export function TranscriptPanel() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {clips.map((c) => {
           const r = selRange(c);
+          const speakers = transcriptSpeakers(c.asset.transcript);
+          const names = c.asset.speakerNames;
           return (
             <div key={c.item.id} className="border-b border-line-0">
               <div className="sticky top-0 z-10 flex items-center gap-2 bg-bg-1/95 px-2 py-1.5 backdrop-blur">
@@ -463,9 +475,21 @@ export function TranscriptPanel() {
                   className="shrink-0 text-[10px] text-ink-2"
                 />
               </div>
+              {speakers.length > 0 && (
+                <SpeakerRail
+                  projectId={c.asset.projectId}
+                  assetId={c.asset.id}
+                  speakers={speakers}
+                  names={names}
+                />
+              )}
               <div className="flex flex-wrap gap-x-1 gap-y-0.5 px-2 py-2 leading-relaxed">
                 {c.words.map((w, i) => {
                   const inSel = r != null && i >= r.lo && i <= r.hi;
+                  const sc =
+                    w.speaker && !w.removed && !inSel
+                      ? speakerColor(w.speaker)
+                      : null;
                   return (
                     <span
                       key={i}
@@ -473,15 +497,24 @@ export function TranscriptPanel() {
                         !w.removed && beginSelect(c, i, e.shiftKey)
                       }
                       onMouseEnter={() => !w.removed && extendSelect(c, i)}
+                      style={sc ? { color: sc.fg } : undefined}
                       className={[
                         "cursor-pointer select-none rounded-sm px-0.5 text-xs transition-colors",
                         w.removed
                           ? "text-ink-2 line-through decoration-danger/70"
                           : inSel
                             ? "bg-accent/25 text-ink-0"
-                            : "text-ink-1 hover:bg-bg-3 hover:text-ink-0",
+                            : sc
+                              ? "hover:bg-bg-3"
+                              : "text-ink-1 hover:bg-bg-3 hover:text-ink-0",
                       ].join(" ")}
-                      title={w.removed ? "Removed (undo to restore)" : undefined}
+                      title={
+                        w.removed
+                          ? "Removed (undo to restore)"
+                          : w.speaker
+                            ? speakerDisplayName(w.speaker, names)
+                            : undefined
+                      }
                     >
                       {w.text}
                     </span>
@@ -505,6 +538,93 @@ export function TranscriptPanel() {
 
 function fmtSaved(seconds: number): string {
   return `−${seconds.toFixed(1)}s`;
+}
+
+/* ------------------------------ speaker rail ------------------------------ */
+
+/**
+ * Colored chips for each diarized speaker on a clip. Clicking a chip reveals an
+ * inline rename input; on blur/Enter it PATCHes the asset's speakerNames (the
+ * new name then shows everywhere via the asset:update broadcast).
+ */
+function SpeakerRail({
+  projectId,
+  assetId,
+  speakers,
+  names,
+}: {
+  projectId?: string;
+  assetId: string;
+  speakers: string[];
+  names?: Record<string, string>;
+}) {
+  const applyAssetUpdate = useEditorStore((s) => s.applyAssetUpdate);
+  const [editing, setEditing] = React.useState<string | null>(null);
+  const [draft, setDraft] = React.useState("");
+
+  const begin = (label: string) => {
+    setEditing(label);
+    setDraft(names?.[label] ?? "");
+  };
+
+  const commit = async (label: string) => {
+    setEditing(null);
+    const value = draft.trim();
+    // No-op if unchanged.
+    if ((names?.[label] ?? "") === value) return;
+    if (!projectId) return;
+    try {
+      const { asset } = await engine.setSpeakerNames(projectId, assetId, {
+        [label]: value,
+      });
+      applyAssetUpdate(asset);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Rename failed");
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-2 pb-1.5 pt-0.5">
+      <span className="text-[10px] uppercase tracking-wide text-ink-2">
+        Speakers
+      </span>
+      {speakers.map((label) => {
+        const sc = speakerColor(label);
+        if (editing === label) {
+          return (
+            <input
+              key={label}
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => void commit(label)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void commit(label);
+                if (e.key === "Escape") setEditing(null);
+              }}
+              placeholder={speakerDisplayName(label)}
+              className="h-5 w-24 rounded-sm border border-line-1 bg-bg-2 px-1 text-[11px] text-ink-0 outline-none focus-visible:border-accent"
+            />
+          );
+        }
+        return (
+          <button
+            key={label}
+            onClick={() => begin(label)}
+            title={`${label} — click to rename`}
+            style={{ color: sc.fg, backgroundColor: sc.bg, borderColor: sc.border }}
+            className="flex h-5 items-center gap-1 rounded-full border px-1.5 text-[11px] font-medium transition-opacity hover:opacity-80"
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: sc.fg }}
+            />
+            {speakerDisplayName(label, names)}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 /* ---------------------------- filler sweep modal -------------------------- */

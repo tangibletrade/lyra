@@ -27,6 +27,8 @@ export interface AssetJson {
   /** Wave 12B: beat grid + onsets for audio/music assets. */
   beats?: { bpm: number; offset: number; beats: number[]; onsets: number[] };
   language?: string;
+  /** Wave 14D: friendly display names for diarized speaker labels. */
+  speakerNames?: Record<string, string>;
   analysis?: Record<string, string>;
   /** Short summary of the transcript (first ~200 chars) for quick scanning. */
   transcriptSummary?: string;
@@ -67,6 +69,7 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     sceneCuts: a.sceneCuts,
     beats: a.beats,
     language: a.language,
+    speakerNames: a.speakerNames,
     analysis: a.analysis,
     transcriptSummary: transcriptSummary(a.transcript),
     isReference: a.isReference,

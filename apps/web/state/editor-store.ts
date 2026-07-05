@@ -37,6 +37,10 @@ interface EditorState {
   loadReviewComments: () => Promise<void>;
   upsertReviewComment: (comment: ReviewComment) => void;
 
+  // Wave 14S: color-scopes overlay open state (rendered over the preview stage).
+  scopesOpen: boolean;
+  setScopesOpen: (open: boolean) => void;
+
   // right-rail UI
   railDrawer: RailDrawer;
   leftTab: string | null; // requested left-panel tab (rail → left panel)
@@ -122,6 +126,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   agentItemIds: [],
   agentFeed: [],
   reviewComments: [],
+  scopesOpen: false,
   railDrawer: null,
   leftTab: null,
 
@@ -150,6 +155,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       next[idx] = comment;
       return { reviewComments: next };
     }),
+
+  setScopesOpen: (scopesOpen) => set({ scopesOpen }),
 
   setRailDrawer: (railDrawer) => set({ railDrawer }),
   requestLeftTab: (leftTab) => set({ leftTab, railDrawer: null }),

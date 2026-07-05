@@ -20,6 +20,8 @@ export interface TranscriptWord {
   text: string;
   start: number;
   end: number;
+  /** Wave 14D: diarized speaker label ("SPEAKER_1"), added post-transcription. */
+  speaker?: string;
 }
 
 export interface TranscriptUtterance {
@@ -27,6 +29,8 @@ export interface TranscriptUtterance {
   end: number;
   text: string;
   words: TranscriptWord[];
+  /** Wave 14D: diarized speaker label ("SPEAKER_1"), added post-transcription. */
+  speaker?: string;
 }
 
 export interface Transcript {

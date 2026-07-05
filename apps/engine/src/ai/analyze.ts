@@ -9,6 +9,7 @@ import { detectSceneCuts, pickFrameTimestamps } from "./scenes.js";
 import { analyzeFrames } from "./vision.js";
 import { embedTexts } from "./embeddings.js";
 import { analyzeBeatsFile } from "./beats.js";
+import { diarizeTranscript } from "./diarize.js";
 
 /**
  * Wave 3 analysis orchestrator. Enqueued (concurrency 1) after an asset reaches
@@ -90,6 +91,35 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
       log(
         `transcribed ${assetId}: ${transcript.words.length} words, ${transcript.utterances.length} utterances in ${((Date.now() - t0) / 1000).toFixed(1)}s`,
       );
+
+      /* -------------------------- diarization (14D) ------------------------- */
+      // Attribute utterances to speakers when there are ≥2 utterances. Writes
+      // `speaker` onto transcript utterances + words. Best-effort: a model-load
+      // or decode failure marks the stage "skipped" and leaves the transcript
+      // speakerless — the rest of analysis (and captions) still work.
+      if (transcript.utterances.length >= 2) {
+        asset.analysis.diarization = "pending";
+        await push(asset).catch(() => {});
+        const d0 = Date.now();
+        try {
+          const result = await diarizeTranscript(input, transcript);
+          if (result.status === "done") {
+            asset.transcript = transcript; // now carries speaker labels
+            asset.analysis.diarization = "done";
+            log(
+              `diarized ${assetId}: ${result.speakers} speaker(s) over ${transcript.utterances.length} utterances (embed ${((result.embedMs ?? 0) / 1000).toFixed(1)}s, total ${((Date.now() - d0) / 1000).toFixed(1)}s) via ${result.model}`,
+            );
+          } else {
+            asset.analysis.diarization = "skipped";
+            log(`diarization skipped for ${assetId}: ${result.reason}`);
+          }
+        } catch (err) {
+          asset.analysis.diarization = "skipped";
+          log(`diarization failed for ${assetId}: ${msg(err)}`);
+        }
+      } else {
+        asset.analysis.diarization = "skipped";
+      }
     } catch (err) {
       asset.analysis.transcription = "failed";
       log(`transcription failed for ${assetId}: ${msg(err)}`);
@@ -97,6 +127,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     await push(asset).catch(() => {});
   } else {
     asset.analysis.transcription = "skipped";
+    asset.analysis.diarization = "skipped";
   }
 
   /* ------------------------------ beat grid ------------------------------- */

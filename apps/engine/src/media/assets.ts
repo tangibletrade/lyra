@@ -17,6 +17,9 @@ import { toAssetJson } from "./asset-json.js";
 import { enqueueProcessing } from "./process.js";
 import { enqueueRemoveBackground } from "../ai/remove-bg.js";
 import { analyzeBeatsFile } from "../ai/beats.js";
+import { diarizeTranscript } from "../ai/diarize.js";
+import type { Transcript } from "../ai/whisper.js";
+import { aiQueue } from "../ai/queue.js";
 import { MEDIA_DIR } from "../paths.js";
 
 /**
@@ -155,7 +158,7 @@ assetsRoute.patch("/:id/assets/:assetId", async (c) => {
   const assetId = c.req.param("assetId");
   const asset = await getAsset(projectId, assetId);
   if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
-  let body: { isReference?: unknown } = {};
+  let body: { isReference?: unknown; speakerNames?: unknown } = {};
   try {
     body = (await c.req.json()) ?? {};
   } catch {
@@ -163,6 +166,16 @@ assetsRoute.patch("/:id/assets/:assetId", async (c) => {
   }
   if (typeof body.isReference === "boolean") {
     asset.isReference = body.isReference;
+  }
+  // Wave 14D: rename diarized speakers. Merge onto existing names; blank/empty
+  // values drop the override (falls back to the SPEAKER_N label in the UI).
+  if (body.speakerNames && typeof body.speakerNames === "object") {
+    const next: Record<string, string> = { ...(asset.speakerNames ?? {}) };
+    for (const [k, v] of Object.entries(body.speakerNames as Record<string, unknown>)) {
+      if (typeof v === "string" && v.trim().length > 0) next[k] = v.trim();
+      else delete next[k];
+    }
+    asset.speakerNames = Object.keys(next).length > 0 ? next : undefined;
   }
   await updateAsset(asset);
   broadcast(projectId, {
@@ -245,6 +258,81 @@ assetsRoute.post("/:id/assets/:assetId/analyze-beats", async (c) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: { code: "BEATS_FAILED", message } }, 500);
+  }
+});
+
+/* ---------------------- speaker diarization (backfill) -------------------- */
+
+/**
+ * Wave 14D: on-demand speaker diarization for an asset that already has a
+ * transcript. Runs the WavLM x-vector encoder on the AI queue (concurrency 1,
+ * shared with transcription/vision so we never thrash the CPU) and writes
+ * `speaker` labels onto the transcript utterances + words. Graceful when the
+ * model can't load: responds { status: "skipped" } and leaves the transcript
+ * unchanged.
+ */
+assetsRoute.post("/:id/assets/:assetId/diarize", async (c) => {
+  const projectId = c.req.param("id");
+  const assetId = c.req.param("assetId");
+  const asset = await getAsset(projectId, assetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+
+  const transcript = asset.transcript as Transcript | undefined;
+  if (!transcript || !Array.isArray(transcript.utterances)) {
+    return c.json(
+      { error: { code: "NO_TRANSCRIPT", message: "Asset has no transcript to diarize — run transcription first" } },
+      422,
+    );
+  }
+  if (transcript.utterances.length < 2) {
+    asset.analysis = { ...(asset.analysis ?? {}), diarization: "skipped" };
+    await updateAsset(asset);
+    broadcast(projectId, { type: "asset:update", projectId, asset: toAssetJson(asset) });
+    return c.json({ status: "skipped", reason: "fewer than 2 utterances", speakers: 0, asset: toAssetJson(asset) });
+  }
+  const input = originalPathForAsset(asset);
+  if (!input) {
+    return c.json({ error: { code: "NO_SOURCE", message: "Asset has no resolvable original file" } }, 422);
+  }
+
+  // Run on the AI queue so it serialises with other model work. We await a
+  // deferred promise resolved inside the queued task.
+  let resolveDone!: (v: unknown) => void;
+  let rejectDone!: (e: unknown) => void;
+  const done = new Promise((res, rej) => {
+    resolveDone = res;
+    rejectDone = rej;
+  });
+  aiQueue.push(async () => {
+    try {
+      const result = await diarizeTranscript(input, transcript);
+      if (result.status === "done") {
+        asset.transcript = transcript;
+      }
+      asset.analysis = {
+        ...(asset.analysis ?? {}),
+        diarization: result.status === "done" ? "done" : "skipped",
+      };
+      await updateAsset(asset);
+      broadcast(projectId, { type: "asset:update", projectId, asset: toAssetJson(asset) });
+      resolveDone(result);
+    } catch (err) {
+      rejectDone(err);
+    }
+  });
+
+  try {
+    const result = (await done) as {
+      status: string;
+      speakers: number;
+      labels: string[];
+      model?: string;
+      reason?: string;
+    };
+    return c.json({ ...result, asset: toAssetJson(asset) });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: { code: "DIARIZE_FAILED", message } }, 500);
   }
 });
 

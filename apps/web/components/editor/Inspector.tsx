@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { engine } from "@/lib/engine-client";
+import { speakerColor, speakerDisplayName } from "@/lib/speakers";
 import { useEditorStore } from "@/state/editor-store";
 import { useDebouncedOp } from "./useDebouncedOp";
 import { findItemById, useTimelineActions } from "./timeline-actions";
@@ -293,6 +294,7 @@ export function Inspector({ width = 288 }: { width?: number }) {
 
       {item.type === "caption" && (
         <Section title="Caption style">
+          <CaptionSpeakerStyles item={item} project={project} />
           <CaptionQuickPicks item={item} project={project} />
           <div className="grid grid-cols-2 gap-2">
             <ScrubNumber
@@ -540,6 +542,150 @@ function ReframeSection({ item }: { item: Item & { type: "video" } }) {
         checkpoint is saved first — undoable.
       </p>
     </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Caption per-speaker styles (Wave 14D)                                       */
+/* -------------------------------------------------------------------------- */
+
+/** Every caption item across the project, with its optional speaker label. */
+function projectCaptionItems(
+  project: Project,
+): Array<Item & { type: "caption" }> {
+  const out: Array<Item & { type: "caption" }> = [];
+  for (const t of project.tracks) {
+    for (const i of t.items) {
+      if (i.type === "caption") out.push(i as Item & { type: "caption" });
+    }
+  }
+  return out;
+}
+
+/**
+ * When diarized caption items are present, offer speaker chips + a per-speaker
+ * caption-template picker. Choosing a template batch-restyles every caption
+ * item carrying that speaker label (one editItemProperties op per item). Speaker
+ * display names come from the backing asset's speakerNames (resolved via the
+ * asset store). Muted per-speaker colors mirror the transcript panel.
+ */
+function CaptionSpeakerStyles({
+  item,
+  project,
+}: {
+  item: Item & { type: "caption" };
+  project: Project;
+}) {
+  const runOps = useEditorStore((s) => s.runOps);
+  const assets = useEditorStore((s) => s.assets);
+
+  const captions = React.useMemo(
+    () => projectCaptionItems(project),
+    [project],
+  );
+  // Distinct speaker labels present on caption items, first-seen order.
+  const speakers = React.useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const c of captions) {
+      const sp = (c as { speaker?: string }).speaker;
+      if (sp && !seen.has(sp)) {
+        seen.add(sp);
+        list.push(sp);
+      }
+    }
+    return list.sort();
+  }, [captions]);
+
+  // Merge speakerNames across all assets that have transcripts (labels are
+  // globally SPEAKER_N; a project usually diarizes one clip, but merge to be safe).
+  const names = React.useMemo(() => {
+    const merged: Record<string, string> = {};
+    for (const a of assets) {
+      if (a.speakerNames) Object.assign(merged, a.speakerNames);
+    }
+    return merged;
+  }, [assets]);
+
+  if (speakers.length === 0) return null;
+
+  const applyToSpeaker = (speaker: string, styleObj: Record<string, unknown>) => {
+    const ops = captions
+      .filter((c) => (c as { speaker?: string }).speaker === speaker)
+      .map((c) => ({
+        op: "editItemProperties",
+        args: { itemId: c.id, patch: { style: styleObj } },
+      }));
+    if (ops.length === 0) return;
+    void runOps(ops)
+      .then(() =>
+        toast.success(
+          `Styled ${ops.length} caption${ops.length === 1 ? "" : "s"} for ${speakerDisplayName(speaker, names)}`,
+        ),
+      )
+      .catch((e) =>
+        toast.error(e instanceof Error ? e.message : "Failed to style speaker"),
+      );
+  };
+
+  const activeSpeaker = (item as { speaker?: string }).speaker;
+
+  return (
+    <div className="mb-2">
+      <div className="mb-1 text-[11px] text-ink-2">Per-speaker styles</div>
+      <div className="flex flex-col gap-1.5">
+        {speakers.map((speaker) => {
+          const sc = speakerColor(speaker);
+          return (
+            <div key={speaker} className="flex items-center gap-1.5">
+              <span
+                title={speaker}
+                style={{ color: sc.fg, backgroundColor: sc.bg, borderColor: sc.border }}
+                className={[
+                  "flex h-5 shrink-0 items-center gap-1 rounded-full border px-1.5 text-[11px] font-medium",
+                  speaker === activeSpeaker ? "ring-1 ring-inset" : "",
+                ].join(" ")}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: sc.fg }}
+                />
+                {speakerDisplayName(speaker, names)}
+              </span>
+              <Dropdown
+                trigger={
+                  <button className="flex h-6 flex-1 items-center justify-between rounded-control border border-line-1 bg-bg-2 px-1.5 text-[11px] text-ink-1 hover:text-ink-0">
+                    Set style
+                    <ChevronRight className="h-3 w-3 rotate-90 text-ink-2" />
+                  </button>
+                }
+              >
+                {(close) =>
+                  CAPTION_TEMPLATES.map((t) => (
+                    <DropdownItem
+                      key={t.name}
+                      onClick={() => {
+                        applyToSpeaker(
+                          speaker,
+                          t.style as unknown as Record<string, unknown>,
+                        );
+                        close();
+                      }}
+                    >
+                      {t.label}
+                    </DropdownItem>
+                  ))
+                }
+              </Dropdown>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-1 text-[10px] text-ink-2">
+        Restyles every caption for that speaker. Rename speakers in the
+        Transcript panel.
+      </p>
+    </div>
   );
 }
 
