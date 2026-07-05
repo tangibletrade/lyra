@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore } from "@/state/editor-store";
+import { engine } from "@/lib/engine-client";
 import { newTextItem } from "@/lib/item-factory";
 import { cn } from "@/lib/utils";
 
@@ -190,6 +191,8 @@ function ResizePopover({
   onResize: (op: string, args: Record<string, unknown>) => Promise<void>;
 }) {
   const project = useEditorStore((s) => s.project);
+  const projectId = useEditorStore((s) => s.projectId);
+  const [autoReframe, setAutoReframe] = React.useState(true);
   const ref = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -202,15 +205,49 @@ function ResizePopover({
 
   const resize = (w: number, h: number) => {
     onClose();
-    void onResize("resizeCanvas", { width: w, height: h }).catch((e) =>
-      toast.error(e instanceof Error ? e.message : "Resize failed"),
-    );
+    const doReframe = autoReframe;
+    void (async () => {
+      try {
+        // 1. Resize the canvas first (the reframe targets the new dims).
+        await onResize("resizeCanvas", { width: w, height: h });
+        if (!doReframe || !projectId) {
+          toast.success(`Canvas resized to ${w}×${h}`);
+          return;
+        }
+        // 2. Reframe placed video items to follow the subject on the new aspect.
+        const t = toast.loading("Auto-reframing content…");
+        try {
+          const res = await engine.reframe(projectId, {
+            targetWidth: w,
+            targetHeight: h,
+          });
+          const n = res.results.length;
+          if (n === 0) {
+            toast.success(`Canvas resized to ${w}×${h}`, { id: t });
+          } else {
+            const det = res.results[0]?.detector ?? "";
+            toast.success(
+              `Reframed ${n} clip${n === 1 ? "" : "s"} to ${w}×${h}` +
+                (det ? ` · ${det}` : ""),
+              { id: t },
+            );
+          }
+        } catch (e) {
+          toast.error(
+            e instanceof Error ? e.message : "Auto-reframe failed",
+            { id: t },
+          );
+        }
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Resize failed");
+      }
+    })();
   };
 
   return (
     <div
       ref={ref}
-      className="absolute right-full top-0 z-50 mr-2 w-48 overflow-hidden rounded-modal border border-line-1 bg-bg-1 py-1 shadow-float"
+      className="absolute right-full top-0 z-50 mr-2 w-56 overflow-hidden rounded-modal border border-line-1 bg-bg-1 py-1 shadow-float"
     >
       <div className="micro-label px-3 py-1.5">
         Canvas size
@@ -234,6 +271,22 @@ function ResizePopover({
           </button>
         );
       })}
+
+      <div className="my-1 h-px w-full bg-line-0" />
+      <label className="flex cursor-pointer items-start gap-2 px-3 py-1.5 text-xs text-ink-1 transition-colors hover:text-ink-0">
+        <input
+          type="checkbox"
+          checked={autoReframe}
+          onChange={(e) => setAutoReframe(e.target.checked)}
+          className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent"
+        />
+        <span>
+          Auto-reframe content
+          <span className="block text-[11px] leading-tight text-ink-2">
+            Track the subject and pan the crop to the new aspect.
+          </span>
+        </span>
+      </label>
     </div>
   );
 }

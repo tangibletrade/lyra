@@ -22,6 +22,7 @@ import {
   AlignStartVertical,
   AlignCenterVertical,
   AlignEndVertical,
+  Crop,
 } from "lucide-react";
 import { toast } from "sonner";
 import { engine } from "@/lib/engine-client";
@@ -367,6 +368,8 @@ export function Inspector({ width = 288 }: { width?: number }) {
         </Section>
       )}
 
+      {item.type === "video" && <ReframeSection item={item} />}
+
       {item.type === "image" && <ImageSection item={item} />}
 
       {BLENDABLE_TYPES.has(item.type) && (
@@ -471,6 +474,70 @@ function ImageSection({ item }: { item: Item & { type: "image" } }) {
       )}
       <p className="text-[11px] text-ink-2">
         Creates a new transparent PNG asset — the original stays untouched.
+      </p>
+    </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Auto-reframe (Wave 13R)                                                     */
+/* -------------------------------------------------------------------------- */
+
+function ReframeSection({ item }: { item: Item & { type: "video" } }) {
+  const projectId = useEditorStore((s) => s.projectId);
+  const project = useEditorStore((s) => s.project);
+  const [busy, setBusy] = React.useState(false);
+
+  const reframe = async () => {
+    if (!projectId || !project) return;
+    setBusy(true);
+    const toastId = toast.loading(
+      "Auto-reframing… (first run downloads the detector)",
+    );
+    try {
+      const res = await engine.reframe(projectId, {
+        targetWidth: project.width,
+        targetHeight: project.height,
+        itemIds: [item.id],
+      });
+      const r = res.results[0];
+      if (!r) {
+        const why = res.skipped[0]?.reason ?? "nothing to reframe";
+        toast.error(`Not reframed: ${why}`, { id: toastId });
+      } else {
+        toast.success(
+          `Reframed to ${project.width}×${project.height} · ${r.detector} · ${r.xKeyframeCount} keyframe${r.xKeyframeCount === 1 ? "" : "s"}`,
+          { id: toastId },
+        );
+      }
+    } catch (e) {
+      toast.error(
+        e instanceof Error ? e.message : "Auto-reframe failed",
+        { id: toastId },
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Reframe">
+      <button
+        onClick={reframe}
+        disabled={busy || !project}
+        className="flex w-full items-center justify-center gap-1.5 rounded-control border border-line-1 py-1.5 text-xs text-ink-0 hover:border-accent disabled:opacity-50"
+      >
+        {busy ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Crop className="h-3.5 w-3.5" />
+        )}
+        Auto-reframe to canvas
+      </button>
+      <p className="text-[11px] text-ink-2">
+        Tracks the subject and writes pan keyframes so the crop follows it on the
+        current {project ? `${project.width}×${project.height}` : ""} canvas. A
+        checkpoint is saved first — undoable.
       </p>
     </Section>
   );

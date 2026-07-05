@@ -306,6 +306,24 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-beats.ts not present — fine.
   }
+
+  // Wave 13R (Agent 13R): auto-reframe tool (autoReframe). Same flat register
+  // signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-reframe.js")) as {
+      registerReframeTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerReframeTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerReframeTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-reframe.ts not present — fine.
+  }
 }
 
 /**
