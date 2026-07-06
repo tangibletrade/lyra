@@ -15,14 +15,17 @@ const config: Config = {
         "bg-1": "var(--bg-1)",
         "bg-2": "var(--bg-2)",
         "bg-3": "var(--bg-3)",
+        "bg-float": "var(--bg-float)",
         // Semantic aliases for panels/cards/inputs
         panel: "var(--bg-1)",
         raised: "var(--bg-2)",
         "raised-hover": "var(--bg-3)",
+        float: "var(--bg-float)",
 
         // --- Hairlines ---
         "line-0": "var(--line-0)",
         "line-1": "var(--line-1)",
+        "hi-edge": "var(--hi-edge)",
         hairline: "var(--line-0)",
 
         // --- Ink ---
@@ -37,6 +40,7 @@ const config: Config = {
           DEFAULT: "var(--accent)",
           ink: "var(--accent-ink)",
           dim: "var(--accent-dim)",
+          soft: "var(--accent-soft)",
           foreground: "var(--accent-ink)",
         },
 
@@ -44,6 +48,7 @@ const config: Config = {
         ai: {
           DEFAULT: "var(--ai)",
           dim: "var(--ai-dim)",
+          soft: "var(--ai-soft)",
         },
 
         // --- Semantic ---
@@ -89,8 +94,8 @@ const config: Config = {
       },
       fontSize: {
         micro: ["11px", { lineHeight: "1.3", letterSpacing: "0.06em" }],
-        ui: ["12.5px", { lineHeight: "1.45" }],
-        "ui-lg": ["14px", { lineHeight: "1.45" }],
+        ui: ["13.5px", { lineHeight: "1.5" }],
+        "ui-lg": ["15px", { lineHeight: "1.5" }],
       },
       borderRadius: {
         control: "var(--r-control)",
@@ -104,6 +109,10 @@ const config: Config = {
       },
       boxShadow: {
         float: "var(--shadow-float)",
+        raise: "var(--shadow-raise)",
+      },
+      transitionTimingFunction: {
+        ease: "var(--ease)",
       },
     },
   },

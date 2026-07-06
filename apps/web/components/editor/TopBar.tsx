@@ -100,7 +100,7 @@ export function TopBar() {
   };
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-line-0 bg-bg-1 px-3">
+    <header className="hi-edge flex shrink-0 items-center justify-between border-b border-line-0 bg-bg-1 px-3.5" style={{ height: 52 }}>
       <div className="flex items-center gap-3">
         <Link href="/">
           <Button variant="ghost" size="icon" aria-label="Back to projects">
@@ -171,7 +171,7 @@ export function TopBar() {
             className={cn(
               "flex items-center gap-1.5 rounded-control px-1.5 py-0.5 text-[11px] transition-colors duration-[120ms] ease-out",
               activePersona
-                ? "bg-accent-dim text-accent hover:brightness-110"
+                ? "pill-accent hover:brightness-110"
                 : "bg-bg-2 text-ink-1 hover:bg-bg-3 hover:text-ink-0",
             )}
             title="Persona / mode"

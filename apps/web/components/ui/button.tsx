@@ -6,17 +6,23 @@ type Variant = "default" | "primary" | "ghost" | "outline" | "destructive";
 type Size = "sm" | "md" | "icon";
 
 const variants: Record<Variant, string> = {
-  default: "bg-bg-2 text-ink-0 hover:bg-bg-3",
-  primary: "bg-accent text-accent-ink hover:brightness-110",
-  ghost: "bg-transparent text-ink-1 hover:bg-bg-2 hover:text-ink-0",
-  outline: "border border-line-1 bg-transparent text-ink-0 hover:bg-bg-2",
-  destructive: "bg-danger/90 text-ink-0 hover:bg-danger",
+  // Cushioned raised fill: soft bg + 1px top-highlight + press state.
+  default:
+    "bg-bg-2 text-ink-0 shadow-raise hover:bg-bg-3 active:translate-y-px active:shadow-none",
+  primary:
+    "bg-accent text-accent-ink shadow-raise hover:brightness-105 active:translate-y-px active:shadow-none",
+  ghost:
+    "bg-transparent text-ink-1 hover:bg-bg-2 hover:text-ink-0 active:bg-bg-3",
+  outline:
+    "border border-line-1 bg-transparent text-ink-0 hover:bg-bg-2 hover:border-line-1 active:translate-y-px",
+  destructive:
+    "bg-danger/90 text-ink-0 shadow-raise hover:bg-danger active:translate-y-px active:shadow-none",
 };
 
 const sizes: Record<Size, string> = {
-  sm: "h-7 px-2.5 text-[12px] gap-1",
-  md: "h-9 px-4 text-[13px] gap-2",
-  icon: "h-8 w-8 p-0",
+  sm: "h-8 px-3 text-[12.5px] gap-1.5",
+  md: "h-[38px] px-4 text-[13.5px] gap-2",
+  icon: "h-9 w-9 p-0",
 };
 
 export interface ButtonProps
@@ -30,7 +36,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     <button
       ref={ref}
       className={cn(
-        "inline-flex items-center justify-center rounded-control font-medium transition-colors duration-[120ms] ease-out disabled:pointer-events-none disabled:opacity-50",
+        "inline-flex items-center justify-center rounded-control font-medium transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] disabled:pointer-events-none disabled:opacity-50",
         variants[variant],
         sizes[size],
         className,

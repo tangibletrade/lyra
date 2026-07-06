@@ -3,57 +3,69 @@
 @tailwind utilities;
 
 /* ============================================================================
-   Lyra "Darkroom Instrument" design system (Wave 11)
-   Single dark theme. Warm-black neutrals with a faint green-cool bias, one
-   phosphor accent, violet RESERVED for AI/Claude presence only.
+   Lyra "Native Studio" design system (Wave 11 · v2)
+   Refined native-macOS-desktop feel (Palmier-inspired, not a copy). Softer,
+   lifted cool-neutral grounds with real elevation (hi-edge highlight + soft
+   shadow), rounded cushioned controls, card-style inspector, timeline capsules.
+   Keeps OUR identity: phosphor-green accent (softened), AI-violet EXCLUSIVE to
+   Claude, mono timecode, pure-black preview stage. System-ui-first typography.
    ========================================================================== */
 
 @layer base {
   :root {
-    /* --- Ground steps --- */
-    --bg-0: #0b0d0c; /* app ground — warm black, faint green bias */
-    --bg-1: #111514; /* panels */
-    --bg-2: #181d1b; /* raised: cards, inputs, timeline lanes */
-    --bg-3: #222927; /* hover/active raised */
+    /* --- Ground steps (moved UP — soft charcoal, cool-neutral) --- */
+    --bg-0: #16181d; /* app ground — soft charcoal */
+    --bg-1: #1c1f26; /* panels */
+    --bg-2: #232730; /* raised: cards, inputs, timeline lanes */
+    --bg-3: #2c313c; /* hover/active raised */
+    --bg-float: #2a2f3a; /* menus / popovers */
 
-    /* --- Hairlines / borders --- */
-    --line-0: #262d2a; /* hairlines */
-    --line-1: #37403c; /* strong borders, focus ring base */
+    /* --- Hairlines / borders (low-alpha WHITE, macOS style) --- */
+    --line-0: #ffffff0d; /* hairlines */
+    --line-1: #ffffff1a; /* strong borders, focus ring base */
+    --hi-edge: #ffffff14; /* 1px inner top highlight on raised surfaces */
 
     /* --- Ink --- */
-    --ink-0: #e8ecea; /* primary text */
-    --ink-1: #a8b3ae; /* secondary */
-    --ink-2: #6c7772; /* muted / disabled */
+    --ink-0: #edeff2; /* primary text */
+    --ink-1: #a9b0bd; /* secondary */
+    --ink-2: #6b7280; /* muted / disabled */
 
-    /* --- Accent (phosphor / scope-green) --- */
-    --accent: #46d48c;
-    --accent-ink: #0a2c1b; /* text on accent fills */
-    --accent-dim: #2a5c43; /* accent borders / quiet states */
+    /* --- Accent (phosphor / scope-green — softened, cooler) --- */
+    --accent: #3dd6a0;
+    --accent-ink: #04120c; /* text on accent fills */
+    --accent-dim: #2f6a50; /* accent borders / quiet states */
+    --accent-soft: #3dd6a022; /* tint halo / active fills */
 
-    /* --- AI presence (Claude) — ONLY that --- */
-    --ai: #9d8cff;
+    /* --- AI presence (Claude) — ONLY that (softer violet) --- */
+    --ai: #a78bfa;
+    --ai-soft: #a78bfa22;
     --ai-dim: #4a4270;
 
     /* --- Semantic (not accent) --- */
-    --danger: #e5564c;
-    --warn: #e0a93e;
+    --danger: #f0625a;
+    --warn: #e6b450;
     --info: #5ba8e0;
 
     /* --- Selection --- */
-    --sel: #46d48c33;
+    --sel: #3dd6a028;
 
-    /* --- Depth: one shadow tier for floating layers --- */
-    --shadow-float: 0 8px 24px rgb(0 0 0 / 0.45);
+    /* --- Depth: raised (panels/cards) + float (menus/modals) --- */
+    --shadow-raise: 0 1px 0 var(--hi-edge) inset, 0 1px 2px #0006;
+    --shadow-float: 0 8px 30px #0009, 0 1px 0 var(--hi-edge) inset;
+
+    /* --- macOS-y ease --- */
+    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
     /* --- Radii --- */
-    --r-control: 4px;
-    --r-card: 6px;
-    --r-modal: 10px;
-    --r-clip: 3px;
+    --r-control: 7px;
+    --r-card: 12px;
+    --r-modal: 16px;
+    --r-clip: 6px;
 
-    /* --- Fonts (wired from next/font in layout.tsx; fallbacks here) --- */
-    --font-ui: var(--font-plex-sans), ui-sans-serif, system-ui, -apple-system,
-      "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    /* --- Fonts — system-ui first (renders as SF on Mac = the native cue),
+           IBM Plex Sans as the cross-platform fallback. --- */
+    --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text",
+      var(--font-plex-sans), "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     --font-mono: var(--font-plex-mono), ui-monospace, "SF Mono", "Cascadia Mono",
       "Roboto Mono", Consolas, "Liberation Mono", monospace;
 
@@ -77,7 +89,7 @@
     --border: var(--line-0);
     --input: var(--line-1);
     --ring: var(--accent);
-    --radius: 6px;
+    --radius: 12px;
   }
 
   * {
@@ -92,8 +104,8 @@
     background: var(--bg-0);
     color: var(--ink-0);
     font-family: var(--font-ui);
-    font-size: 12.5px;
-    line-height: 1.45;
+    font-size: 13.5px;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -112,16 +124,56 @@
     text-wrap: balance;
   }
 
-  /* Focus ring: 1.5px accent outside a 1px line-1 border, focus-visible only. */
+  /* Focus ring: soft accent glow (2px accent + wide low-alpha halo), not a
+     hard hairline — macOS vibrancy. focus-visible only. */
   :focus-visible {
     outline: none;
-    box-shadow: 0 0 0 1px var(--line-1), 0 0 0 2.5px var(--accent);
+    box-shadow: 0 0 0 2px var(--accent), 0 0 0 5px var(--accent-soft);
   }
-  /* Native controls keep an outline too. */
+  /* Native controls keep the same soft ring. */
   input:focus-visible,
   textarea:focus-visible,
   select:focus-visible {
-    box-shadow: 0 0 0 1px var(--line-1), 0 0 0 2.5px var(--accent);
+    box-shadow: 0 0 0 2px var(--accent), 0 0 0 5px var(--accent-soft);
+  }
+}
+
+/* ---- Surface utilities (native raised material) ------------------------- */
+@layer components {
+  /* A raised panel/toolbar: 1px top highlight inset + soft shadow. Apply on top
+     of any bg-* class to lift it off the app ground. */
+  .surface-raise {
+    box-shadow: var(--shadow-raise);
+  }
+  /* Just the top-edge highlight (no shadow) — for inner dividers/headers. */
+  .hi-edge {
+    box-shadow: 0 1px 0 var(--hi-edge) inset;
+  }
+  /* A grouped inspector card: raised bg-2 with rounded corners + hi-edge. */
+  .card {
+    background: var(--bg-2);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-raise);
+  }
+  /* Active/selected pill fill: soft accent tint + accent ink (no hard border). */
+  .pill-accent {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  /* Floating layer (menus/popovers/modals): float bg + soft shadow + hi-edge. */
+  .surface-float {
+    background: var(--bg-float);
+    box-shadow: var(--shadow-float);
+  }
+  /* Gentle hover-lift for cards & clips (tasteful, not bouncy). */
+  .lift {
+    transition:
+      transform 140ms var(--ease),
+      box-shadow 140ms var(--ease);
+  }
+  .lift:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-float);
   }
 }
 
@@ -152,8 +204,8 @@
 }
 .lyra-scroll::-webkit-scrollbar,
 .editor-root ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 11px;
+  height: 11px;
 }
 .lyra-scroll::-webkit-scrollbar-track,
 .editor-root ::-webkit-scrollbar-track {
@@ -161,9 +213,9 @@
 }
 .lyra-scroll::-webkit-scrollbar-thumb,
 .editor-root ::-webkit-scrollbar-thumb {
-  background-color: var(--line-1);
+  background-color: #ffffff20;
   border-radius: 9999px;
-  border: 2px solid transparent;
+  border: 3px solid transparent;
   background-clip: content-box;
 }
 .lyra-scroll::-webkit-scrollbar-thumb:hover,
@@ -227,10 +279,25 @@
   background: var(--accent);
 }
 
-/* ---- Timeline selection: 1.5px accent inset + wash (no glow-blur) -------- */
+/* ---- Timeline selection: soft accent-tinted fill + gentle ring + halo ----
+   Not a hard 1px inset — a cushioned accent ring with a soft outer glow. */
 .lyra-clip-selected {
-  box-shadow: inset 0 0 0 1.5px var(--accent);
+  box-shadow:
+    inset 0 0 0 1.5px var(--accent),
+    0 0 0 1px var(--accent-soft),
+    0 2px 10px #3dd6a033;
   background-image: linear-gradient(var(--sel), var(--sel));
+}
+
+/* Soft inner top-highlight + bottom vignette gradient for clip capsules, so
+   they read as raised material rather than flat slabs. */
+.clip-cushion {
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff12 0%,
+    #ffffff00 22%,
+    #00000018 100%
+  );
 }
 
 /* ---- Spinning sound disc (platform preview chrome) ---------------------- */

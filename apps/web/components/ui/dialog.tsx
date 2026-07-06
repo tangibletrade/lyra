@@ -29,28 +29,28 @@ export function Dialog({
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         className={cn(
-          "w-full max-w-md rounded-modal border border-line-1 bg-bg-1 shadow-float",
+          "surface-float w-full max-w-md rounded-modal border border-line-0",
           className,
         )}
       >
-        <div className="flex items-center justify-between border-b border-line-0 px-5 py-3">
-          <h2 className="text-[13px] font-semibold text-ink-0">{title}</h2>
+        <div className="flex items-center justify-between border-b border-line-0 px-6 py-3.5">
+          <h2 className="text-[14px] font-semibold text-ink-0">{title}</h2>
           <button
             onClick={onClose}
-            className="rounded-control text-ink-2 transition-colors hover:text-ink-0"
+            className="-mr-1.5 rounded-control p-1.5 text-ink-2 transition-colors hover:bg-bg-3 hover:text-ink-0"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div className="p-6">{children}</div>
       </div>
     </div>
   );

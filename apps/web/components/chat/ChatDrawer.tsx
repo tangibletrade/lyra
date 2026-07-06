@@ -88,7 +88,7 @@ export function ChatDrawer() {
   return (
     <aside className="flex h-full w-[360px] shrink-0 flex-col border-l border-line-0 bg-bg-1">
       {/* Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-line-0 px-3">
+      <div className="hi-edge flex h-12 shrink-0 items-center justify-between border-b border-line-0 px-3.5">
         <div className="flex items-center gap-1.5 text-sm font-semibold text-ink-0">
           <Sparkles className="h-4 w-4 text-ai" /> AI Copilot
         </div>

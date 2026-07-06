@@ -96,7 +96,7 @@ export function RightRail() {
   };
 
   return (
-    <div className="flex w-14 shrink-0 flex-col items-center gap-1 border-l border-line-0 bg-bg-1 py-2">
+    <div className="flex w-14 shrink-0 flex-col items-center gap-1.5 border-l border-line-0 bg-bg-1 py-2.5">
       <RailButton icon={<Type />} label="Text" onClick={() => void addText()} />
       <RailButton
         icon={<Sparkles />}
@@ -185,17 +185,17 @@ function RailButton({
       title={label}
       aria-label={label}
       className={cn(
-        "group relative flex h-10 w-10 items-center justify-center rounded-control transition-all duration-150",
+        "group relative flex h-11 w-11 items-center justify-center rounded-control transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)]",
         disabled
           ? "cursor-not-allowed text-ink-2"
           : active
-            ? "bg-accent-dim text-accent ring-1 ring-accent"
+            ? "pill-accent"
             : "text-ink-1 hover:bg-bg-3 hover:text-ink-0",
       )}
     >
       <span className="[&>svg]:h-[18px] [&>svg]:w-[18px]">{icon}</span>
       {/* Tooltip */}
-      <span className="pointer-events-none absolute right-full mr-2 whitespace-nowrap rounded-control bg-bg-2 px-2 py-1 text-[11px] text-ink-0 opacity-0 shadow-float ring-1 ring-line-0 transition-opacity duration-150 group-hover:opacity-100">
+      <span className="surface-float pointer-events-none absolute right-full z-50 mr-2 whitespace-nowrap rounded-control border border-line-0 px-2.5 py-1.5 text-[11.5px] text-ink-0 opacity-0 transition-opacity duration-[140ms] group-hover:opacity-100">
         {label}
       </span>
     </button>
@@ -266,7 +266,7 @@ function ResizePopover({
   return (
     <div
       ref={ref}
-      className="absolute right-full top-0 z-50 mr-2 w-56 overflow-hidden rounded-modal border border-line-1 bg-bg-1 py-1 shadow-float"
+      className="surface-float absolute right-full top-0 z-50 mr-2 w-56 overflow-hidden rounded-modal border border-line-0 p-1"
     >
       <div className="micro-label px-3 py-1.5">
         Canvas size

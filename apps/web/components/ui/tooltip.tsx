@@ -137,7 +137,7 @@ function TooltipSurface({
       ref={ref}
       role="tooltip"
       style={style}
-      className="pointer-events-none fixed z-[110] flex items-center gap-1.5 whitespace-nowrap rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-[11px] text-ink-0 shadow-float transition-opacity duration-[120ms]"
+      className="surface-float pointer-events-none fixed z-[110] flex items-center gap-1.5 whitespace-nowrap rounded-control border border-line-0 px-2.5 py-1.5 text-[11.5px] text-ink-0 transition-opacity duration-[140ms]"
     >
       <span>{label}</span>
       {hint && <KeyHint hint={hint} />}

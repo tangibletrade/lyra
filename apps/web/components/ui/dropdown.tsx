@@ -37,7 +37,7 @@ export function Dropdown({
       {open && (
         <div
           className={cn(
-            "absolute z-40 mt-1 min-w-[180px] overflow-hidden rounded-card border border-line-1 bg-bg-1 py-1 shadow-float",
+            "surface-float absolute z-40 mt-1.5 min-w-[184px] overflow-hidden rounded-card border border-line-0 p-1",
             align === "right" ? "right-0" : "left-0",
             className,
           )}
@@ -62,7 +62,7 @@ export function DropdownItem({
     <button
       onClick={onClick}
       className={cn(
-        "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-ink-1 transition-colors hover:bg-bg-2 hover:text-ink-0",
+        "flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] text-ink-1 transition-colors hover:bg-bg-3 hover:text-ink-0",
         className,
       )}
     >

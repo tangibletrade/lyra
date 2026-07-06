@@ -414,7 +414,7 @@ export function PreviewPanel() {
         )}
       </div>
 
-      <div className="flex h-11 shrink-0 items-center justify-between border-t border-line-0 bg-bg-1 px-3">
+      <div className="hi-edge flex h-12 shrink-0 items-center justify-between border-t border-line-0 bg-bg-1 px-3.5">
         <div className="flex items-center gap-1">
           <Button size="icon" variant="ghost" onClick={() => step(-1)} title="Prev frame">
             <SkipBack className="h-4 w-4" />

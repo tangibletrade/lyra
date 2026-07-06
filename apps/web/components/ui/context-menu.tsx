@@ -135,12 +135,12 @@ function ContextMenuSurface({
       role="menu"
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="fixed z-[100] min-w-[184px] overflow-hidden rounded-card border border-line-1 bg-bg-1 py-1 shadow-float outline-none"
+      className="surface-float fixed z-[100] min-w-[192px] overflow-hidden rounded-card border border-line-0 p-1 outline-none"
       style={{ left: pos.x, top: pos.y }}
     >
       {items.map((item, idx) => {
         if (item.kind === "separator") {
-          return <div key={idx} className="my-1 h-px bg-line-0" />;
+          return <div key={idx} className="mx-1 my-1 h-px bg-line-0" />;
         }
         const selIndex = selectable.findIndex((s) => s.i === idx);
         const isActive = selIndex === active;
@@ -152,13 +152,13 @@ function ContextMenuSurface({
             onMouseEnter={() => selIndex >= 0 && setActive(selIndex)}
             onClick={() => fire(item)}
             className={cn(
-              "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors",
+              "flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] transition-colors",
               item.disabled
                 ? "cursor-not-allowed text-ink-2"
                 : item.danger
                   ? "text-danger hover:bg-danger/15"
                   : "text-ink-1 hover:text-ink-0",
-              isActive && !item.disabled && (item.danger ? "bg-danger/15" : "bg-bg-2 text-ink-0"),
+              isActive && !item.disabled && (item.danger ? "bg-danger/15" : "bg-bg-3 text-ink-0"),
             )}
           >
             {item.icon != null && (

@@ -206,11 +206,11 @@ export function Inspector({ width = 288 }: { width?: number }) {
   return (
     <aside
       ref={asideRef}
-      className="lyra-scroll flex shrink-0 flex-col overflow-y-auto border-l border-line-0 bg-bg-1"
+      className="lyra-scroll flex shrink-0 flex-col overflow-y-auto border-l border-line-0 bg-bg-1 pb-3"
       style={{ width }}
     >
       {/* Sticky selection header: type icon + label + timecode range (item 6). */}
-      <div className="sticky top-0 z-10 flex h-9 shrink-0 items-center gap-2 border-b border-line-0 bg-bg-1 px-3">
+      <div className="hi-edge sticky top-0 z-10 flex h-11 shrink-0 items-center gap-2 border-b border-line-0 bg-bg-1 px-3.5">
         <span className="text-ink-1">{TYPE_ICON[item.type]}</span>
         <span className="micro-label">{item.type}</span>
         <span className="truncate font-mono tabular-nums text-[11px] text-ink-2" title={item.id}>
@@ -1675,7 +1675,7 @@ function EffectsSection({ item }: { item: Item }) {
           return (
             <div
               key={fx.id}
-              className="rounded-card border border-line-0 bg-bg-2 p-2"
+              className="rounded-[9px] border border-line-0 bg-bg-1 p-2.5"
             >
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-xs font-medium text-ink-0">
@@ -1777,7 +1777,7 @@ function EffectsSection({ item }: { item: Item }) {
 
 function Header({ children }: { children: React.ReactNode }) {
   return (
-    <div className="micro-label flex h-9 shrink-0 items-center border-b border-line-0 px-3">
+    <div className="micro-label hi-edge flex h-11 shrink-0 items-center border-b border-line-0 px-3.5">
       {children}
     </div>
   );
@@ -1822,7 +1822,7 @@ function MultiSelectPanel({
 
   return (
     <>
-      <div className="sticky top-0 z-10 flex h-9 shrink-0 items-center gap-2 border-b border-line-0 bg-bg-1 px-3">
+      <div className="hi-edge sticky top-0 z-10 flex h-11 shrink-0 items-center gap-2 border-b border-line-0 bg-bg-1 px-3.5">
         <span className="micro-label">{selection.length} selected</span>
         <span className="ml-auto flex items-center gap-1 text-[11px] text-ink-1">
           <Timecode seconds={t0} fps={project.fps} />
@@ -1943,23 +1943,26 @@ function Section({
 
   return (
     <div
-      className="border-b border-line-0 transition-colors"
+      className="card mx-3 mt-3 overflow-hidden border border-line-0 transition-shadow duration-[140ms]"
       {...(marker ? { [`data-${marker}`]: "" } : {})}
     >
       <button
         onClick={toggle}
         aria-expanded={open}
-        className="flex w-full items-center gap-1 px-3 pb-1 pt-3 text-left"
+        className="hi-edge flex w-full items-center gap-1.5 px-3.5 py-2 text-left transition-colors hover:bg-bg-3/40"
       >
         <ChevronRight
-          className={`h-3 w-3 text-ink-2 transition-transform duration-[120ms] ${
+          className={`h-3 w-3 text-ink-2 transition-transform duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] ${
             open ? "rotate-90" : ""
           }`}
         />
         <span className="micro-label">{title}</span>
       </button>
-      {open && <div className="flex flex-col gap-2 p-3 pt-1">{children}</div>}
-      {!open && <div className="pb-2" />}
+      {open && (
+        <div className="flex flex-col gap-2.5 border-t border-line-0 p-3.5">
+          {children}
+        </div>
+      )}
     </div>
   );
 }

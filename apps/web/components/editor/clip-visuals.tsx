@@ -69,7 +69,7 @@ export function WaveformCanvas({
   trimStart,
   trimEnd,
   assetDuration,
-  color = "rgba(70,212,140,0.5)",
+  color = "rgba(61,214,160,0.5)",
 }: {
   url: string;
   width: number;

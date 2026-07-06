@@ -723,7 +723,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
         <AgentActivityFeed rows={agentFeed} onSelect={focusAgentFeedRow} />
       )}
       {/* Toolbar */}
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line-0 px-2">
+      <div className="hi-edge flex h-10 shrink-0 items-center gap-1 border-b border-line-0 px-2.5">
         <Tooltip label="Split at playhead" hint="S">
           <Button size="sm" variant="ghost" onClick={() => void actions.splitAtPlayhead()}>
             <Scissors className="h-3.5 w-3.5" /> Split
@@ -1064,9 +1064,9 @@ function RailToggle({
         onDoubleClick={(e) => e.stopPropagation()}
         aria-label={label}
         aria-pressed={active}
-        className={`flex h-4 w-4 items-center justify-center rounded-[3px] transition-colors [&>svg]:h-3 [&>svg]:w-3 ${
+        className={`flex h-[18px] w-[18px] items-center justify-center rounded-[5px] transition-colors [&>svg]:h-3 [&>svg]:w-3 ${
           active
-            ? "bg-accent-dim text-accent"
+            ? "pill-accent"
             : "text-ink-2 hover:bg-bg-3 hover:text-ink-0"
         }`}
       >
@@ -1096,14 +1096,23 @@ const PlayheadLine = React.memo(function PlayheadLine({
   const playhead = useEditorStore((s) => s.playhead);
   return (
     <div
-      className="pointer-events-none absolute top-0 left-0 z-20 w-px bg-accent"
+      className="pointer-events-none absolute top-0 left-0 z-20 w-px"
       style={{
         height,
+        background: "var(--accent)",
+        boxShadow: "0 0 6px 0 #3dd6a066",
         transform: `translateX(${playhead * zoom}px)`,
         willChange: "transform",
       }}
     >
-      <div className="absolute -left-[3px] top-0 h-2.5 w-1.5 rounded-b-[1px] bg-accent" />
+      {/* Glow head: rounded cap with a soft accent halo. */}
+      <div
+        className="absolute -left-[4px] -top-[1px] h-3 w-[9px] rounded-b-[3px] rounded-t-[2px]"
+        style={{
+          background: "var(--accent)",
+          boxShadow: "0 0 8px 1px #3dd6a099, 0 1px 0 var(--hi-edge) inset",
+        }}
+      />
     </div>
   );
 });
@@ -1274,12 +1283,9 @@ function TrackLane({
 }
 
 function clipColor(type: Item["type"], selected: boolean): string {
-  // Kind-tinted headers (Darkroom "instrument" spec):
-  //  - video/image: neutral raised (filmstrip / thumb carries the identity)
-  //  - audio: neutral base (waveform is phosphor-tinted in WaveformCanvas)
-  //  - caption/text: ink chip (bg-bg-3, ink-0)
-  //  - shape: neutral raised
-  //  - motionGraphic: neutral (ai-tint reserved for agent-generated only)
+  // Capsule bodies stay neutral-raised (media/waveform carries the identity);
+  // the per-kind identity now lives in a thin colored spine (KIND_SPINE) + a
+  // soft inner gradient (.clip-cushion). Text/caption read as ink chips.
   const base: Record<string, string> = {
     video: "bg-bg-2 border-line-1 text-ink-0",
     audio: "bg-bg-2 border-line-1 text-ink-0",
@@ -1292,6 +1298,22 @@ function clipColor(type: Item["type"], selected: boolean): string {
   const sel = selected ? "lyra-clip-selected" : "";
   return `${base[type] ?? "bg-bg-2 border-line-1 text-ink-0"} ${sel}`;
 }
+
+/**
+ * Per-kind spine color — a thin left-edge rail giving each clip a quiet identity
+ * without flooding the body (Palmier-style soft capsules). Neutral-cool for
+ * media, warmer semantics for text/caption/graphic. Uses CSS var references so
+ * it tracks the token palette. AI-violet stays reserved for agent surfaces.
+ */
+const KIND_SPINE: Record<string, string> = {
+  video: "#5BA8E0", // info-blue
+  image: "#7CC7C0", // teal
+  audio: "var(--accent)", // phosphor (matches waveform)
+  text: "#E6B450", // amber
+  caption: "#E6B450",
+  shape: "#C08BE0", // soft magenta
+  motionGraphic: "#8FA0B8", // neutral steel
+};
 
 type DragMode =
   | {
@@ -1563,9 +1585,9 @@ function ClipView({
         transform: preview?.dy ? `translateY(${preview.dy}px)` : undefined,
         zIndex: preview ? 30 : 10,
         boxShadow: highlighted
-          ? "inset 0 0 0 1.5px var(--ai)"
-          : undefined,
-        transition: highlighted ? "box-shadow 200ms ease-out" : undefined,
+          ? "inset 0 0 0 1.5px var(--ai), 0 0 0 1px var(--ai-soft), 0 2px 10px #a78bfa33"
+          : "0 1px 0 var(--hi-edge) inset, 0 1px 2px #0005",
+        transition: highlighted ? "box-shadow 220ms cubic-bezier(.2,.8,.2,1)" : undefined,
       }}
       onPointerDown={onPointerDownBody}
       onPointerMove={onPointerMove}
@@ -1576,6 +1598,17 @@ function ClipView({
       }}
       title={`${item.type} ${item.id}${locked ? " (locked)" : " — Alt-drag duplicates"}`}
     >
+      {/* Per-kind colored spine (thin left rail) — quiet identity marker. */}
+      <div
+        className="pointer-events-none absolute inset-y-0 left-0 z-[5] w-[3px]"
+        style={{
+          background: KIND_SPINE[item.type] ?? "var(--ink-2)",
+          boxShadow: `0 0 6px ${KIND_SPINE[item.type] ?? "transparent"}55`,
+        }}
+      />
+      {/* Soft inner top-highlight + bottom vignette so the capsule reads raised. */}
+      <div className="clip-cushion pointer-events-none absolute inset-0 z-[6]" />
+
       {/* Media background: filmstrip (video) / tiled thumb (image) */}
       {mediaBg && (
         <div
@@ -1623,7 +1656,7 @@ function ClipView({
         onPointerUp={onPointerUp}
       />
 
-      <div className="relative flex min-w-0 items-center gap-1 truncate px-2 py-1 font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
+      <div className="relative z-10 flex min-w-0 items-center gap-1 truncate py-1 pl-2.5 pr-2 font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
         {item.type === "caption" && (
           <Captions className="h-3 w-3 shrink-0" aria-label="Captions" />
         )}

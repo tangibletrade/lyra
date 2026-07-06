@@ -153,7 +153,7 @@ function ProjectCard({
 
   return (
     <div
-      className="group relative cursor-pointer overflow-hidden rounded-card border border-hairline bg-bg-1 transition-colors duration-[120ms] ease-out hover:border-line-1"
+      className="lift group relative cursor-pointer overflow-hidden rounded-card border border-hairline bg-bg-1 hover:border-line-1"
       onClick={onOpen}
     >
       <div className="flex aspect-video items-center justify-center bg-bg-2">
