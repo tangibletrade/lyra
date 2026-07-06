@@ -21,6 +21,12 @@ Living index of what's shipped and what's planned. Spec files hold the detail.
   gating; Docker cloud compose + Caddy + DEPLOY.md; deploy to GCP VM alongside
   Hermes/OpenClaw. (HOSTING-SPEC.md)
 
+## STATUS 2026-07-06: full roadmap shipped (57 commits, verify 7/7, isolation 31/31)
+All of hosting (H1–H4, deployable), Moda (Brand Kit + M2 layout DSL + agent
+router), the deferred checks (diarization + recorder, both verified with real
+media), and Palmier (generative timeline + NLE export) are on `main`. Next work
+is polish / new asks, not this list. To deploy: see DEPLOY.md (one manual step: DNS).
+
 ## Build order (autonomous — user said keep building, don't wait for setup)
 Standing instruction: build continuously through this order. Only flag the user
 for the DNS/domain step of H4 (non-blocking) or a genuine decision. Verify each
