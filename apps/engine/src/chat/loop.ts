@@ -22,6 +22,7 @@ const MAX_ITERATIONS = 25;
 
 /** Events emitted to the SSE sink (mirrors `event:` names in the stream). */
 export type ChatEvent =
+  | { type: "mode"; mode: string }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; input: unknown }
   | {

@@ -13,7 +13,10 @@ import {
   TEMPLATE_PRESETS,
   getStylePreset,
   getTemplatePreset,
+  resolveLayout,
+  LAYOUT_ZONE_NAMES,
   type ContextInclude,
+  type LayoutAnchor,
 } from "@lyra/timeline";
 import { nanoid } from "nanoid";
 import { readdir, readFile, mkdir } from "node:fs/promises";
@@ -105,6 +108,54 @@ const easingSchema = z.union([
   z.enum(["linear", "easeIn", "easeOut", "easeInOut"]),
   z.tuple([z.number(), z.number(), z.number(), z.number()]),
 ]);
+
+/**
+ * M2 Layout DSL — an optional `anchor` param on the add tools. A bare zone name
+ * or an object {zone, inset?, offset?, platform?}. Resolves server-side to a
+ * transform x/y against the project canvas at add-time (raw transform.x/y still
+ * works and takes precedence if both are given).
+ */
+const layoutZoneEnum = z.enum(
+  LAYOUT_ZONE_NAMES as unknown as [string, ...string[]],
+);
+const anchorShape = z
+  .union([
+    layoutZoneEnum,
+    z.object({
+      zone: layoutZoneEnum,
+      inset: z
+        .union([z.number(), z.object({ x: z.number(), y: z.number() })])
+        .optional(),
+      offset: z.object({ x: z.number(), y: z.number() }).optional(),
+      platform: z.enum(["tiktok", "reels", "shorts"]).optional(),
+    }),
+  ])
+  .describe(
+    `Named layout anchor (Layout DSL) — resolves to a transform x/y against the project canvas at add-time, so you don't compute pixels. Zones: ${LAYOUT_ZONE_NAMES.join(", ")}. For vertical/social, prefer 'safe-zone-centered' (clears the TikTok/Reels action rail + caption band) or 'title-safe'/'lower-third'. Object form adds {inset, offset, platform}. Ignored if an explicit transform.x/y is also given.`,
+  );
+
+/**
+ * Resolve an optional `anchor` into an item transform x/y against a project's
+ * canvas, merging onto any explicit transform (explicit x/y win). Returns the
+ * transform to attach to the item (or the original transform when no anchor).
+ */
+function applyAnchor(
+  anchor: unknown,
+  project: Project,
+  transform: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (anchor == null) return transform;
+  const { x, y } = resolveLayout(
+    anchor as LayoutAnchor | LayoutAnchor["zone"],
+    { width: project.width, height: project.height },
+  );
+  // Explicit x/y on the passed transform take precedence over the anchor.
+  return {
+    x,
+    y,
+    ...(transform ?? {}),
+  };
+}
 
 /* -------------------------------------------------------------------------- */
 /* Helper: apply ops and return a mutation result                              */
@@ -992,7 +1043,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
     "addText",
     {
       description:
-        "Add a text overlay. Requires text, start, end (timeline seconds). Optional fontSize, fill (hex color), fontFamily, align (left/center/right), transform, and background {color,padding,radius}. Lands on an overlay track by default.",
+        "Add a text overlay. Requires text, start, end (timeline seconds). Optional fontSize, fill (hex color), fontFamily, align (left/center/right), transform, and background {color,padding,radius}. Prefer `anchor` (a named layout zone like 'lower-third' or 'safe-zone-centered') over hand-computed transform x/y. Lands on an overlay track by default.",
       inputSchema: {
         ...projectIdParam,
         text: z.string(),
@@ -1004,6 +1055,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
         fontFamily: z.string().optional(),
         align: z.enum(["left", "center", "right"]).optional(),
         transform: transformShape.optional(),
+        anchor: anchorShape.optional(),
         background: z
           .object({
             color: z.string(),
@@ -1013,10 +1065,13 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           .optional(),
       },
     },
-    async ({ projectId, trackId, ...rest }) =>
+    async ({ projectId, trackId, anchor, transform, ...rest }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
+        const project = await loadProject(id);
+        const resolvedTransform = applyAnchor(anchor, project, transform);
         const item: Record<string, unknown> = { type: "text", ...rest };
+        if (resolvedTransform) item.transform = resolvedTransform;
         return mutate(
           id,
           [{ op: "addItem", args: { item, trackId } }],
@@ -1032,7 +1087,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
     "addShape",
     {
       description:
-        "Add a shape overlay: rect, ellipse, arrow, or line. Requires shape, start, end. Optional fill, stroke {color,width}, transform, and points (for line/arrow).",
+        "Add a shape overlay: rect, ellipse, arrow, or line. Requires shape, start, end. Optional fill, stroke {color,width}, transform, and points (for line/arrow). Prefer `anchor` (a named layout zone) over hand-computed transform x/y.",
       inputSchema: {
         ...projectIdParam,
         shape: z.enum(["rect", "ellipse", "arrow", "line"]),
@@ -1044,13 +1099,17 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           .object({ color: z.string(), width: z.number().nonnegative() })
           .optional(),
         transform: transformShape.optional(),
+        anchor: anchorShape.optional(),
         points: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
       },
     },
-    async ({ projectId, trackId, ...rest }) =>
+    async ({ projectId, trackId, anchor, transform, ...rest }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
+        const project = await loadProject(id);
+        const resolvedTransform = applyAnchor(anchor, project, transform);
         const item: Record<string, unknown> = { type: "shape", ...rest };
+        if (resolvedTransform) item.transform = resolvedTransform;
         return mutate(
           id,
           [{ op: "addItem", args: { item, trackId } }],
@@ -1096,6 +1155,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
             'Per-speaker style overrides, keyed by diarized label, e.g. {"SPEAKER_1":"bold-center-word","SPEAKER_2":"karaoke-highlight"}. Value is a template name or inline CaptionStyle.',
           ),
         trackId: z.string().optional(),
+        anchor: anchorShape.optional(),
         maxWordsPerCaption: z
           .number()
           .int()
@@ -1105,11 +1165,16 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           .describe("Words per caption chunk (default 5)."),
       },
     },
-    async ({ projectId, utterances, style, perSpeakerStyles, trackId, maxWordsPerCaption }) =>
+    async ({ projectId, utterances, style, perSpeakerStyles, trackId, anchor, maxWordsPerCaption }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         const project = await loadProject(id);
         const chunkSize = maxWordsPerCaption ?? 5;
+        // M2: an optional layout anchor positions every caption item (defaults to
+        // the renderer's natural lower placement when omitted).
+        const captionTransform = anchor
+          ? applyAnchor(anchor, project, undefined)
+          : undefined;
 
         // Source utterances: explicit, or built from timeline transcripts. Each
         // group carries an optional speaker label for per-speaker styling.
@@ -1188,6 +1253,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
               words: chunk,
             };
             if (resolvedStyle) item.style = resolvedStyle;
+            if (captionTransform) item.transform = captionTransform;
             if (group.speaker) item.speaker = group.speaker;
             ops.push({ op: "addItem", args: { item, trackId } });
             count++;
@@ -1260,9 +1326,11 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
         start: z.number().nonnegative(),
         end: z.number().nonnegative(),
         trackId: z.string().optional(),
+        transform: transformShape.optional(),
+        anchor: anchorShape.optional(),
       },
     },
-    async ({ projectId, preset, code, props, assetRefs, start, end, trackId }) =>
+    async ({ projectId, preset, code, props, assetRefs, start, end, trackId, transform, anchor }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         const hasPreset = preset != null && preset !== "";
@@ -1272,11 +1340,14 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
             "INVALID_ARGS: pass EXACTLY ONE of `preset` or `code` (not both, not neither).",
           );
         }
+        const project = await loadProject(id);
         const item: Record<string, unknown> = {
           type: "motionGraphic",
           start,
           end,
         };
+        const resolvedTransform = applyAnchor(anchor, project, transform);
+        if (resolvedTransform) item.transform = resolvedTransform;
         if (assetRefs && assetRefs.length) item.assetRefs = assetRefs;
         if (hasPreset) {
           if (!isKnownPreset(preset!)) {
@@ -1476,6 +1547,35 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
           [{ op: "setTransform", args: { itemId, transform } }],
           () => ({
             summary: `Transformed ${itemId}.`,
+            affectedItemIds: [itemId],
+          }),
+        );
+      }),
+  );
+
+  server.registerTool(
+    "layoutItem",
+    {
+      description:
+        `Re-position an existing visual item using the Layout DSL (Moda-style named anchors) instead of raw pixels. Resolves the anchor against the project canvas and sets the item's transform x/y. Zones: ${LAYOUT_ZONE_NAMES.join(", ")}. For vertical/social projects, prefer 'safe-zone-centered' (clears the TikTok/Reels action rail + caption band) or 'title-safe'/'lower-third'. Pass \`box:{w,h}\` (the item's rendered size in px) so edge zones keep it fully on-canvas (e.g. 'bottom' sits it ABOVE the edge). Keeps scale/rotation/opacity.`,
+      inputSchema: {
+        ...projectIdParam,
+        itemId: z.string(),
+        anchor: anchorShape,
+        box: z
+          .object({ w: z.number().positive(), h: z.number().positive() })
+          .optional()
+          .describe("Item's rendered content size in canvas px (keeps edge zones on-canvas)."),
+      },
+    },
+    async ({ projectId, itemId, anchor, box }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        return mutate(
+          id,
+          [{ op: "setLayout", args: { itemId, anchor, box } }],
+          () => ({
+            summary: `Laid out ${itemId} at ${typeof anchor === "string" ? anchor : anchor.zone}.`,
             affectedItemIds: [itemId],
           }),
         );

@@ -76,6 +76,30 @@ ids — read them from \`context()\` or tool results.
   (1 = natural), \`rotation\` is degrees, \`opacity\` is 0..1.
 - \`resizeCanvas\` changes the output dimensions (e.g. 1080×1920 for vertical).
 
+### Layout DSL — position with named anchors, not pixel math (M2)
+
+You rarely need to compute x/y. \`addText\`, \`addShape\`, \`addMotionGraphic\`, and
+\`addCaptions\` accept an optional **\`anchor\`** — a named zone the engine resolves
+to a transform x/y against the actual canvas at add-time. Re-anchor an existing
+item with the **\`layoutItem\`** tool. Say "place the title at \`lower-third\`", not
+"x:100, y:1600".
+
+Zones: \`top-left\`, \`top\`, \`top-right\`, \`left\`, \`center\`, \`right\`,
+\`bottom-left\`, \`bottom\`, \`bottom-right\`, plus creator zones \`lower-third\`,
+\`upper-third\`, \`title-safe\`, \`safe-zone-centered\`, \`thumb-focus\`. The object form
+adds \`{ inset, offset, platform }\`.
+
+- On **vertical / social** projects (1080×1920 TikTok/Reels/Shorts) prefer
+  **\`safe-zone-centered\`** — it centers the item in the region that AVOIDS the
+  right-side action rail (like/comment/share) AND the bottom caption band, so
+  your text never lands under the like button. \`title-safe\` centers within the
+  platform title-safe rect; \`lower-third\` sits a caption/name super low but fully
+  on-canvas.
+- Edge zones (e.g. \`bottom\`) keep the item ABOVE the edge rather than
+  overflowing. Pass \`layoutItem\`'s \`box:{w,h}\` (the item's rendered size) when you
+  know it for a tighter fit. Raw \`transform.x/y\` still works and overrides an
+  anchor.
+
 ---
 
 ## Effects rules
@@ -143,7 +167,7 @@ ids — read them from \`context()\` or tool results.
 - **Create**: \`createProject\` (accepts template/styleName), \`addMedia\`, \`addText\`,
   \`addShape\`, \`addCaptions\`, \`addMotionGraphic\`, \`removeBackground\`,
   \`importFromDir\`.
-- **Edit**: \`editProperties\`, \`setTemplate\`, \`transformItem\`, \`moveItem\`,
+- **Edit**: \`editProperties\`, \`setTemplate\`, \`transformItem\`, \`layoutItem\`, \`moveItem\`,
   \`changeTrack\`, \`splitItem\`, \`slipItem\`, \`trimItem\`, \`cloneItem\`,
   \`deleteItems\`, \`removeRanges\`, \`editMotionGraphic\`, \`writeKeyframes\`,
   \`writeEffects\`, \`createMask\`, \`editMaskProperties\`, \`removeMask\`,

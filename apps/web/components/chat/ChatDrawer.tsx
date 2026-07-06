@@ -40,6 +40,9 @@ export function ChatDrawer() {
   const send = useChatStore((s) => s.send);
   const stop = useChatStore((s) => s.stop);
   const clear = useChatStore((s) => s.clear);
+  const modeSelection = useChatStore((s) => s.modeSelection);
+  const setModeSelection = useChatStore((s) => s.setModeSelection);
+  const activeMode = useChatStore((s) => s.activeMode);
 
   const [input, setInput] = React.useState("");
   const [settingsOpen, setSettingsOpen] = React.useState(false);
@@ -190,6 +193,31 @@ export function ChatDrawer() {
 
       {/* Input */}
       <div className="shrink-0 border-t border-line-0 p-2.5">
+        {/* M2 router: mode selector (Auto = keyword heuristic) + active chip. */}
+        <div className="mb-1.5 flex items-center gap-2 px-0.5 text-[11px] text-ink-2">
+          <label htmlFor="chat-mode" className="shrink-0">
+            Mode
+          </label>
+          <select
+            id="chat-mode"
+            value={modeSelection}
+            onChange={(e) =>
+              setModeSelection(e.target.value as typeof modeSelection)
+            }
+            className="rounded-md border border-line-1 bg-bg-2 px-1.5 py-0.5 text-[11px] text-ink-1 outline-none focus:border-accent"
+          >
+            <option value="auto">Auto</option>
+            <option value="edit">Edit</option>
+            <option value="research">Research</option>
+            <option value="brand">Brand</option>
+            <option value="design">Design</option>
+          </select>
+          {modeSelection === "auto" && activeMode && (
+            <span className="rounded-full bg-ai-soft px-2 py-0.5 text-ai">
+              {activeMode} mode
+            </span>
+          )}
+        </div>
         <div className="flex items-end gap-2 rounded-card border border-line-1 bg-bg-2 p-1.5 focus-within:border-accent">
           <textarea
             value={input}

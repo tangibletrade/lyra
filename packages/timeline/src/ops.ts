@@ -15,6 +15,7 @@ import {
   type TrackKind,
 } from "./schema.js";
 import { EFFECT_REGISTRY, defaultEffectParams } from "./effects-registry.js";
+import { resolveLayout, type ItemBox, type LayoutAnchor } from "./layout.js";
 
 /* -------------------------------------------------------------------------- */
 /* Errors                                                                     */
@@ -827,6 +828,45 @@ export function setTransform(project: Project, args: SetTransformArgs): Project 
   const merged = {
     ...item,
     transform: Transform.parse({ ...item.transform, ...args.transform }),
+  } as Item;
+  return finalize(replaceItem(p, validateItem(merged)));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Set layout (re-anchor via the Layout DSL) — M2                             */
+/* -------------------------------------------------------------------------- */
+
+export interface SetLayoutArgs {
+  itemId: string;
+  /** A LayoutAnchor ({zone, inset?, offset?, platform?}) or a bare zone name. */
+  anchor: LayoutAnchor | LayoutAnchor["zone"];
+  /**
+   * The item's rendered content size in canvas px, if known, so edge zones keep
+   * the item on-canvas (e.g. "bottom" sits it above the bottom edge). Optional.
+   */
+  box?: ItemBox;
+}
+
+/**
+ * Re-position an existing visual item using the Layout DSL: resolve the named
+ * anchor against the project canvas (+ optional item box) to an {x,y} transform
+ * offset and set it. Additive — the item keeps its scale/rotation/opacity.
+ */
+export function setLayout(project: Project, args: SetLayoutArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (!hasTransform(item)) {
+    throw new OpError("UNSUPPORTED_ITEM_TYPE", `${item.type} has no transform to lay out`);
+  }
+  const { x, y } = resolveLayout(
+    args.anchor,
+    { width: p.width, height: p.height },
+    args.box,
+  );
+  const merged = {
+    ...item,
+    transform: Transform.parse({ ...item.transform, x, y }),
   } as Item;
   return finalize(replaceItem(p, validateItem(merged)));
 }

@@ -21,6 +21,7 @@ const WHITELIST = [
   "cloneItem",
   "editItemProperties",
   "setTransform",
+  "setLayout",
   "writeKeyframes",
   "writeEffects",
   "setMask",

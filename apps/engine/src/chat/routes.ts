@@ -19,6 +19,11 @@ import {
   BUDGET_MODEL,
 } from "./config.js";
 import { runChatLoop, type ChatEvent } from "./loop.js";
+import {
+  resolveMode,
+  toolsForMode,
+  promptAddonForMode,
+} from "./router.js";
 import type { ModelMessage } from "./model.js";
 import { isCloud } from "../auth/context.js";
 import {
@@ -227,7 +232,11 @@ chatRoute.post("/projects/:id/chat", async (c) => {
     return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
   }
 
-  let body: { messages?: Array<{ role: string; content: unknown }> } = {};
+  let body: {
+    messages?: Array<{ role: string; content: unknown }>;
+    /** M2 router: "edit"|"research"|"brand"|"design", or "auto"/absent for the heuristic. */
+    mode?: string;
+  } = {};
   try {
     body = (await c.req.json()) ?? {};
   } catch {
@@ -258,8 +267,26 @@ chatRoute.post("/projects/:id/chat", async (c) => {
     await appendChatMessage(projectId, "user", lastUser.content);
   }
 
-  const toolDefs = buildToolDefs();
-  const system = await buildSystemPromptWithPersona(projectId);
+  // M2 router: pick a mode (explicit param wins, else keyword heuristic on the
+  // last user message), then focus the toolset + inject the mode's prompt addon
+  // AFTER the persona/brand blocks. `edit` == today's behavior exactly.
+  const lastUserText =
+    lastUser && lastUser.role === "user"
+      ? typeof lastUser.content === "string"
+        ? lastUser.content
+        : Array.isArray(lastUser.content)
+          ? (lastUser.content as Array<{ type?: string; text?: string }>)
+              .filter((b) => b.type === "text" && typeof b.text === "string")
+              .map((b) => b.text)
+              .join(" ")
+          : ""
+      : "";
+  const mode = resolveMode(body.mode, lastUserText);
+
+  const toolDefs = toolsForMode(mode, buildToolDefs());
+  const baseSystem = await buildSystemPromptWithPersona(projectId);
+  const addon = promptAddonForMode(mode);
+  const system = addon ? `${baseSystem}\n\n---\n\n${addon}` : baseSystem;
   const messages: ModelMessage[] = incoming.map((m) => ({
     role: m.role === "assistant" ? "assistant" : "user",
     content: m.content,
@@ -272,6 +299,9 @@ chatRoute.post("/projects/:id/chat", async (c) => {
   return streamSSE(c, async (stream) => {
     const send = (ev: ChatEvent) =>
       stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
+
+    // Surface the active mode first so the web chat can show a mode chip.
+    await send({ type: "mode", mode });
 
     try {
       const { produced } = await runChatLoop({

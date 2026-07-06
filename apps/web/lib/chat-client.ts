@@ -40,8 +40,12 @@ export interface PersistedMessage {
   createdAt: number;
 }
 
+/** The router modes surfaced by the chat drawer selector. */
+export type ChatMode = "edit" | "research" | "brand" | "design";
+
 /** SSE event payloads emitted by POST /api/projects/:id/chat. */
 export type ChatStreamEvent =
+  | { type: "mode"; mode: string }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; input: unknown }
   | {
@@ -147,6 +151,8 @@ export async function streamChat(
   messages: Array<{ role: string; content: unknown }>,
   onEvent: (ev: ChatStreamEvent) => void,
   signal: AbortSignal,
+  /** M2 router: "edit"|"research"|"brand"|"design", or "auto"/undefined for the heuristic. */
+  mode?: string,
 ): Promise<void> {
   const res = await fetch(
     `${ENGINE_URL}/api/projects/${encodeURIComponent(projectId)}/chat`,
@@ -154,7 +160,7 @@ export async function streamChat(
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify(mode ? { messages, mode } : { messages }),
       signal,
     },
   );

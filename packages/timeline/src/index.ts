@@ -7,6 +7,7 @@
  */
 
 export * from "./schema.js";
+export * from "./layout.js";
 export * from "./ops.js";
 export * from "./query.js";
 export * from "./animation.js";

@@ -33,6 +33,9 @@ export interface UiMessage {
   streaming?: boolean;
 }
 
+/** Router mode the user picked ("auto" = let the engine heuristic decide). */
+export type ModeSelection = "auto" | "edit" | "research" | "brand" | "design";
+
 interface ChatState {
   open: boolean;
   projectId: string | null;
@@ -41,9 +44,14 @@ interface ChatState {
   error: string | null;
   notConfigured: boolean;
   abort: AbortController | null;
+  /** The mode selector value (default "auto" — heuristic routing). */
+  modeSelection: ModeSelection;
+  /** The mode the engine actually ran (from the SSE `mode` event). */
+  activeMode: string | null;
 
   setOpen: (open: boolean) => void;
   toggle: () => void;
+  setModeSelection: (mode: ModeSelection) => void;
   bind: (projectId: string) => void;
   loadHistory: () => Promise<void>;
   send: (text: string) => Promise<void>;
@@ -87,9 +95,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
   error: null,
   notConfigured: false,
   abort: null,
+  modeSelection: "auto",
+  activeMode: null,
 
   setOpen: (open) => set({ open }),
   toggle: () => set((s) => ({ open: !s.open })),
+  setModeSelection: (modeSelection) => set({ modeSelection }),
 
   bind: (projectId) => {
     if (get().projectId === projectId) return;
@@ -155,6 +166,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     const onEvent = (ev: ChatStreamEvent) => {
       switch (ev.type) {
+        case "mode":
+          set({ activeMode: ev.mode });
+          break;
         case "text":
           patchAssistant((m) => ({ ...m, text: m.text + ev.text }));
           break;
@@ -191,8 +205,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
     };
 
+    const sel = get().modeSelection;
     try {
-      await streamChat(projectId, wire, onEvent, abort.signal);
+      await streamChat(
+        projectId,
+        wire,
+        onEvent,
+        abort.signal,
+        sel === "auto" ? undefined : sel,
+      );
     } catch (err) {
       if (err instanceof ChatError && err.code === "NOT_CONFIGURED") {
         set({ notConfigured: true, error: err.message });

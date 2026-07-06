@@ -1,3 +1,4 @@
+import { SOCIAL_SURFACES } from "@lyra/timeline";
 import type { OcclusionRect } from "./collision";
 
 /**
@@ -6,6 +7,12 @@ import type { OcclusionRect } from "./collision";
  * any canvas aspect (the video is letterboxed into the phone frame; the chrome
  * is drawn over the video rect). Occlusion + title-safe rects are converted to
  * canvas pixels by the collision layer using the project's width/height.
+ *
+ * M2: the vertical-social occlusion + title-safe geometry (tiktok/reels/shorts)
+ * now lives in `@lyra/timeline`'s SOCIAL_SURFACES so the engine layout resolver
+ * (`safe-zone-centered` / `title-safe` anchors) and this preview read ONE table.
+ * This file keeps the preview-only chrome metadata (label/aspect/frame) and the
+ * platforms that have no occlusions (youtube/linkedin) here.
  */
 
 export type PlatformId =
@@ -35,7 +42,7 @@ export interface PlatformDef {
    * VIDEO rect. Empty for platforms that render chrome outside the video
    * (YouTube desktop-ish mobile, LinkedIn feed).
    */
-  occlusions: Array<FracRect & { label: string }>;
+  occlusions: ReadonlyArray<FracRect & { label: string }>;
   /** Title-safe rectangle (green) — keep key content inside. */
   titleSafe: FracRect;
 }
@@ -46,39 +53,24 @@ export const PLATFORMS: Record<Exclude<PlatformId, "none">, PlatformDef> = {
     label: "TikTok",
     aspect: 9 / 16,
     frame: "phone",
-    occlusions: [
-      // Right action rail (~12% width, lower ~55% height).
-      { x: 0.85, y: 0.4, w: 0.15, h: 0.5, label: "TikTok action rail" },
-      // Bottom caption / sound row (~20% height).
-      { x: 0, y: 0.8, w: 0.86, h: 0.2, label: "TikTok caption area" },
-      // Top Following | For You tabs.
-      { x: 0.2, y: 0, w: 0.6, h: 0.08, label: "TikTok top tabs" },
-    ],
-    titleSafe: { x: 0.06, y: 0.12, w: 0.76, h: 0.6 },
+    occlusions: SOCIAL_SURFACES.tiktok.occlusions,
+    titleSafe: SOCIAL_SURFACES.tiktok.titleSafe,
   },
   reels: {
     id: "reels",
     label: "Instagram Reels",
     aspect: 9 / 16,
     frame: "phone",
-    occlusions: [
-      { x: 0.86, y: 0.42, w: 0.14, h: 0.42, label: "Reels action rail" },
-      { x: 0, y: 0.82, w: 0.86, h: 0.18, label: "Reels caption area" },
-      { x: 0, y: 0, w: 0.7, h: 0.08, label: "Reels top bar" },
-    ],
-    titleSafe: { x: 0.06, y: 0.12, w: 0.78, h: 0.62 },
+    occlusions: SOCIAL_SURFACES.reels.occlusions,
+    titleSafe: SOCIAL_SURFACES.reels.titleSafe,
   },
   shorts: {
     id: "shorts",
     label: "YouTube Shorts",
     aspect: 9 / 16,
     frame: "phone",
-    occlusions: [
-      { x: 0.85, y: 0.44, w: 0.15, h: 0.44, label: "Shorts action rail" },
-      { x: 0, y: 0.82, w: 0.86, h: 0.18, label: "Shorts title / subscribe" },
-      { x: 0, y: 0.95, w: 1, h: 0.05, label: "Shorts seek bar" },
-    ],
-    titleSafe: { x: 0.06, y: 0.1, w: 0.78, h: 0.64 },
+    occlusions: SOCIAL_SURFACES.shorts.occlusions,
+    titleSafe: SOCIAL_SURFACES.shorts.titleSafe,
   },
   youtube: {
     id: "youtube",
