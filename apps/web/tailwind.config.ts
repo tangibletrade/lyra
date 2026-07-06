@@ -15,6 +15,7 @@ const config: Config = {
         "bg-1": "var(--bg-1)",
         "bg-2": "var(--bg-2)",
         "bg-3": "var(--bg-3)",
+        "bg-4": "var(--bg-4)",
         "bg-float": "var(--bg-float)",
         // Semantic aliases for panels/cards/inputs
         panel: "var(--bg-1)",
@@ -41,6 +42,7 @@ const config: Config = {
           ink: "var(--accent-ink)",
           dim: "var(--accent-dim)",
           soft: "var(--accent-soft)",
+          strong: "var(--accent-strong)",
           foreground: "var(--accent-ink)",
         },
 
@@ -110,6 +112,7 @@ const config: Config = {
       boxShadow: {
         float: "var(--shadow-float)",
         raise: "var(--shadow-raise)",
+        panel: "var(--shadow-panel)",
       },
       transitionTimingFunction: {
         ease: "var(--ease)",

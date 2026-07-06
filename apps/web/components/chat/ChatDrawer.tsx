@@ -86,9 +86,9 @@ export function ChatDrawer() {
   if (!open) return null;
 
   return (
-    <aside className="flex h-full w-[360px] shrink-0 flex-col border-l border-line-0 bg-bg-1">
-      {/* Header */}
-      <div className="hi-edge flex h-12 shrink-0 items-center justify-between border-b border-line-0 px-3.5">
+    <aside className="surface-panel relative z-20 flex h-full w-[360px] shrink-0 flex-col border-l border-line-1 bg-bg-2 shadow-[-14px_0_36px_-12px_#000c]">
+      {/* Header — violet-tinted (Claude identity) */}
+      <div className="hi-edge flex h-12 shrink-0 items-center justify-between border-b border-line-1 bg-ai-soft px-3.5">
         <div className="flex items-center gap-1.5 text-sm font-semibold text-ink-0">
           <Sparkles className="h-4 w-4 text-ai" /> AI Copilot
         </div>

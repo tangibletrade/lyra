@@ -716,7 +716,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
 
   return (
     <div
-      className="relative flex shrink-0 flex-col border-t border-line-0 bg-bg-1"
+      className="surface-panel relative z-10 flex shrink-0 flex-col border-t border-line-1 bg-bg-1"
       style={{ height }}
     >
       {followClaude && agentFeed.length > 0 && (
@@ -804,9 +804,9 @@ export function Timeline({ height = 320 }: { height?: number }) {
 
       {/* Scroll area: fixed 44px header rail + scrollable lanes */}
       <div className="flex min-h-0 flex-1">
-        {/* Track header rail (item 3) — mixer edge */}
+        {/* Track header rail (item 3) — mixer edge, lifted above the lanes */}
         <div
-          className="shrink-0 border-r border-line-1 bg-bg-1"
+          className="relative z-[1] shrink-0 border-r border-line-1 bg-bg-2 shadow-[2px_0_8px_-4px_#000a]"
           style={{ width: RAIL_WIDTH, paddingTop: RULER_HEIGHT }}
         >
           {tracks.map((t) => (
@@ -840,10 +840,11 @@ export function Timeline({ height = 320 }: { height?: number }) {
               className="relative"
               onMouseDown={onLanesMouseDown}
             >
-              {tracks.map((track) => (
+              {tracks.map((track, rowIndex) => (
                 <TrackLane
                   key={track.id}
                   track={track}
+                  rowIndex={rowIndex}
                   zoom={zoom}
                   height={TRACK_HEIGHT}
                   selection={selection}
@@ -1096,21 +1097,23 @@ const PlayheadLine = React.memo(function PlayheadLine({
   const playhead = useEditorStore((s) => s.playhead);
   return (
     <div
-      className="pointer-events-none absolute top-0 left-0 z-20 w-px"
+      className="pointer-events-none absolute top-0 left-0 z-20 w-[1.5px]"
       style={{
         height,
         background: "var(--accent)",
-        boxShadow: "0 0 6px 0 #3dd6a066",
+        boxShadow: "0 0 8px 0 color-mix(in srgb, var(--accent) 55%, transparent)",
         transform: `translateX(${playhead * zoom}px)`,
         willChange: "transform",
       }}
     >
-      {/* Glow head: rounded cap with a soft accent halo. */}
+      {/* Glow head: rounded cap with a bright accent halo that stands clear of
+          clips below. */}
       <div
-        className="absolute -left-[4px] -top-[1px] h-3 w-[9px] rounded-b-[3px] rounded-t-[2px]"
+        className="absolute -left-[5px] -top-[1px] h-3.5 w-[11px] rounded-b-[3px] rounded-t-[2px]"
         style={{
-          background: "var(--accent)",
-          boxShadow: "0 0 8px 1px #3dd6a099, 0 1px 0 var(--hi-edge) inset",
+          background: "linear-gradient(to bottom, var(--accent-strong), var(--accent))",
+          boxShadow:
+            "0 0 12px 2px color-mix(in srgb, var(--accent) 75%, transparent), 0 1px 0 #ffffff55 inset",
         }}
       />
     </div>
@@ -1210,6 +1213,7 @@ function Ruler({
 
 function TrackLane({
   track,
+  rowIndex,
   zoom,
   height,
   selection,
@@ -1228,6 +1232,7 @@ function TrackLane({
   getScrollLeft,
 }: {
   track: Track;
+  rowIndex: number;
   zoom: number;
   height: number;
   selection: string[];
@@ -1248,7 +1253,9 @@ function TrackLane({
   const t = track as Track & { hidden?: boolean; locked?: boolean };
   return (
     <div
-      className={`relative border-b border-line-0 ${t.hidden ? "opacity-40" : ""}`}
+      className={`relative border-b border-line-0 ${
+        rowIndex % 2 === 1 ? "bg-[#ffffff05]" : ""
+      } ${t.hidden ? "opacity-40" : ""}`}
       style={{ height }}
       data-track-id={track.id}
       data-lane

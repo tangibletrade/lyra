@@ -19,8 +19,8 @@ export interface PanelLayout {
 }
 
 export const PANEL_DEFAULTS: PanelLayout = {
-  left: 256,
-  inspector: 288,
+  left: 264,
+  inspector: 300,
   timeline: 320,
 };
 

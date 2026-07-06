@@ -382,14 +382,20 @@ export function PreviewPanel() {
         />
       )}
       {/* Stage/letterbox behind the canvas must be pure black (rule 8) so warm-
-          black chrome never touches the image area. */}
-      <div
-        ref={containerRef}
-        className={`relative min-h-0 flex-1 bg-black ${
-          zoomMode === "fit" || platformActive ? "overflow-auto" : "overflow-auto"
-        }`}
-        onContextMenu={(e) => menu.open(e, buildCanvasMenu)}
-      >
+          black chrome never touches the image area. Wrapped in a monitor frame:
+          a subtle inset ring on the gutter + corner ticks so the video area
+          reads as a broadcast monitor, not a hole. */}
+      <div className="relative min-h-0 flex-1 p-3">
+        <div className="relative h-full w-full overflow-hidden rounded-[10px] ring-1 ring-line-1">
+          {/* broadcast-monitor corner ticks */}
+          <MonitorTicks />
+          <div
+            ref={containerRef}
+            className={`relative h-full w-full bg-black ${
+              zoomMode === "fit" || platformActive ? "overflow-auto" : "overflow-auto"
+            }`}
+            onContextMenu={(e) => menu.open(e, buildCanvasMenu)}
+          >
         {platformActive ? (
           <div
             className="flex min-h-full min-w-full items-center justify-center"
@@ -412,9 +418,11 @@ export function PreviewPanel() {
             {player(canvasW, canvasH)}
           </div>
         )}
+          </div>
+        </div>
       </div>
 
-      <div className="hi-edge flex h-12 shrink-0 items-center justify-between border-t border-line-0 bg-bg-1 px-3.5">
+      <div className="hi-edge surface-panel relative z-10 flex h-12 shrink-0 items-center justify-between border-t border-line-1 bg-bg-2 px-3.5">
         <div className="flex items-center gap-1">
           <Button size="icon" variant="ghost" onClick={() => step(-1)} title="Prev frame">
             <SkipBack className="h-4 w-4" />
@@ -498,5 +506,19 @@ export function PreviewPanel() {
       </div>
       {menu.node}
     </div>
+  );
+}
+
+/** Broadcast-monitor corner ticks framing the pure-black stage. */
+function MonitorTicks() {
+  const base =
+    "pointer-events-none absolute z-30 h-4 w-4 border-white/25";
+  return (
+    <>
+      <div className={`${base} left-2 top-2 border-l-2 border-t-2`} />
+      <div className={`${base} right-2 top-2 border-r-2 border-t-2`} />
+      <div className={`${base} bottom-2 left-2 border-b-2 border-l-2`} />
+      <div className={`${base} bottom-2 right-2 border-b-2 border-r-2`} />
+    </>
   );
 }

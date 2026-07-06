@@ -38,18 +38,18 @@ export function LeftPanel({ width = 256 }: { width?: number }) {
 
   return (
     <aside
-      className="flex shrink-0 flex-col border-r border-line-0 bg-bg-1"
+      className="surface-panel relative z-10 flex shrink-0 flex-col border-r border-line-1 bg-bg-2"
       style={{ width }}
     >
-      <div className="hi-edge flex shrink-0 border-b border-line-0 p-1.5">
+      <div className="hi-edge flex shrink-0 gap-1 border-b border-line-1 bg-bg-1 p-1.5">
         {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
             className={`flex flex-1 items-center justify-center gap-1.5 rounded-control px-1 py-1.5 text-[11.5px] font-medium transition-colors ${
               tab === t.id
-                ? "pill-accent"
-                : "text-ink-2 hover:bg-bg-2 hover:text-ink-1"
+                ? "bg-accent text-accent-ink shadow-raise"
+                : "text-ink-2 hover:bg-bg-3 hover:text-ink-1"
             }`}
             title={t.label}
           >

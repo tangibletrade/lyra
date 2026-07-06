@@ -96,7 +96,7 @@ export function RightRail() {
   };
 
   return (
-    <div className="flex w-14 shrink-0 flex-col items-center gap-1.5 border-l border-line-0 bg-bg-1 py-2.5">
+    <div className="surface-panel relative z-10 flex w-14 shrink-0 flex-col items-center gap-1.5 border-l border-line-1 bg-bg-2 py-2.5">
       <RailButton icon={<Type />} label="Text" onClick={() => void addText()} />
       <RailButton
         icon={<Sparkles />}
@@ -189,8 +189,8 @@ function RailButton({
         disabled
           ? "cursor-not-allowed text-ink-2"
           : active
-            ? "pill-accent"
-            : "text-ink-1 hover:bg-bg-3 hover:text-ink-0",
+            ? "bg-accent text-accent-ink shadow-raise"
+            : "text-ink-1 hover:bg-bg-4 hover:text-ink-0",
       )}
     >
       <span className="[&>svg]:h-[18px] [&>svg]:w-[18px]">{icon}</span>

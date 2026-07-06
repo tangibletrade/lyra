@@ -100,19 +100,23 @@ export function TopBar() {
   };
 
   return (
-    <header className="hi-edge flex shrink-0 items-center justify-between border-b border-line-0 bg-bg-1 px-3.5" style={{ height: 52 }}>
-      <div className="flex items-center gap-3">
+    <header
+      className="surface-panel relative z-20 flex shrink-0 items-center gap-2 border-b border-line-1 bg-bg-2 px-3"
+      style={{ height: 52 }}
+    >
+      {/* ── Cluster 1: back · project identity ─────────────────────────── */}
+      <div className="flex items-center gap-2">
         <Link href="/">
           <Button variant="ghost" size="icon" aria-label="Back to projects">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col justify-center leading-tight">
           <ProjectName />
           <Dropdown
             trigger={
               <button
-                className="flex items-center gap-1 rounded-control bg-bg-2 px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-ink-1 transition-colors duration-[120ms] ease-out hover:bg-bg-3 hover:text-ink-0"
+                className="-mt-0.5 flex items-center gap-1 text-[10.5px] font-mono tabular-nums text-ink-2 transition-colors hover:text-ink-1"
                 title="Canvas size"
               >
                 <Monitor className="h-3 w-3" />
@@ -144,68 +148,76 @@ export function TopBar() {
               </>
             )}
           </Dropdown>
-
-          {/* Template / style badges (Vyra-style). Click to reopen the picker. */}
-          <button
-            onClick={() => setPickerOpen(true)}
-            className="flex items-center gap-1.5 rounded-control bg-bg-2 px-1.5 py-0.5 text-[11px] text-ink-1 transition-colors duration-[120ms] ease-out hover:bg-bg-3 hover:text-ink-0"
-            title="Change template & style"
-          >
-            <LayoutTemplate className="h-3 w-3" />
-            <span className={templateName ? "text-ink-0" : "text-ink-2"}>
-              {templateName ?? "No template"}
-            </span>
-            <span className="text-ink-2">·</span>
-            <Palette className="h-3 w-3" />
-            <span className={styleName ? "text-ink-0" : "text-ink-2"}>
-              {styleName ?? "No style"}
-            </span>
-          </button>
-
-          {/* Persona ("mode") chip. Green when a mode is active. */}
-          <button
-            onClick={() => {
-              reloadPersonas();
-              setPersonasOpen(true);
-            }}
-            className={cn(
-              "flex items-center gap-1.5 rounded-control px-1.5 py-0.5 text-[11px] transition-colors duration-[120ms] ease-out",
-              activePersona
-                ? "pill-accent hover:brightness-110"
-                : "bg-bg-2 text-ink-1 hover:bg-bg-3 hover:text-ink-0",
-            )}
-            title="Persona / mode"
-          >
-            <Drama className="h-3 w-3" />
-            <span className={activePersona ? "font-medium" : "text-ink-2"}>
-              {activePersona ? activePersona.name : "No mode"}
-            </span>
-          </button>
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
+      <ClusterDivider />
+
+      {/* ── Cluster 2: format · style · mode segmented pill group ───────── */}
+      <div className="segmented h-9">
+        <SegmentButton
+          icon={<LayoutTemplate className="h-3.5 w-3.5" />}
+          label={templateName ?? "Format"}
+          active={Boolean(templateName)}
+          onClick={() => setPickerOpen(true)}
+          title="Change format / template"
+        />
+        <SegmentButton
+          icon={<Palette className="h-3.5 w-3.5" />}
+          label={styleName ?? "Style"}
+          active={Boolean(styleName)}
+          onClick={() => setPickerOpen(true)}
+          title="Change style"
+        />
+        <SegmentButton
+          icon={<Drama className="h-3.5 w-3.5" />}
+          label={activePersona ? activePersona.name : "Mode"}
+          active={Boolean(activePersona)}
+          onClick={() => {
+            reloadPersonas();
+            setPersonasOpen(true);
+          }}
+          title="Persona / mode"
+        />
+      </div>
+
+      <ClusterDivider />
+
+      {/* ── Cluster 3: Follow Claude toggle + live agent chip ──────────── */}
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() => setFollowClaude(!followClaude)}
+          title="Follow Claude — keep the timeline centred on Claude's edits"
+          className={cn(
+            "flex h-9 items-center gap-1.5 rounded-control border px-2.5 text-[12.5px] font-medium transition-colors duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)]",
+            followClaude
+              ? "border-accent-dim bg-accent-soft text-accent"
+              : "border-line-1 bg-bg-3 text-ink-1 hover:bg-bg-4 hover:text-ink-0",
+          )}
+        >
+          <Sparkles className="h-3.5 w-3.5" /> Follow Claude
+        </button>
         {agentActive && (
           <div className="flex items-center gap-1.5 rounded-full border border-ai bg-ai-dim px-2 py-1 text-[11px] font-medium text-ai">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ai" />
-            Claude is editing...
+            Editing…
           </div>
         )}
-        <Button
-          variant={followClaude ? "outline" : "ghost"}
-          size="sm"
-          onClick={() => setFollowClaude(!followClaude)}
-          title="Follow Claude"
-        >
-          <Sparkles className="h-3.5 w-3.5" /> Follow Claude
-        </Button>
-        <div className="flex items-center gap-1.5 text-[11px] text-ink-2">
-          <span
-            className={`h-2 w-2 rounded-full ${STATUS_COLOR[wsStatus] ?? "bg-ink-2"}`}
-            title={`Engine: ${wsStatus}`}
-          />
-          {pending > 0 ? "Saving…" : wsStatus === "open" ? "All changes saved" : wsStatus}
-        </div>
+      </div>
+
+      {/* status — pushed to the right edge of the flexible middle */}
+      <div className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-[11px] text-ink-2">
+        <span
+          className={`h-2 w-2 rounded-full ${STATUS_COLOR[wsStatus] ?? "bg-ink-2"}`}
+          title={`Engine: ${wsStatus}`}
+        />
+        {pending > 0 ? "Saving…" : wsStatus === "open" ? "Saved" : wsStatus}
+      </div>
+
+      <ClusterDivider />
+
+      {/* ── Cluster 4: tool buttons (icon rail) ────────────────────────── */}
+      <div className="flex items-center gap-0.5">
         <ChatToggleButton />
         <Tooltip label="History & checkpoints" hint="Ctrl+S">
           <Button
@@ -229,15 +241,19 @@ export function TopBar() {
             <CircleHelp className="h-4 w-4" />
           </Button>
         </Tooltip>
-        <Button variant="ghost" size="sm" onClick={() => setArticleOpen(true)} title="Write a LinkedIn article from this video">
-          <PenLine className="h-3.5 w-3.5" /> Article
-        </Button>
+        <Tooltip label="Write a LinkedIn article">
+          <Button variant="ghost" size="icon" onClick={() => setArticleOpen(true)} aria-label="Article">
+            <PenLine className="h-4 w-4" />
+          </Button>
+        </Tooltip>
         {project && (
-          <Link href={`/project/${project.id}/thumbnail`}>
-            <Button variant="ghost" size="sm" title="Design an influencer-grade thumbnail">
-              <ImageIcon className="h-3.5 w-3.5" /> Thumbnail
-            </Button>
-          </Link>
+          <Tooltip label="Thumbnail studio">
+            <Link href={`/project/${project.id}/thumbnail`}>
+              <Button variant="ghost" size="icon" aria-label="Thumbnail">
+                <ImageIcon className="h-4 w-4" />
+              </Button>
+            </Link>
+          </Tooltip>
         )}
         <Tooltip label="Review comments">
           <Button
@@ -257,18 +273,31 @@ export function TopBar() {
             )}
           </Button>
         </Tooltip>
-        <Button variant="ghost" size="sm" onClick={() => setSaveTemplateOpen(true)} title="Save this project's layout & style as a reusable template">
-          <BookmarkPlus className="h-3.5 w-3.5" /> Save as Template
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => setShareOpen(true)} title="Create a review link">
-          <Share2 className="h-3.5 w-3.5" /> Share
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => setConnectOpen(true)}>
+        <Tooltip label="Save as template">
+          <Button variant="ghost" size="icon" onClick={() => setSaveTemplateOpen(true)} aria-label="Save as template">
+            <BookmarkPlus className="h-4 w-4" />
+          </Button>
+        </Tooltip>
+        <Tooltip label="Share a review link">
+          <Button variant="ghost" size="icon" onClick={() => setShareOpen(true)} aria-label="Share">
+            <Share2 className="h-4 w-4" />
+          </Button>
+        </Tooltip>
+      </div>
+
+      <ClusterDivider />
+
+      {/* ── Cluster 5: connect · export primary ────────────────────────── */}
+      <div className="flex items-center gap-2">
+        <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)} className="h-9">
           <Plug className="h-3.5 w-3.5" /> Connect Claude
         </Button>
-        <Button variant="primary" size="sm" onClick={() => setExportOpen(true)}>
-          <Download className="h-3.5 w-3.5" /> Export MP4
-        </Button>
+        <button
+          onClick={() => setExportOpen(true)}
+          className="btn-accent flex h-9 items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] active:translate-y-px"
+        >
+          <Download className="h-4 w-4" /> Export MP4
+        </button>
       </div>
 
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
@@ -295,6 +324,42 @@ export function TopBar() {
         onChanged={reloadPersonas}
       />
     </header>
+  );
+}
+
+/** A vertical hairline separating toolbar clusters. */
+function ClusterDivider() {
+  return <div className="h-6 w-px shrink-0 bg-line-1" aria-hidden />;
+}
+
+/** One segment of the macOS-style Format/Style/Mode segmented control. */
+function SegmentButton({
+  icon,
+  label,
+  active,
+  onClick,
+  title,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  title: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className={cn(
+        "flex max-w-[132px] items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)]",
+        active
+          ? "segment-active"
+          : "text-ink-1 hover:bg-bg-3 hover:text-ink-0",
+      )}
+    >
+      <span className="shrink-0 [&>svg]:h-3.5 [&>svg]:w-3.5">{icon}</span>
+      <span className="truncate">{label}</span>
+    </button>
   );
 }
 

@@ -27,6 +27,7 @@ import {
   Snowflake,
   Zap,
   Vibrate,
+  MousePointerSquareDashed,
 } from "lucide-react";
 import { toast } from "sonner";
 import { engine } from "@/lib/engine-client";
@@ -155,7 +156,7 @@ export function Inspector({ width = 288 }: { width?: number }) {
     return (
       <aside
         ref={asideRef}
-        className="flex shrink-0 flex-col border-l border-line-0 bg-bg-1"
+        className="surface-panel relative z-10 flex shrink-0 flex-col border-l border-line-1 bg-bg-2"
         style={{ width }}
       >
         <MultiSelectPanel project={project} selection={selection} />
@@ -167,12 +168,23 @@ export function Inspector({ width = 288 }: { width?: number }) {
     return (
       <aside
         ref={asideRef}
-        className="flex shrink-0 flex-col border-l border-line-0 bg-bg-1"
+        className="surface-panel relative z-10 flex shrink-0 flex-col border-l border-line-1 bg-bg-2"
         style={{ width }}
       >
         <Header>Inspector</Header>
-        <div className="p-4 text-center text-xs text-ink-2">
-          Select a clip to edit its properties
+        <div className="flex flex-1 flex-col items-center justify-center p-6">
+          <div className="flex w-full max-w-[220px] flex-col items-center gap-3 rounded-card border border-line-1 bg-bg-1 px-5 py-8 text-center shadow-raise">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-line-1 bg-bg-3 text-ink-2">
+              <MousePointerSquareDashed className="h-5 w-5" />
+            </div>
+            <div className="text-[13px] font-semibold text-ink-1">
+              Nothing selected
+            </div>
+            <p className="text-[11.5px] leading-relaxed text-ink-2">
+              Click a clip on the timeline to edit its transform, audio,
+              effects, and more.
+            </p>
+          </div>
         </div>
       </aside>
     );
@@ -206,11 +218,11 @@ export function Inspector({ width = 288 }: { width?: number }) {
   return (
     <aside
       ref={asideRef}
-      className="lyra-scroll flex shrink-0 flex-col overflow-y-auto border-l border-line-0 bg-bg-1 pb-3"
+      className="lyra-scroll surface-panel relative z-10 flex shrink-0 flex-col overflow-y-auto border-l border-line-1 bg-bg-2 pb-3"
       style={{ width }}
     >
       {/* Sticky selection header: type icon + label + timecode range (item 6). */}
-      <div className="hi-edge sticky top-0 z-10 flex h-11 shrink-0 items-center gap-2 border-b border-line-0 bg-bg-1 px-3.5">
+      <div className="hi-edge sticky top-0 z-10 flex h-11 shrink-0 items-center gap-2 border-b border-line-1 bg-bg-2 px-3.5">
         <span className="text-ink-1">{TYPE_ICON[item.type]}</span>
         <span className="micro-label">{item.type}</span>
         <span className="truncate font-mono tabular-nums text-[11px] text-ink-2" title={item.id}>
@@ -1777,7 +1789,7 @@ function EffectsSection({ item }: { item: Item }) {
 
 function Header({ children }: { children: React.ReactNode }) {
   return (
-    <div className="micro-label hi-edge flex h-11 shrink-0 items-center border-b border-line-0 px-3.5">
+    <div className="micro-label hi-edge flex h-11 shrink-0 items-center border-b border-line-1 bg-bg-2 px-3.5">
       {children}
     </div>
   );
@@ -1822,7 +1834,7 @@ function MultiSelectPanel({
 
   return (
     <>
-      <div className="hi-edge sticky top-0 z-10 flex h-11 shrink-0 items-center gap-2 border-b border-line-0 bg-bg-1 px-3.5">
+      <div className="hi-edge sticky top-0 z-10 flex h-11 shrink-0 items-center gap-2 border-b border-line-1 bg-bg-2 px-3.5">
         <span className="micro-label">{selection.length} selected</span>
         <span className="ml-auto flex items-center gap-1 text-[11px] text-ink-1">
           <Timecode seconds={t0} fps={project.fps} />
@@ -1943,13 +1955,13 @@ function Section({
 
   return (
     <div
-      className="card mx-3 mt-3 overflow-hidden border border-line-0 transition-shadow duration-[140ms]"
+      className="card mx-3 mt-3 overflow-hidden border border-line-1 transition-shadow duration-[140ms]"
       {...(marker ? { [`data-${marker}`]: "" } : {})}
     >
       <button
         onClick={toggle}
         aria-expanded={open}
-        className="hi-edge flex w-full items-center gap-1.5 px-3.5 py-2 text-left transition-colors hover:bg-bg-3/40"
+        className="hi-edge flex w-full items-center gap-1.5 px-3.5 py-2 text-left transition-colors hover:bg-bg-4/50"
       >
         <ChevronRight
           className={`h-3 w-3 text-ink-2 transition-transform duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] ${
