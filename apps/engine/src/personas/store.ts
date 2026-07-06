@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 import { getClient } from "../db/client.js";
+import { currentUserId, LOCAL_USER_ID } from "../auth/context.js";
 
 /**
  * Wave 17 — Personas ("modes") persistence.
@@ -97,6 +98,7 @@ function ensureTable(): Promise<void> {
         cta TEXT NOT NULL DEFAULT '',
         emoji_policy TEXT NOT NULL DEFAULT 'sparing',
         builtin INTEGER NOT NULL DEFAULT 0,
+        owner_id TEXT NOT NULL DEFAULT '${LOCAL_USER_ID}',
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`,
@@ -244,8 +246,8 @@ async function seedDefaults(): Promise<void> {
       sql: `INSERT OR IGNORE INTO personas
         (id, name, description, tone_prompt, platforms, caption_template,
          style_preset, meme_intensity, sfx_palette, hashtags, cta,
-         emoji_policy, builtin, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         emoji_policy, builtin, owner_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '${LOCAL_USER_ID}', ?, ?)`,
       args: [
         p.id,
         p.name,
@@ -268,12 +270,16 @@ async function seedDefaults(): Promise<void> {
 
 /* ---------------------------------- CRUD ---------------------------------- */
 
+// Ownership (H1): built-in personas are shared by everyone; user-created ones
+// are visible only to their owner. In local mode currentUserId() is "local"
+// (which also owns the builtins), so this reads exactly as before.
 export async function listPersonas(): Promise<Persona[]> {
   await ensureTable();
   const db = getClient();
   const res = await db.execute({
-    sql: `SELECT * FROM personas ORDER BY builtin DESC, name ASC, id ASC`,
-    args: [],
+    sql: `SELECT * FROM personas WHERE builtin = 1 OR owner_id = ?
+          ORDER BY builtin DESC, name ASC, id ASC`,
+    args: [currentUserId()],
   });
   return res.rows.map((r) => rowToPersona(r as Record<string, unknown>));
 }
@@ -282,8 +288,8 @@ export async function getPersona(id: string): Promise<Persona | null> {
   await ensureTable();
   const db = getClient();
   const res = await db.execute({
-    sql: `SELECT * FROM personas WHERE id = ?`,
-    args: [id],
+    sql: `SELECT * FROM personas WHERE id = ? AND (builtin = 1 OR owner_id = ?)`,
+    args: [id, currentUserId()],
   });
   const row = res.rows[0];
   return row ? rowToPersona(row as Record<string, unknown>) : null;
@@ -323,8 +329,8 @@ export async function createPersona(input: NewPersona): Promise<Persona> {
     sql: `INSERT INTO personas
       (id, name, description, tone_prompt, platforms, caption_template,
        style_preset, meme_intensity, sfx_palette, hashtags, cta,
-       emoji_policy, builtin, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+       emoji_policy, builtin, owner_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
     args: [
       persona.id,
       persona.name,
@@ -338,6 +344,7 @@ export async function createPersona(input: NewPersona): Promise<Persona> {
       JSON.stringify(persona.hashtags),
       persona.cta,
       persona.emojiPolicy,
+      currentUserId(),
       now,
       now,
     ],

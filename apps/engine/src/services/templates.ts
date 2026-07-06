@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 import { Project, emptyProject } from "@lyra/timeline";
 import { getClient } from "../db/client.js";
+import { currentUserId, LOCAL_USER_ID } from "../auth/context.js";
 
 /**
  * Wave 16-Q2 "Save as Template" persistence.
@@ -37,6 +38,7 @@ function ensureTable(): Promise<void> {
         fps REAL NOT NULL,
         skeleton TEXT NOT NULL,
         slot_count INTEGER NOT NULL DEFAULT 0,
+        owner_id TEXT NOT NULL DEFAULT '${LOCAL_USER_ID}',
         created_at INTEGER NOT NULL
       )`,
     );
@@ -302,8 +304,8 @@ export async function saveProjectAsTemplate(
   await db.execute({
     sql: `INSERT INTO user_templates
       (id, name, description, source_project_id, width, height, fps,
-       skeleton, slot_count, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       skeleton, slot_count, owner_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       template.id,
       template.name,
@@ -314,41 +316,44 @@ export async function saveProjectAsTemplate(
       template.fps,
       JSON.stringify(template.skeleton),
       template.slotCount,
+      currentUserId(),
       template.createdAt,
     ],
   });
   return toSummary(template);
 }
 
-/** List all user templates, newest first (summaries only). */
+/** List the current user's templates, newest first (summaries only). */
 export async function listUserTemplates(): Promise<UserTemplateSummary[]> {
   await ensureTable();
   const db = getClient();
-  const res = await db.execute(
-    `SELECT * FROM user_templates ORDER BY created_at DESC, id DESC`,
-  );
+  const res = await db.execute({
+    sql: `SELECT * FROM user_templates WHERE owner_id = ?
+          ORDER BY created_at DESC, id DESC`,
+    args: [currentUserId()],
+  });
   return res.rows.map((r) => toSummary(rowToTemplate(r as Record<string, unknown>)));
 }
 
-/** Fetch one full user template (including skeleton). */
+/** Fetch one full user template owned by the current user (including skeleton). */
 export async function getUserTemplate(id: string): Promise<UserTemplate | null> {
   await ensureTable();
   const db = getClient();
   const res = await db.execute({
-    sql: `SELECT * FROM user_templates WHERE id = ?`,
-    args: [id],
+    sql: `SELECT * FROM user_templates WHERE id = ? AND owner_id = ?`,
+    args: [id, currentUserId()],
   });
   const row = res.rows[0];
   return row ? rowToTemplate(row as Record<string, unknown>) : null;
 }
 
-/** Delete a user template. Returns false if it did not exist. */
+/** Delete a user template owned by the current user. False if absent/foreign. */
 export async function deleteUserTemplate(id: string): Promise<boolean> {
   await ensureTable();
   const db = getClient();
   const res = await db.execute({
-    sql: `DELETE FROM user_templates WHERE id = ?`,
-    args: [id],
+    sql: `DELETE FROM user_templates WHERE id = ? AND owner_id = ?`,
+    args: [id, currentUserId()],
   });
   return res.rowsAffected > 0;
 }

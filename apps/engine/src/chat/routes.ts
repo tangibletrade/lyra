@@ -115,12 +115,19 @@ chatRoute.post("/settings/chat", async (c) => {
 
 chatRoute.get("/projects/:id/chat/history", async (c) => {
   const id = c.req.param("id");
+  // Ownership guard (H1): don't reveal another user's chat history.
+  if (!(await getProject(id))) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
   const history = await loadChatHistory(id);
   return c.json({ messages: history });
 });
 
 chatRoute.delete("/projects/:id/chat/history", async (c) => {
   const id = c.req.param("id");
+  if (!(await getProject(id))) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
   await clearChatHistory(id);
   return c.json({ ok: true });
 });

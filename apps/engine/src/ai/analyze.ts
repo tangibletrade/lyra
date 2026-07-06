@@ -10,6 +10,7 @@ import { analyzeFrames } from "./vision.js";
 import { embedTexts } from "./embeddings.js";
 import { analyzeBeatsFile } from "./beats.js";
 import { diarizeTranscript } from "./diarize.js";
+import { currentUserId, runWithUser } from "../auth/context.js";
 
 /**
  * Wave 3 analysis orchestrator. Enqueued (concurrency 1) after an asset reaches
@@ -47,7 +48,9 @@ function log(msg: string): void {
 
 /** Enqueue full analysis for an asset (call after it becomes "ready"). */
 export function enqueueAnalysis(projectId: string, assetId: string): void {
-  aiQueue.push(() => analyzeAsset(projectId, assetId));
+  // Preserve the owner scope across the AI queue boundary (H1).
+  const ownerId = currentUserId();
+  aiQueue.push(() => runWithUser(ownerId, () => analyzeAsset(projectId, assetId)));
 }
 
 async function analyzeAsset(projectId: string, assetId: string): Promise<void> {

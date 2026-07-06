@@ -2,6 +2,7 @@ import { nanoid } from "nanoid";
 import { getClient } from "../db/client.js";
 import { getProject, getExport } from "../db/repo.js";
 import { enqueueExport, getExportJob } from "../render/index.js";
+import { currentUserId, LOCAL_USER_ID } from "../auth/context.js";
 
 /**
  * Wave 13V — Review links (Frame.io-style share + timestamped comments).
@@ -40,6 +41,7 @@ function ensureTables(): Promise<void> {
         export_job_id TEXT,
         allow_comments INTEGER NOT NULL DEFAULT 1,
         status TEXT NOT NULL DEFAULT 'active',
+        owner_id TEXT NOT NULL DEFAULT '${LOCAL_USER_ID}',
         created_at INTEGER NOT NULL,
         expires_at INTEGER
       )`,
@@ -229,8 +231,8 @@ export async function createShare(
   const db = getClient();
   await db.execute({
     sql: `INSERT INTO shares
-      (token, project_id, project_version, export_job_id, allow_comments, status, created_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      (token, project_id, project_version, export_job_id, allow_comments, status, owner_id, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       share.token,
       share.projectId,
@@ -238,6 +240,7 @@ export async function createShare(
       share.exportJobId,
       share.allowComments ? 1 : 0,
       share.status,
+      currentUserId(),
       share.createdAt,
       share.expiresAt,
     ],
@@ -263,9 +266,10 @@ export async function listShares(
 ): Promise<Array<ShareRow & { commentCount: number; unresolvedCount: number }>> {
   await ensureTables();
   const db = getClient();
+  // Owner-scoped (H1): only the project owner can enumerate its shares.
   const res = await db.execute({
-    sql: `SELECT * FROM shares WHERE project_id = ? ORDER BY created_at DESC`,
-    args: [projectId],
+    sql: `SELECT * FROM shares WHERE project_id = ? AND owner_id = ? ORDER BY created_at DESC`,
+    args: [projectId, currentUserId()],
   });
   const shares = res.rows.map((r) => rowToShare(r as Record<string, unknown>));
   const out: Array<ShareRow & { commentCount: number; unresolvedCount: number }> =
@@ -291,9 +295,10 @@ export async function listShares(
 export async function revokeShare(token: string): Promise<boolean> {
   await ensureTables();
   const db = getClient();
+  // Owner-scoped (H1): only the project owner can revoke their share.
   const res = await db.execute({
-    sql: `UPDATE shares SET status = 'revoked' WHERE token = ? AND status = 'active'`,
-    args: [token],
+    sql: `UPDATE shares SET status = 'revoked' WHERE token = ? AND status = 'active' AND owner_id = ?`,
+    args: [token, currentUserId()],
   });
   return res.rowsAffected > 0;
 }

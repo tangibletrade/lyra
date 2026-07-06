@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { getProject } from "../db/repo.js";
+import { getProject, getProjectUnscoped } from "../db/repo.js";
 import { broadcast } from "../ws.js";
 import {
   createShare,
@@ -80,7 +80,9 @@ reviewRoute.get("/review/:token", async (c) => {
   if (!share || !isShareLive(share)) {
     return c.json({ error: { code: "NOT_FOUND", message: "link not found" } }, 404);
   }
-  const proj = await getProject(share.projectId);
+  // Public review link: the share token authorizes cross-user read of the
+  // project's display metadata (name/dimensions), so bypass owner scoping here.
+  const proj = await getProjectUnscoped(share.projectId);
   const exp = await shareExport(share);
   const comments = await listComments(token);
   return c.json({
@@ -218,6 +220,10 @@ sharesRoute.delete("/:id/shares/:token", async (c) => {
 /** GET /:id/review-comments — every comment across the project's shares. */
 sharesRoute.get("/:id/review-comments", async (c) => {
   const id = c.req.param("id");
+  // Ownership guard (H1): only the project owner reads its review comments.
+  if (!(await getProject(id))) {
+    return c.json({ error: { code: "NOT_FOUND", message: "project not found" } }, 404);
+  }
   const comments = await listProjectComments(id);
   return c.json({ comments: comments.map(commentJson) });
 });

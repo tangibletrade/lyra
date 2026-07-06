@@ -7,6 +7,7 @@ import { toAssetJson } from "./asset-json.js";
 import { broadcast } from "../ws.js";
 import { MEDIA_DIR } from "../paths.js";
 import { enqueueAnalysis } from "../ai/analyze.js";
+import { currentUserId, runWithUser } from "../auth/context.js";
 
 /**
  * Async media processing: probe + derive proxy / thumbnail / filmstrip /
@@ -28,7 +29,13 @@ export function enqueueProcessing(
   assetId: string,
   originalPath: string,
 ): void {
-  mediaQueue.push(() => processAsset(projectId, assetId, originalPath));
+  // Capture the enqueuing user so the background task (which runs OUTSIDE the
+  // request's ALS scope) still sees the correct owner for its owner-scoped repo
+  // reads/writes (H1). In local mode this is "local" — a transparent no-op.
+  const ownerId = currentUserId();
+  mediaQueue.push(() =>
+    runWithUser(ownerId, () => processAsset(projectId, assetId, originalPath)),
+  );
 }
 
 async function processAsset(

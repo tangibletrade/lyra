@@ -4,6 +4,8 @@ import { createReadStream } from "node:fs";
 import { resolve, extname, sep } from "node:path";
 import { Readable } from "node:stream";
 import { MEDIA_DIR, RENDERS_DIR, SFX_DIR } from "../paths.js";
+import { getProject } from "../db/repo.js";
+import { isCloud } from "../auth/context.js";
 
 /**
  * Static media serving from `data/media/` with full HTTP Range support
@@ -59,10 +61,23 @@ mediaRoute.get("/*", async (c) => {
   const renderPrefix = "/renders/";
   const sfxPrefix = "/sfx/";
   if (rel.startsWith(renderPrefix)) {
+    // Rendered exports are keyed by an unguessable jobId and are the payload of
+    // public review links — served without a per-project ownership check.
     filePath = safeResolveUnder(RENDERS_DIR, rel.slice(renderPrefix.length - 1));
   } else if (rel.startsWith(sfxPrefix)) {
     filePath = safeResolveUnder(SFX_DIR, rel.slice(sfxPrefix.length - 1));
   } else {
+    // Per-project media: `/media/{projectId}/{assetId}/...`. In cloud mode the
+    // first path segment is a projectId; the requester must own that project.
+    // `getProject` is owner-scoped (ALS user), so a cross-user or guessed path
+    // resolves to null → 404 (never confirm another user's file exists).
+    if (isCloud()) {
+      const decoded = decodeURIComponent(rel).replace(/^\/+/, "");
+      const projectId = decoded.split("/")[0] ?? "";
+      if (!projectId || !(await getProject(projectId))) {
+        return c.text("Not found", 404);
+      }
+    }
     filePath = safeResolveUnder(MEDIA_DIR, rel);
   }
   if (!filePath) return c.text("Forbidden", 403);

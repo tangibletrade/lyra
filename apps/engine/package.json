@@ -7,7 +7,8 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "mcp:stdio": "tsx src/mcp/stdio.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:isolation": "node ../../scripts/isolation-test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",

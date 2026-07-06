@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 import { getClient } from "../db/client.js";
+import { currentUserId, LOCAL_USER_ID } from "../auth/context.js";
 
 /**
  * Wave 18 — Clip Farm persistence: `farm_runs` + `farm_clips`.
@@ -125,6 +126,7 @@ function ensureTables(): Promise<void> {
         status TEXT NOT NULL DEFAULT 'queued',
         note TEXT NOT NULL DEFAULT '',
         error TEXT,
+        owner_id TEXT NOT NULL DEFAULT '${LOCAL_USER_ID}',
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`,
@@ -230,8 +232,8 @@ export async function createRun(input: NewFarmRun): Promise<FarmRun> {
   };
   await db.execute({
     sql: `INSERT INTO farm_runs
-      (id, source_project_id, source_asset_ids, personas, params, status, note, error, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?)`,
+      (id, source_project_id, source_asset_ids, personas, params, status, note, error, owner_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?)`,
     args: [
       run.id,
       run.sourceProjectId,
@@ -239,6 +241,7 @@ export async function createRun(input: NewFarmRun): Promise<FarmRun> {
       JSON.stringify(run.personas),
       JSON.stringify(run.params),
       run.status,
+      currentUserId(),
       now,
       now,
     ],
@@ -250,8 +253,8 @@ export async function getRun(id: string): Promise<FarmRun | null> {
   await ensureTables();
   const db = getClient();
   const res = await db.execute({
-    sql: `SELECT * FROM farm_runs WHERE id = ?`,
-    args: [id],
+    sql: `SELECT * FROM farm_runs WHERE id = ? AND owner_id = ?`,
+    args: [id, currentUserId()],
   });
   const row = res.rows[0];
   return row ? rowToRun(row as Record<string, unknown>) : null;
@@ -261,8 +264,8 @@ export async function listRuns(): Promise<FarmRun[]> {
   await ensureTables();
   const db = getClient();
   const res = await db.execute({
-    sql: `SELECT * FROM farm_runs ORDER BY created_at DESC`,
-    args: [],
+    sql: `SELECT * FROM farm_runs WHERE owner_id = ? ORDER BY created_at DESC`,
+    args: [currentUserId()],
   });
   return res.rows.map((r) => rowToRun(r as Record<string, unknown>));
 }
@@ -357,12 +360,16 @@ export async function createClip(input: NewFarmClip): Promise<FarmClip> {
   return clip;
 }
 
+// Clips are scoped through their owning run (H1): a clip is visible only if the
+// caller owns the run it belongs to.
+const CLIP_OWNED = `EXISTS (SELECT 1 FROM farm_runs r WHERE r.id = farm_clips.run_id AND r.owner_id = ?)`;
+
 export async function getClip(id: string): Promise<FarmClip | null> {
   await ensureTables();
   const db = getClient();
   const res = await db.execute({
-    sql: `SELECT * FROM farm_clips WHERE id = ?`,
-    args: [id],
+    sql: `SELECT * FROM farm_clips WHERE id = ? AND ${CLIP_OWNED}`,
+    args: [id, currentUserId()],
   });
   const row = res.rows[0];
   return row ? rowToClip(row as Record<string, unknown>) : null;
@@ -373,12 +380,12 @@ export async function listClips(runId?: string): Promise<FarmClip[]> {
   const db = getClient();
   const res = runId
     ? await db.execute({
-        sql: `SELECT * FROM farm_clips WHERE run_id = ? ORDER BY score DESC, created_at ASC`,
-        args: [runId],
+        sql: `SELECT * FROM farm_clips WHERE run_id = ? AND ${CLIP_OWNED} ORDER BY score DESC, created_at ASC`,
+        args: [runId, currentUserId()],
       })
     : await db.execute({
-        sql: `SELECT * FROM farm_clips ORDER BY created_at DESC`,
-        args: [],
+        sql: `SELECT * FROM farm_clips WHERE ${CLIP_OWNED} ORDER BY created_at DESC`,
+        args: [currentUserId()],
       });
   return res.rows.map((r) => rowToClip(r as Record<string, unknown>));
 }

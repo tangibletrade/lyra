@@ -1,5 +1,8 @@
 import type { Project } from "@lyra/timeline";
-import { getProject, listAssets } from "../db/repo.js";
+// Render runs on a background queue OUTSIDE the request's ALS user scope, on a
+// project whose ownership was already verified at enqueue time — so it uses the
+// ownership-bypassing repo reads (H1).
+import { getProjectUnscoped as getProject, listAssetsUnscoped as listAssets } from "../db/repo.js";
 import { PORT } from "../paths.js";
 
 /**

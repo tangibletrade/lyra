@@ -1,5 +1,18 @@
 import { Project, type Asset, projectDuration } from "@lyra/timeline";
 import { getClient } from "./client.js";
+import { currentUserId } from "../auth/context.js";
+
+/**
+ * Ownership choke point (Wave H1).
+ *
+ * The multi-tenancy safety property lives HERE: every project read/write is
+ * scoped to `currentUserId()` (the ambient per-request identity — see
+ * auth/context.ts). In local mode `currentUserId()` is always `"local"`, so
+ * these queries behave exactly as before. In cloud mode a request bound to
+ * user B simply cannot see, load, save, or delete user A's project — the
+ * `owner_id = ?` clause returns nothing, so `getProject` yields null and every
+ * existing 404 path in the routes fires with no per-route changes.
+ */
 
 /**
  * Thin repository functions over the 4 tables. Project docs are stored as JSON
@@ -135,8 +148,8 @@ export async function createProject(project: Project): Promise<ProjectRow> {
   const db = getClient();
   const now = Date.now();
   await db.execute({
-    sql: `INSERT INTO projects (id, name, doc, version, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO projects (id, name, doc, version, created_at, updated_at, owner_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
     args: [
       project.id,
       project.name,
@@ -144,12 +157,38 @@ export async function createProject(project: Project): Promise<ProjectRow> {
       project.version,
       now,
       now,
+      currentUserId(),
     ],
   });
   return { project, version: project.version, createdAt: now, updatedAt: now };
 }
 
 export async function getProject(id: string): Promise<ProjectRow | null> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT doc, version, created_at, updated_at FROM projects
+          WHERE id = ? AND owner_id = ?`,
+    args: [id, currentUserId()],
+  });
+  const row = res.rows[0];
+  if (!row) return null;
+  const project = Project.parse(JSON.parse(row.doc as string));
+  return {
+    project,
+    version: Number(row.version),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+/**
+ * Ownership-BYPASSING project fetch. Use ONLY for paths that are intentionally
+ * cross-user by design — currently the public review-link route, where an
+ * anonymous viewer (no session → the "local" user) must still read the shared
+ * project's name/dimensions. The share token is the capability that authorizes
+ * this. Never call this from a user-facing REST/MCP route.
+ */
+export async function getProjectUnscoped(id: string): Promise<ProjectRow | null> {
   const db = getClient();
   const res = await db.execute({
     sql: `SELECT doc, version, created_at, updated_at FROM projects WHERE id = ?`,
@@ -171,22 +210,27 @@ export async function saveProject(project: Project): Promise<void> {
   const db = getClient();
   await db.execute({
     sql: `UPDATE projects SET name = ?, doc = ?, version = ?, updated_at = ?
-          WHERE id = ?`,
+          WHERE id = ? AND owner_id = ?`,
     args: [
       project.name,
       JSON.stringify(project),
       project.version,
       Date.now(),
       project.id,
+      currentUserId(),
     ],
   });
 }
 
 export async function deleteProject(id: string): Promise<void> {
   const db = getClient();
+  // Ownership guard: only delete child rows if the caller owns the project.
+  // (Routes already call getProject first, but this keeps the repo self-safe.)
+  const owned = await getProject(id);
+  if (!owned) return;
   await db.batch(
     [
-      { sql: `DELETE FROM projects WHERE id = ?`, args: [id] },
+      { sql: `DELETE FROM projects WHERE id = ? AND owner_id = ?`, args: [id, currentUserId()] },
       { sql: `DELETE FROM assets WHERE project_id = ?`, args: [id] },
       { sql: `DELETE FROM op_log WHERE project_id = ?`, args: [id] },
       { sql: `DELETE FROM exports WHERE project_id = ?`, args: [id] },
@@ -197,9 +241,11 @@ export async function deleteProject(id: string): Promise<void> {
 
 export async function listProjects(): Promise<ProjectSummary[]> {
   const db = getClient();
-  const res = await db.execute(
-    `SELECT id, name, doc, updated_at FROM projects ORDER BY updated_at DESC`,
-  );
+  const res = await db.execute({
+    sql: `SELECT id, name, doc, updated_at FROM projects
+          WHERE owner_id = ? ORDER BY updated_at DESC`,
+    args: [currentUserId()],
+  });
   return res.rows.map((row) => {
     const project = Project.parse(JSON.parse(row.doc as string));
     return {
@@ -289,20 +335,44 @@ export async function updateAsset(a: AssetMeta): Promise<void> {
   });
 }
 
+/**
+ * Ownership guard for asset queries: the parent project must be owned by the
+ * current user. Scoping the READ side (getAsset/listAssets) is enough — every
+ * asset write is reachable only after one of these reads — and it closes the
+ * few asset routes that don't call getProject first (e.g. PATCH asset,
+ * fix-audio) against cross-user access.
+ */
+const OWNED_PROJECT_EXISTS = `EXISTS (SELECT 1 FROM projects p WHERE p.id = assets.project_id AND p.owner_id = ?)`;
+
 export async function getAsset(
   projectId: string,
   assetId: string,
 ): Promise<AssetMeta | null> {
   const db = getClient();
   const res = await db.execute({
-    sql: `SELECT * FROM assets WHERE project_id = ? AND id = ?`,
-    args: [projectId, assetId],
+    sql: `SELECT * FROM assets WHERE project_id = ? AND id = ? AND ${OWNED_PROJECT_EXISTS}`,
+    args: [projectId, assetId, currentUserId()],
   });
   const row = res.rows[0];
   return row ? rowToAsset(row as Record<string, unknown>) : null;
 }
 
 export async function listAssets(projectId: string): Promise<AssetMeta[]> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT * FROM assets WHERE project_id = ? AND ${OWNED_PROJECT_EXISTS} ORDER BY created_at ASC`,
+    args: [projectId, currentUserId()],
+  });
+  return res.rows.map((r) => rowToAsset(r as Record<string, unknown>));
+}
+
+/**
+ * Ownership-BYPASSING asset list. Use ONLY for internal background pipelines
+ * (render/export, review) that run OUTSIDE a request's ALS scope on a project
+ * whose ownership was already verified when the job was enqueued. Never call
+ * from a user-facing REST/MCP route — use `listAssets` there.
+ */
+export async function listAssetsUnscoped(projectId: string): Promise<AssetMeta[]> {
   const db = getClient();
   const res = await db.execute({
     sql: `SELECT * FROM assets WHERE project_id = ? ORDER BY created_at ASC`,

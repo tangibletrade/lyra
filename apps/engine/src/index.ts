@@ -6,6 +6,11 @@ import type { Server } from "node:http";
 
 import { DATA_DIR, MEDIA_DIR, MODELS_DIR, RENDERS_DIR, PORT } from "./paths.js";
 import { initDb } from "./db/client.js";
+import { ensureOwnerColumns } from "./auth/ownership.js";
+import { ensureAuthTables } from "./auth/store.js";
+import { authMiddleware } from "./auth/middleware.js";
+import { authRoute } from "./routes/auth.js";
+import { isCloud } from "./auth/context.js";
 import { attachWebSocketServer } from "./ws.js";
 import { projectsRoute } from "./routes/projects.js";
 import { exportsRoute } from "./routes/exports.js";
@@ -55,7 +60,16 @@ app.use(
   }),
 );
 
-app.get("/health", (c) => c.json({ ok: true, service: "lyra-engine" }));
+app.get("/health", (c) => c.json({ ok: true, service: "lyra-engine", cloud: isCloud() }));
+
+// Wave H1: auth choke point. Resolves the request's user (session cookie or MCP
+// Bearer) → binds it on the context + enters the ALS user scope so the repo
+// layer auto-scopes ownership. In local mode this is a transparent pass-through
+// as the implicit "local" user. Runs before every route below.
+app.use("*", authMiddleware);
+
+// Auth endpoints (signup/login/logout/me/mcp-token/anthropic-key).
+app.route("/api/auth", authRoute);
 
 // REST routes.
 app.route("/api/projects", projectsRoute);
@@ -77,6 +91,11 @@ app.route("/api", farmRoute); // Wave 18: Clip Farm (mine → assemble → board
 async function main(): Promise<void> {
   ensureDataDirs();
   await initDb();
+  // Wave H1: create the auth tables and add owner_id to the owned tables
+  // (idempotent — safe on an existing single-user db, where rows default to
+  // owner "local"). Ownership enforcement itself is gated by LYRA_CLOUD.
+  await ensureAuthTables();
+  await ensureOwnerColumns();
   // Wire optional tool modules (e.g. Agent F's checkpoint tools) if present.
   await loadOptionalToolModules();
 
