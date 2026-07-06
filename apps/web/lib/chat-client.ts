@@ -58,6 +58,7 @@ export type ChatStreamEvent =
 async function jreq<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${ENGINE_URL}${path}`, {
     ...init,
+    credentials: "include",
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   const text = await res.text();
@@ -151,6 +152,7 @@ export async function streamChat(
     `${ENGINE_URL}/api/projects/${encodeURIComponent(projectId)}/chat`,
     {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages }),
       signal,

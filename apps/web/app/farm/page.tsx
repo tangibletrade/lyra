@@ -5,9 +5,18 @@ import { ArrowLeft, Sparkles } from "lucide-react";
 import { FarmSetup } from "@/components/farm/FarmSetup";
 import { FarmBoard } from "@/components/farm/FarmBoard";
 import { RunsList } from "@/components/farm/RunsList";
+import { RequireAuth } from "@/state/auth-context";
 
 /** Wave 18 — Clip Farm: drop footage, pick personas, mine finished clips. */
 export default function FarmPage() {
+  return (
+    <RequireAuth>
+      <FarmContent />
+    </RequireAuth>
+  );
+}
+
+function FarmContent() {
   const [activeRunId, setActiveRunId] = React.useState<string | null>(null);
 
   return (

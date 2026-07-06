@@ -6,8 +6,17 @@ import { Loader2, PlugZap, ArrowLeft } from "lucide-react";
 import { engine } from "@/lib/engine-client";
 import { Editor } from "@/components/editor/Editor";
 import { Button } from "@/components/ui/button";
+import { RequireAuth } from "@/state/auth-context";
 
 export default function ProjectPage({ params }: { params: { id: string } }) {
+  return (
+    <RequireAuth>
+      <ProjectContent params={params} />
+    </RequireAuth>
+  );
+}
+
+function ProjectContent({ params }: { params: { id: string } }) {
   const id = params.id;
   const q = useQuery({
     queryKey: ["project", id],

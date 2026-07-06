@@ -10,8 +10,18 @@ import { timeAgo } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Timecode } from "@/components/ui/timecode";
 import { NewProjectWizard } from "@/components/NewProjectWizard";
+import { RequireAuth } from "@/state/auth-context";
+import { UserMenu } from "@/components/auth/UserMenu";
 
 export default function HomePage() {
+  return (
+    <RequireAuth>
+      <HomeContent />
+    </RequireAuth>
+  );
+}
+
+function HomeContent() {
   const router = useRouter();
   const qc = useQueryClient();
   const [wizardOpen, setWizardOpen] = React.useState(false);
@@ -73,6 +83,7 @@ export default function HomePage() {
             <Plus className="h-4 w-4" />
             New project
           </Button>
+          <UserMenu />
         </div>
       </header>
 

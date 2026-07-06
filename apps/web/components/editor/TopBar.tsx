@@ -21,6 +21,9 @@ import { ArticleDrawer } from "./ArticleDrawer";
 import { ShareDialog } from "../review/ShareDialog";
 import { useChatStore } from "../chat/chat-store";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/state/auth-context";
+import { UserMenu } from "@/components/auth/UserMenu";
+import { ConnectClaudeCloudDialog } from "@/components/auth/ConnectClaudeCloudDialog";
 
 const STATUS_COLOR: Record<string, string> = {
   open: "bg-accent",
@@ -55,6 +58,7 @@ export function TopBar() {
   const reviewComments = useEditorStore((s) => s.reviewComments);
   const openComments = reviewComments.filter((c) => !c.resolved).length;
   const [now, setNow] = React.useState(0);
+  const { cloud } = useAuth();
 
   // Ctrl+S / Cmd+S → save a manual checkpoint ("Saved ✓" toast).
   useCheckpointShortcut();
@@ -298,6 +302,12 @@ export function TopBar() {
         >
           <Download className="h-4 w-4" /> Export MP4
         </button>
+        {cloud && (
+          <>
+            <ClusterDivider />
+            <UserMenu />
+          </>
+        )}
       </div>
 
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
@@ -308,10 +318,17 @@ export function TopBar() {
         open={saveTemplateOpen}
         onClose={() => setSaveTemplateOpen(false)}
       />
-      <ConnectClaudeDialog
-        open={connectOpen}
-        onClose={() => setConnectOpen(false)}
-      />
+      {cloud ? (
+        <ConnectClaudeCloudDialog
+          open={connectOpen}
+          onClose={() => setConnectOpen(false)}
+        />
+      ) : (
+        <ConnectClaudeDialog
+          open={connectOpen}
+          onClose={() => setConnectOpen(false)}
+        />
+      )}
       <TemplateStylePicker
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}

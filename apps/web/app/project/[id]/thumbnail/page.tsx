@@ -6,8 +6,17 @@ import { Loader2, PlugZap, ArrowLeft } from "lucide-react";
 import { engine } from "@/lib/engine-client";
 import { Button } from "@/components/ui/button";
 import { ThumbnailStudio } from "@/components/thumbnail/ThumbnailStudio";
+import { RequireAuth } from "@/state/auth-context";
 
 export default function ThumbnailPage({ params }: { params: { id: string } }) {
+  return (
+    <RequireAuth>
+      <ThumbnailContent params={params} />
+    </RequireAuth>
+  );
+}
+
+function ThumbnailContent({ params }: { params: { id: string } }) {
   const id = params.id;
   const q = useQuery({
     queryKey: ["project", id],

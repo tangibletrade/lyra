@@ -478,6 +478,9 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(`${ENGINE_URL}${path}`, {
       ...init,
+      // Send the session cookie so the engine can resolve the user (cloud mode).
+      // In local mode the engine ignores it. Harmless either way.
+      credentials: "include",
       headers: {
         ...(init?.body && !(init.body instanceof FormData)
           ? { "content-type": "application/json" }
@@ -987,6 +990,7 @@ export const engine = {
   ): Promise<Blob> => {
     const res = await fetch(`${ENGINE_URL}/api/thumbnails/render`, {
       method: "POST",
+      credentials: "include",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ projectId: id, doc, scale: opts.scale ?? 1 }),
     });
@@ -1143,7 +1147,87 @@ export const engine = {
       `/api/farm/clips/${encodeURIComponent(id)}/regenerate`,
       { method: "POST", body: JSON.stringify({}) },
     ),
+
+  /* -------------------------------- auth (H1/H2/H3) ---------------------- */
+
+  /** Current session identity. In local mode `cloud:false` + a synthetic user. */
+  me: () => req<MeResponse>("/api/auth/me"),
+
+  /** Cloud: create an account with an invite code. Sets the session cookie. */
+  signup: (body: {
+    email: string;
+    password: string;
+    inviteCode: string;
+    name?: string;
+  }) =>
+    req<{ user: PublicUser }>("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  /** Cloud: log in with email + password. Sets the session cookie. */
+  login: (body: { email: string; password: string }) =>
+    req<{ user: PublicUser }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  /** Clear the session (both modes tolerate it). */
+  logout: () =>
+    req<{ ok: boolean }>("/api/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  /** The caller's personal MCP connection (url + Bearer token). Cloud only. */
+  getMcpToken: () => req<McpTokenResponse>("/api/auth/mcp-token"),
+
+  /** Rotate the caller's MCP token (old token stops resolving). Cloud only. */
+  rotateMcpToken: () =>
+    req<McpTokenResponse & { ok: boolean }>("/api/auth/mcp-token/rotate", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  /** GET the caller's Anthropic key status (masked; raw never returned). */
+  getAnthropicKey: () => req<AnthropicKeyStatus>("/api/auth/anthropic-key"),
+
+  /** Set (or clear, with "") the caller's per-user Anthropic key. Cloud only. */
+  setAnthropicKey: (key: string) =>
+    req<{ ok: boolean; hasAnthropicKey: boolean; apiKeyMasked?: string }>(
+      "/api/auth/anthropic-key",
+      { method: "POST", body: JSON.stringify({ key }) },
+    ),
 };
+
+/* -------------------------------- auth types ------------------------------ */
+
+export interface PublicUser {
+  id: string;
+  email: string;
+  displayName: string;
+  createdAt: number;
+  hasAnthropicKey: boolean;
+}
+
+export interface MeResponse {
+  cloud: boolean;
+  user: PublicUser;
+}
+
+export interface McpTokenResponse {
+  cloud: boolean;
+  token: string | null;
+  mcpUrl?: string;
+  connection?: { url: string; authorization: string };
+  note?: string;
+}
+
+export interface AnthropicKeyStatus {
+  cloud: boolean;
+  hasAnthropicKey: boolean;
+  apiKeyMasked?: string;
+}
 
 export interface ThumbnailCanvasSize {
   key: string;

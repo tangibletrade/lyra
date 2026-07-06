@@ -49,12 +49,23 @@ export const app = new Hono();
 app.use(
   "*",
   cors({
+    // Reflect a concrete allowed origin (never "*") so the browser will send the
+    // session cookie with credentials:true. An extra allowlist can be supplied
+    // via LYRA_ALLOWED_ORIGINS (comma-separated) for the deployed hostname.
     origin: (origin) => {
-      if (!origin) return "*";
+      if (!origin) return "http://localhost:3000";
       if (/^https?:\/\/localhost(:\d+)?$/.test(origin)) return origin;
       if (/^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return origin;
+      const extra = (process.env.LYRA_ALLOWED_ORIGINS ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (extra.includes(origin)) return origin;
       return "http://localhost:3000";
     },
+    // Required so browsers attach the lyra_sess cookie on cross-origin fetches
+    // (web:3000 → engine:3333 in dev). Production is single-origin via Caddy.
+    credentials: true,
     allowMethods: ["GET", "POST", "DELETE", "PUT", "PATCH", "OPTIONS"],
     allowHeaders: ["Content-Type", "Authorization", "Range"],
     exposeHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"],
