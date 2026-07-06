@@ -482,6 +482,86 @@ export const Asset = z.object({
 export type Asset = z.infer<typeof Asset>;
 
 /* -------------------------------------------------------------------------- */
+/* Brand Kit (M1 — Moda-inspired brand consistency)                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A BrandKit is the project's IDENTITY: exact brand colors, fonts, logo, voice,
+ * hashtags, CTA and tagline — ingested from a URL (website / Instagram / brand
+ * page) or created/edited by hand. When a project (or its persona) points at a
+ * kit, the engine derives a {@link ProjectStyle} from it and applies it across
+ * every caption, text item, motion graphic, thumbnail and Clip-Farm output, so
+ * the result is genuinely on-brand.
+ *
+ * The kit record itself lives in the engine `brand_kits` table (owner-scoped per
+ * H1); only its shape is declared here so the timeline package stays the single
+ * source of truth for the data model while remaining dependency-free.
+ */
+export const BrandColors = z.object({
+  primary: z.string().default("#111111"),
+  secondary: z.string().default("#444444"),
+  accent: z.string().default("#ff5a1f"),
+  background: z.string().default("#ffffff"),
+  text: z.string().default("#111111"),
+  /** Additional ranked palette colors beyond the five named roles. */
+  extra: z.array(z.string()).default([]),
+});
+export type BrandColors = z.infer<typeof BrandColors>;
+
+export const BrandFonts = z.object({
+  /** CSS font stack for headings/titles (web-safe — no font-file loading in v1). */
+  heading: z.string().default("Georgia, 'Times New Roman', serif"),
+  /** CSS font stack for body/caption text. */
+  body: z.string().default("Inter, system-ui, sans-serif"),
+});
+export type BrandFonts = z.infer<typeof BrandFonts>;
+
+export const BrandEmojiPolicy = z.enum(["none", "sparing", "expressive", "food"]);
+export type BrandEmojiPolicy = z.infer<typeof BrandEmojiPolicy>;
+
+export const BrandVoice = z.object({
+  /** The core brand-voice directive injected into the agent prompt. */
+  tonePrompt: z.string().default(""),
+  /** Words/phrases to lean into. */
+  doWords: z.array(z.string()).default([]),
+  /** Words/phrases to avoid. */
+  dontWords: z.array(z.string()).default([]),
+  emojiPolicy: BrandEmojiPolicy.default("sparing"),
+});
+export type BrandVoice = z.infer<typeof BrandVoice>;
+
+export const BrandKit = z.object({
+  id: z.string().min(1),
+  ownerId: z.string().default("local"),
+  name: z.string().min(1),
+  sourceUrl: z.string().optional(),
+  /** Ingested logo asset URL (full logo). */
+  logoUrl: z.string().optional(),
+  /** Icon-only / cutout mark variant, when one was found or produced via RMBG. */
+  logoMarkUrl: z.string().optional(),
+  colors: BrandColors,
+  fonts: BrandFonts,
+  voice: BrandVoice,
+  hashtags: z.array(z.string()).default([]),
+  cta: z.string().optional(),
+  tagline: z.string().optional(),
+  /**
+   * Resolved CaptionStyle carrying the brand colors/fonts, applied by addCaptions
+   * and the farm when this kit is active. Optional — derived from colors/fonts.
+   */
+  captionStyle: CaptionStyle.optional(),
+  /**
+   * When true, auto-extraction from the source URL could not find usable colors
+   * (e.g. a JS-heavy Instagram page) and sensible defaults were substituted — the
+   * UI shows a "couldn't auto-extract, edit manually" flag.
+   */
+  autoExtractFailed: z.boolean().optional(),
+  createdAt: z.number().default(0),
+  updatedAt: z.number().default(0),
+});
+export type BrandKit = z.infer<typeof BrandKit>;
+
+/* -------------------------------------------------------------------------- */
 /* Project style & template                                                   */
 /* -------------------------------------------------------------------------- */
 
@@ -557,6 +637,16 @@ export const Project = z.object({
    * `personas` table (not embedded here) so it stays editable independently.
    */
   personaId: z.string().optional(),
+  /**
+   * M1 (Brand Kit): the id of the brand kit this project is attached to.
+   * Additive + optional — projects without it behave exactly as before. When
+   * set, the engine derives a ProjectStyle from the kit's colors/fonts and
+   * applies it everywhere (captions/text/MG/thumbnail/farm), and injects a brand
+   * block into the chat prompt + getAgentOverview. The kit record lives in the
+   * engine `brand_kits` table (owner-scoped) so it stays editable independently.
+   * A kit set here (or on the active persona) OVERRIDES the generic project style.
+   */
+  brandKitId: z.string().optional(),
   /** Monotonic version, bumped by the engine on each op. */
   version: z.number().int().nonnegative().default(0),
 });

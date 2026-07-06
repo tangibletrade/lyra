@@ -243,7 +243,8 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   const db = getClient();
   const res = await db.execute({
     sql: `SELECT id, name, doc, updated_at FROM projects
-          WHERE owner_id = ? ORDER BY updated_at DESC`,
+          WHERE owner_id = ? AND id NOT LIKE 'brand_assets_%'
+          ORDER BY updated_at DESC`,
     args: [currentUserId()],
   });
   return res.rows.map((row) => {

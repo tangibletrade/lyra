@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare, BookmarkPlus, Loader2, Drama, Plus, Trash2, Copy as CopyIcon } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare, BookmarkPlus, Loader2, Drama, Plus, Trash2, Copy as CopyIcon, Paintbrush } from "lucide-react";
 import { toast } from "sonner";
 import {
   STYLE_PRESETS,
@@ -9,7 +9,8 @@ import {
   type StylePreset,
 } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
-import { engine, type Persona, type PersonaInput } from "@/lib/engine-client";
+import { engine, type Persona, type PersonaInput, type BrandKit } from "@/lib/engine-client";
+import { BrandDialog } from "./BrandDialog";
 import { ENGINE_URL } from "@/lib/config";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -55,6 +56,8 @@ export function TopBar() {
   const [saveTemplateOpen, setSaveTemplateOpen] = React.useState(false);
   const [personasOpen, setPersonasOpen] = React.useState(false);
   const [personas, setPersonas] = React.useState<Persona[]>([]);
+  const [brandOpen, setBrandOpen] = React.useState(false);
+  const [brandKits, setBrandKits] = React.useState<BrandKit[]>([]);
   const reviewComments = useEditorStore((s) => s.reviewComments);
   const openComments = reviewComments.filter((c) => !c.resolved).length;
   const [now, setNow] = React.useState(0);
@@ -89,12 +92,25 @@ export function TopBar() {
     reloadPersonas();
   }, [reloadPersonas]);
 
+  // M1: load brand kits for the chip label + manager.
+  const reloadBrandKits = React.useCallback(() => {
+    engine
+      .listBrandKits()
+      .then((r) => setBrandKits(r.brandKits))
+      .catch(() => {});
+  }, []);
+  React.useEffect(() => {
+    reloadBrandKits();
+  }, [reloadBrandKits]);
+
   if (!project) return null;
 
   const styleName = project.style?.name;
   const templateName = project.template;
   const personaId = (project as { personaId?: string }).personaId;
   const activePersona = personas.find((p) => p.id === personaId);
+  const brandKitId = (project as { brandKitId?: string }).brandKitId;
+  const activeBrand = brandKits.find((b) => b.id === brandKitId);
   const agentActive = followClaude && lastAgentAt > 0 && now - lastAgentAt < 3000;
 
   const resize = (w: number, h: number) => {
@@ -183,7 +199,34 @@ export function TopBar() {
           }}
           title="Persona / mode"
         />
+        <SegmentButton
+          icon={<Paintbrush className="h-3.5 w-3.5" />}
+          label={activeBrand ? activeBrand.name : "Brand"}
+          active={Boolean(activeBrand)}
+          onClick={() => {
+            reloadBrandKits();
+            setBrandOpen(true);
+          }}
+          title="Brand kit"
+        />
       </div>
+
+      {activeBrand && (
+        <div className="flex items-center gap-1" title={`On-brand: ${activeBrand.name}`}>
+          {[
+            activeBrand.colors.primary,
+            activeBrand.colors.accent,
+            activeBrand.colors.background,
+            activeBrand.colors.text,
+          ].map((c, i) => (
+            <span
+              key={i}
+              className="h-3.5 w-3.5 rounded-full border border-line-1"
+              style={{ background: c }}
+            />
+          ))}
+        </div>
+      )}
 
       <ClusterDivider />
 
@@ -339,6 +382,13 @@ export function TopBar() {
         personas={personas}
         activeId={activePersona?.id}
         onChanged={reloadPersonas}
+      />
+      <BrandDialog
+        open={brandOpen}
+        onClose={() => setBrandOpen(false)}
+        projectId={project.id}
+        activeBrandKitId={brandKitId}
+        onAttached={reloadBrandKits}
       />
     </header>
   );

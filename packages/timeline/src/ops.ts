@@ -1271,3 +1271,50 @@ export function setProjectPersona(
   }
   return finalize(p);
 }
+
+/* -------------------------------------------------------------------------- */
+/* Set project brand kit (M1)                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface SetProjectBrandKitArgs {
+  /**
+   * The brand kit id to attach to this project, or null to detach. The op only
+   * stores the id — the kit record lives in the engine `brand_kits` table.
+   * Existence + ownership are validated at the engine boundary; the pure op is
+   * permissive so the timeline package stays dependency-free.
+   *
+   * Optionally carries a `style` (a resolved ProjectStyle derived from the kit)
+   * so attaching a kit also updates the render-time project style in one op. Pass
+   * `style: null` (or omit) to leave the project style untouched.
+   */
+  brandKitId: string | null;
+  style?: unknown | null;
+}
+
+/**
+ * Set (or clear) the project's attached brand kit id, and optionally set the
+ * derived project style in the same op. Additive + project-level: no item is
+ * touched. Passing null removes the field so the doc stays minimal.
+ */
+export function setProjectBrandKit(
+  project: Project,
+  args: SetProjectBrandKitArgs,
+): Project {
+  const p = clone(project);
+  if (args.brandKitId === null || args.brandKitId === undefined || args.brandKitId === "") {
+    delete (p as { brandKitId?: string }).brandKitId;
+  } else {
+    if (typeof args.brandKitId !== "string") {
+      throw new OpError("INVALID_ARGS", "brandKitId must be a string or null");
+    }
+    p.brandKitId = args.brandKitId;
+  }
+  if (args.style !== undefined) {
+    if (args.style === null) {
+      delete (p as { style?: unknown }).style;
+    } else {
+      p.style = ProjectStyle.parse(args.style);
+    }
+  }
+  return finalize(p);
+}

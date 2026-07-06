@@ -15,6 +15,7 @@ import {
   setReferenceVideo,
   setBlendMode,
   setProjectPersona,
+  setProjectBrandKit,
   setProjectStyle,
   setTrackProps,
   setTransition,
@@ -913,5 +914,55 @@ describe("setProjectPersona", () => {
     const ctx = getContext(p);
     expect(ctx.project).toBeDefined();
     expect(p.personaId).toBe("linkedin-pro");
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* setProjectBrandKit (M1)                                                    */
+/* -------------------------------------------------------------------------- */
+
+describe("setProjectBrandKit", () => {
+  it("sets the project brand kit id", () => {
+    let p = emptyProject("proj_b", "Brand");
+    expect(p.brandKitId).toBeUndefined();
+    p = setProjectBrandKit(p, { brandKitId: "bk_abc" });
+    expect(p.brandKitId).toBe("bk_abc");
+  });
+
+  it("clears the brand kit id with null", () => {
+    let p = emptyProject("proj_b", "Brand");
+    p = setProjectBrandKit(p, { brandKitId: "bk_abc" });
+    p = setProjectBrandKit(p, { brandKitId: null });
+    expect(p.brandKitId).toBeUndefined();
+  });
+
+  it("optionally sets the derived project style in the same op", () => {
+    let p = emptyProject("proj_b", "Brand");
+    const style = {
+      name: "got2eat",
+      headingFont: "Georgia, serif",
+      bodyFont: "Inter, sans-serif",
+      colors: {
+        background: "#fff8f0",
+        text: "#2b1a12",
+        accent: "#ff5a1f",
+        captionHighlight: "#ffcc00",
+      },
+    };
+    p = setProjectBrandKit(p, { brandKitId: "bk_got2eat", style });
+    expect(p.brandKitId).toBe("bk_got2eat");
+    expect(p.style?.colors.accent).toBe("#ff5a1f");
+    // Detaching keeps style untouched when style is omitted.
+    p = setProjectBrandKit(p, { brandKitId: null });
+    expect(p.brandKitId).toBeUndefined();
+    expect(p.style?.colors.accent).toBe("#ff5a1f");
+  });
+
+  it("round-trips through the Project parse (finalize)", () => {
+    let p = emptyProject("proj_b", "Brand");
+    p = setProjectBrandKit(p, { brandKitId: "bk_xyz" });
+    const ctx = getContext(p);
+    expect(ctx.project).toBeDefined();
+    expect(p.brandKitId).toBe("bk_xyz");
   });
 });

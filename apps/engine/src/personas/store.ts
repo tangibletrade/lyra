@@ -51,6 +51,13 @@ export interface Persona {
   /** Call-to-action line. */
   cta: string;
   emojiPolicy: EmojiPolicy;
+  /**
+   * M1 (Brand Kit): optional brand kit this persona points at. When set, the
+   * kit's colors/fonts/voice OVERRIDE the persona's generic style defaults
+   * (Persona = tone+format+meme-intensity; BrandKit = identity). Resolved
+   * against the engine `brand_kits` table.
+   */
+  brandKitId?: string;
   /** True for the 4 shipped defaults (still editable, never auto-deleted). */
   builtin: boolean;
   createdAt: number;
@@ -70,6 +77,7 @@ export interface NewPersona {
   hashtags?: string[];
   cta?: string;
   emojiPolicy?: EmojiPolicy;
+  brandKitId?: string | null;
 }
 
 /** Partial update; any present field replaces the stored value. */
@@ -99,10 +107,25 @@ function ensureTable(): Promise<void> {
         emoji_policy TEXT NOT NULL DEFAULT 'sparing',
         builtin INTEGER NOT NULL DEFAULT 0,
         owner_id TEXT NOT NULL DEFAULT '${LOCAL_USER_ID}',
+        brand_kit_id TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`,
     );
+    // M1: additive column for personas created before brand kits shipped.
+    try {
+      const info = await db.execute(`PRAGMA table_info(personas)`);
+      const hasCol = info.rows.some(
+        (r) => String((r as Record<string, unknown>).name) === "brand_kit_id",
+      );
+      if (!hasCol) {
+        await db.execute(
+          `ALTER TABLE personas ADD COLUMN brand_kit_id TEXT NOT NULL DEFAULT ''`,
+        );
+      }
+    } catch {
+      // best-effort; a fresh table already has the column
+    }
     await seedDefaults();
   })();
   tableReady.catch(() => {
@@ -141,6 +164,7 @@ function rowToPersona(row: Record<string, unknown>): Persona {
     hashtags: parseJsonArray(row.hashtags) as string[],
     cta: String(row.cta ?? ""),
     emojiPolicy,
+    brandKitId: String(row.brand_kit_id ?? "") || undefined,
     builtin: Number(row.builtin) === 1,
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
@@ -321,6 +345,7 @@ export async function createPersona(input: NewPersona): Promise<Persona> {
     hashtags: input.hashtags ?? [],
     cta: input.cta ?? "",
     emojiPolicy: input.emojiPolicy ?? "sparing",
+    brandKitId: input.brandKitId || undefined,
     builtin: false,
     createdAt: now,
     updatedAt: now,
@@ -329,8 +354,8 @@ export async function createPersona(input: NewPersona): Promise<Persona> {
     sql: `INSERT INTO personas
       (id, name, description, tone_prompt, platforms, caption_template,
        style_preset, meme_intensity, sfx_palette, hashtags, cta,
-       emoji_policy, builtin, owner_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+       emoji_policy, builtin, owner_id, brand_kit_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
     args: [
       persona.id,
       persona.name,
@@ -345,6 +370,7 @@ export async function createPersona(input: NewPersona): Promise<Persona> {
       persona.cta,
       persona.emojiPolicy,
       currentUserId(),
+      persona.brandKitId ?? "",
       now,
       now,
     ],
@@ -375,6 +401,10 @@ export async function updatePersona(
     hashtags: patch.hashtags ?? current.hashtags,
     cta: patch.cta ?? current.cta,
     emojiPolicy: patch.emojiPolicy ?? current.emojiPolicy,
+    brandKitId:
+      patch.brandKitId !== undefined
+        ? patch.brandKitId || undefined
+        : current.brandKitId,
     updatedAt: Date.now(),
   };
   const db = getClient();
@@ -382,7 +412,8 @@ export async function updatePersona(
     sql: `UPDATE personas SET
       name = ?, description = ?, tone_prompt = ?, platforms = ?,
       caption_template = ?, style_preset = ?, meme_intensity = ?,
-      sfx_palette = ?, hashtags = ?, cta = ?, emoji_policy = ?, updated_at = ?
+      sfx_palette = ?, hashtags = ?, cta = ?, emoji_policy = ?,
+      brand_kit_id = ?, updated_at = ?
       WHERE id = ?`,
     args: [
       next.name,
@@ -396,6 +427,7 @@ export async function updatePersona(
       JSON.stringify(next.hashtags),
       next.cta,
       next.emojiPolicy,
+      next.brandKitId ?? "",
       next.updatedAt,
       id,
     ],

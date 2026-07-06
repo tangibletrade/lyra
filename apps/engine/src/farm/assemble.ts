@@ -28,6 +28,9 @@ import {
 } from "../meme/moves.js";
 import { prepareAddSfx } from "../meme/sfx.js";
 import type { Persona } from "../personas/store.js";
+import type { BrandKit } from "@lyra/timeline";
+import { getBrandKit } from "../brand/store.js";
+import { brandProjectStyle, brandCaptionStyle } from "../brand/apply.js";
 import type { ScoredMoment, MomentScore } from "./mining.js";
 
 /**
@@ -121,11 +124,19 @@ export async function assembleClip(args: {
 
   const { canvas, exportAspects } = personaAspects(persona);
 
-  /* 1. Create the clip project (persona canvas/style/mode set). */
+  /* 1. Create the clip project (persona canvas/style/mode set). M1: if the
+   * persona points at a brand kit, the kit's derived style OVERRIDES the generic
+   * persona style preset so the whole clip renders on-brand. */
   const id = `proj_${nanoid(10)}`;
   const base = emptyProject(id, clipName(args.sourceName, score.hook, persona));
+  let brandKit: BrandKit | null = null;
+  if (persona.brandKitId) {
+    brandKit = await getBrandKit(persona.brandKitId).catch(() => null);
+  }
   let style: ProjectT["style"] | undefined;
-  if (persona.stylePreset) {
+  if (brandKit) {
+    style = brandProjectStyle(brandKit) as ProjectT["style"];
+  } else if (persona.stylePreset) {
     const s = getStylePreset(persona.stylePreset);
     if (s) {
       const { description: _d, ...rest } = s as unknown as Record<string, unknown> & {
@@ -141,6 +152,7 @@ export async function assembleClip(args: {
     height: canvas.height,
     fps: 30,
     personaId: persona.id,
+    ...(brandKit ? { brandKitId: brandKit.id } : {}),
     ...(style ? { style } : {}),
   });
   await dbCreateProject(project);
@@ -205,12 +217,14 @@ export async function assembleClip(args: {
     cur = (await getProject(id))!.project;
   }
 
-  /* 4. Persona captions from the placed segment transcript (wave 14D). */
-  await addPersonaCaptions(id, cur, sourceAssets, persona);
+  /* 4. Persona captions from the placed segment transcript (wave 14D). M1: brand
+   * caption style (brand colors + heading font) wins when a kit is attached. */
+  await addPersonaCaptions(id, cur, sourceAssets, persona, brandKit);
   cur = (await getProject(id))!.project;
 
   /* 5. Hook title card in the first ~1.2s (impactCaption / boldStatement). */
   const titleAccent =
+    brandKit?.colors.accent ??
     (style as { colors?: { accent?: string } } | undefined)?.colors?.accent;
   const titleCard = impactCaption(cur, {
     text: score.hook,
@@ -241,12 +255,24 @@ export async function assembleClip(args: {
   /* 9. Enqueue export per persona aspect (reuse the export-matrix reframe path). */
   const exports = await enqueueClipExports(id, cur, exportAspects);
 
+  /* M1: fold the brand kit's CTA + hashtags into the clip caption so the farm's
+   * output is on-brand end-to-end (asserted in verification via the doc). */
+  const caption = brandKit
+    ? [
+        score.caption,
+        brandKit.cta,
+        brandKit.hashtags.length ? brandKit.hashtags.join(" ") : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : score.caption;
+
   return {
     projectId: id,
     mainItemId,
     exports,
     hook: score.hook,
-    caption: score.caption,
+    caption,
     score: score.score,
   };
 }
@@ -300,6 +326,7 @@ async function addPersonaCaptions(
   project: ProjectT,
   sourceAssets: AssetMeta[],
   persona: Persona,
+  brandKit: BrandKit | null,
 ): Promise<void> {
   const { timelineUtterances } = await import("../ai/transcript-map.js");
   // The clip's own asset ids match the source ids (same assets, new project rows
@@ -310,7 +337,11 @@ async function addPersonaCaptions(
   const utts = timelineUtterances(project, assets.length ? assets : sourceAssets);
   if (utts.length === 0) return;
 
-  const style = resolveCaptionStyle(persona.captionTemplate || undefined);
+  // M1: brand caption style (brand colors + heading font) wins over the persona
+  // template when a kit is attached.
+  const style = brandKit
+    ? brandCaptionStyle(brandKit)
+    : resolveCaptionStyle(persona.captionTemplate || undefined);
   const chunkSize = 5;
   const ops: OpSpec[] = [];
   for (const u of utts) {

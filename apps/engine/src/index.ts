@@ -27,6 +27,7 @@ import { stockRoute } from "./routes/stock.js";
 import { personasRoute } from "./routes/personas.js";
 import { memeRoute } from "./routes/meme.js";
 import { farmRoute } from "./routes/farm.js";
+import { brandRoute } from "./routes/brand.js";
 import { loadOptionalToolModules } from "./mcp/tools.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
@@ -99,6 +100,7 @@ app.route("/api", stockRoute); // Wave 15-P2: stock media search/import + settin
 app.route("/api", personasRoute); // Wave 17: personas ("modes") CRUD
 app.route("/api", memeRoute); // Wave 17: meme SFX library + meme moves
 app.route("/api", farmRoute); // Wave 18: Clip Farm (mine → assemble → board)
+app.route("/api", brandRoute); // M1: Brand Kit ingest + CRUD
 
 async function main(): Promise<void> {
   // Wave H2: in cloud mode a real DATA_KEY is required — every per-user secret

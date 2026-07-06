@@ -187,7 +187,13 @@ export async function buildSystemPromptWithPersona(
   projectId: string,
 ): Promise<string> {
   const base = buildSystemPrompt(projectId);
-  const personaBlock = await personaBlockForProject(projectId).catch(() => "");
-  if (!personaBlock) return base;
-  return `${base}\n\n---\n\n${personaBlock}`;
+  const [personaBlock, brandBlock] = await Promise.all([
+    personaBlockForProject(projectId).catch(() => ""),
+    // M1: append the brand kit block when a kit is attached (direct or via persona).
+    import("../brand/apply.js")
+      .then((m) => m.brandBlockForProject(projectId))
+      .catch(() => ""),
+  ]);
+  const blocks = [base, personaBlock, brandBlock].filter(Boolean);
+  return blocks.join("\n\n---\n\n");
 }

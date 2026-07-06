@@ -32,6 +32,7 @@ import { DATA_DIR } from "../paths.js";
 import { AGENT_OVERVIEW } from "./overview.js";
 import { personaBlockForProject } from "../personas/inject.js";
 import { getPersona } from "../personas/store.js";
+import { brandBlockForProject, brandKitForProject, brandCaptionStyle } from "../brand/apply.js";
 import {
   MOTION_PRESETS,
   PRESET_NAMES,
@@ -475,6 +476,24 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-farm.ts not present — fine.
   }
+
+  // M1: Brand Kit tools (ingestBrandKit, createBrandKit, listBrandKits,
+  // updateBrandKit, applyBrandKit). Same flat register signature. Absent → no-op.
+  try {
+    const mod = (await import("./tools-brand.js")) as {
+      registerBrandTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerBrandTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerBrandTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-brand.ts not present — fine.
+  }
 }
 
 /**
@@ -531,9 +550,11 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           }
         }
         const personaBlock = pid ? await personaBlockForProject(pid) : "";
-        const text = personaBlock
-          ? `${AGENT_OVERVIEW}\n\n---\n\n${personaBlock}`
-          : AGENT_OVERVIEW;
+        // M1: append the brand kit block when the project has a kit attached.
+        const brandBlock = pid ? await brandBlockForProject(pid).catch(() => "") : "";
+        const text = [AGENT_OVERVIEW, personaBlock, brandBlock]
+          .filter(Boolean)
+          .join("\n\n---\n\n");
         return { content: [{ type: "text" as const, text }] };
       }),
   );
@@ -1112,14 +1133,21 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
         }
 
         // Resolve the base style once, and each per-speaker style once (cached).
-        // Wave 17: when no explicit style is given, default to the project
-        // persona's caption template ("mode" steers the caption look).
+        // Precedence when no explicit style is given:
+        //   1. M1 brand kit (attached directly or via persona) — brand colors +
+        //      heading font win, so captions are genuinely on-brand.
+        //   2. Wave 17 persona caption template ("mode" steers the look).
         let effectiveStyle = style as string | Record<string, unknown> | undefined;
         if (effectiveStyle === undefined) {
-          const personaId = (project as { personaId?: string }).personaId;
-          if (personaId) {
-            const persona = await getPersona(personaId);
-            if (persona?.captionTemplate) effectiveStyle = persona.captionTemplate;
+          const kit = await brandKitForProject(id).catch(() => null);
+          if (kit) {
+            effectiveStyle = brandCaptionStyle(kit) as unknown as Record<string, unknown>;
+          } else {
+            const personaId = (project as { personaId?: string }).personaId;
+            if (personaId) {
+              const persona = await getPersona(personaId);
+              if (persona?.captionTemplate) effectiveStyle = persona.captionTemplate;
+            }
           }
         }
         const baseStyle = resolveCaptionStyle(effectiveStyle);

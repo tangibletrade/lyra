@@ -388,6 +388,68 @@ export type PersonaInput = Partial<Omit<Persona, "id" | "builtin" | "createdAt" 
   tonePrompt: string;
 };
 
+/* ------------------------------ brand kits (M1) --------------------------- */
+
+export interface BrandColors {
+  primary: string;
+  secondary: string;
+  accent: string;
+  background: string;
+  text: string;
+  extra: string[];
+}
+
+export interface BrandFonts {
+  heading: string;
+  body: string;
+}
+
+export interface BrandVoice {
+  tonePrompt: string;
+  doWords: string[];
+  dontWords: string[];
+  emojiPolicy: PersonaEmojiPolicy;
+}
+
+export interface BrandKit {
+  id: string;
+  ownerId: string;
+  name: string;
+  sourceUrl?: string;
+  logoUrl?: string;
+  logoMarkUrl?: string;
+  colors: BrandColors;
+  fonts: BrandFonts;
+  voice: BrandVoice;
+  hashtags: string[];
+  cta?: string;
+  tagline?: string;
+  autoExtractFailed?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type BrandKitInput = {
+  name: string;
+  sourceUrl?: string;
+  logoUrl?: string;
+  logoMarkUrl?: string;
+  colors?: Partial<BrandColors>;
+  fonts?: Partial<BrandFonts>;
+  voice?: Partial<BrandVoice>;
+  hashtags?: string[];
+  cta?: string;
+  tagline?: string;
+  autoExtractFailed?: boolean;
+};
+
+export interface BrandIngestResult {
+  draft: BrandKitInput;
+  logoAsset?: unknown;
+  autoExtractFailed: boolean;
+  notes: string[];
+}
+
 /* -------------------------------- SFX (17) -------------------------------- */
 
 export interface SfxEntry {
@@ -1034,6 +1096,43 @@ export const engine = {
     req<{ ok: boolean }>(`/api/personas/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+
+  /* ------------------------------ brand kits (M1) ------------------------ */
+
+  listBrandKits: () => req<{ brandKits: BrandKit[] }>("/api/brand-kits"),
+
+  getBrandKit: (id: string) =>
+    req<{ brandKit: BrandKit }>(`/api/brand-kits/${encodeURIComponent(id)}`),
+
+  ingestBrandKit: (url: string) =>
+    req<BrandIngestResult>("/api/brand-kits/ingest", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
+
+  createBrandKit: (body: BrandKitInput) =>
+    req<{ brandKit: BrandKit }>("/api/brand-kits", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  updateBrandKit: (id: string, body: Partial<BrandKitInput>) =>
+    req<{ brandKit: BrandKit }>(`/api/brand-kits/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
+  deleteBrandKit: (id: string) =>
+    req<{ ok: boolean }>(`/api/brand-kits/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  /** Attach (brandKitId) or detach (null) a brand kit on a project. */
+  attachBrandKit: (projectId: string, brandKitId: string | null) =>
+    req<{ ok: boolean; brandKitId: string | null; version: number }>(
+      `/api/projects/${encodeURIComponent(projectId)}/brand-kit`,
+      { method: "POST", body: JSON.stringify({ brandKitId }) },
+    ),
 
   /* ---------------------------------- SFX (17) --------------------------- */
 
