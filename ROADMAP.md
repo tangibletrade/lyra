@@ -56,6 +56,20 @@ with real tests/screenshots; commit + push per wave.
    + reference-image control; provenance + regenerate/variations/edit-prompt-rerun;
    NLE export (Premiere/DaVinci XML + EDL); generation-first media panel.
 
+## Parked — revisit after real-usage feedback (planned, not built)
+Full plan: `~/.claude/plans/https-app-usevyra-com-look-at-the-synchronous-dove.md`
+- **Doctrine-driven orchestrator agent** — replace per-message mode routing with
+  ONE orchestrator that follows an editable runtime playbook (`lyra/AGENT-DOCTRINE.md`):
+  brand is ambient (set once), research fires only when footage is missing, design
+  is the main loop — Moda's model. Orchestrator = Fable-5-style director; phases,
+  not separate LLM sub-agents. Keep the manual mode selector as an override.
+- **On-open / post-upload "analyze + brief"** — after auto-analysis, the agent
+  posts a short brief (what it found, brand set?, 2-3 suggested next actions as
+  clickable chips). Never auto-edits. `chat/brief.ts` + WS "analysis done" trigger.
+- Answer to "sequential vs concurrent": orchestrated with dependency order
+  (brand prereq → research-if-needed → design loop), agent decides ordering
+  dynamically — not a fixed pipeline, not independent parallel agents.
+
 ## Deferred to future paid/public version
 Billing, credits/metering, tiers, org/team sharing, resource quotas, email
 verification/reset. (Building the private friends version first; HOSTING-SPEC
