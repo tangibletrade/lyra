@@ -9,6 +9,8 @@ out/
 
 # data (SQLite db + media)
 data/
+# scratch data from scripts/cloud-dryrun.mjs
+.dryrun-data/
 
 # env
 .env

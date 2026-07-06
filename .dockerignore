@@ -1,0 +1,19 @@
+# Keep the build context small + never ship secrets/data/host build artifacts.
+node_modules
+**/node_modules
+.next
+**/.next
+dist
+**/dist
+out
+data
+.dryrun-data
+.env
+.env.*
+!.env.example
+*.log
+.git
+.gitignore
+Thumbs.db
+.DS_Store
+*.tsbuildinfo

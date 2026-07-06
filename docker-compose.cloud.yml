@@ -1,0 +1,70 @@
+# Lyra — CLOUD deploy (multi-user, HTTPS via Caddy in front).
+#
+# One `lyra` service (engine + built web in a single container). Ports are
+# published ONLY on 127.0.0.1 so nothing is exposed to the internet directly —
+# Caddy (the only public listener) reverse-proxies to them. This lets Lyra
+# coexist with Hermes/OpenClaw on the same VM: distinct loopback ports + a
+# distinct hostname, zero collisions.
+#
+# Bring up:   docker compose -f docker-compose.cloud.yml up -d --build
+# Secrets:    copy .env.example -> .env and fill it in (see DEPLOY.md).
+
+services:
+  lyra:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: lyra:cloud
+    container_name: lyra
+    restart: unless-stopped
+
+    # Secrets + tuning come from .env (never commit that file).
+    env_file:
+      - .env
+
+    environment:
+      - NODE_ENV=production
+      - LYRA_CLOUD=1
+      # Cookies must carry the Secure flag since the browser reaches us over
+      # HTTPS (Caddy terminates TLS). Without this, browsers drop the cookie.
+      - LYRA_COOKIE_SECURE=1
+      # data root inside the container -> the named volume below.
+      - LYRA_DATA_DIR=/app/data
+      # Give the engine's Node process a bounded heap. On an 8GB box this leaves
+      # headroom for the web process + ffmpeg/Chrome children. Raise to 3072 on
+      # a 12GB box if you host many concurrent users. (See DEPLOY.md tuning.)
+      - NODE_OPTIONS=--max-old-space-size=2048
+
+    # Publish on loopback ONLY. Change the host-side port (left of the colon) if
+    # Hermes/OpenClaw already use 3000/3333 — Caddy just needs to match.
+    ports:
+      - "127.0.0.1:3000:3000"   # web UI  (Caddy -> here for "/")
+      - "127.0.0.1:3333:3333"   # engine  (Caddy -> here for /api /ws /mcp /media)
+
+    volumes:
+      # Persists the sqlite db, all user media, rendered exports, AND the ~2.4GB
+      # model cache — so the one-time model download survives redeploys.
+      - lyra-data:/app/data
+
+    # Soft resource guardrails for an 8-12GB shared box. mem_limit is a hard cap
+    # (container is OOM-killed above it); leave ~2-3GB for the host + Hermes.
+    # Adjust to your VM. These are honored by `docker compose` (v2) directly.
+    mem_limit: 6g
+    memswap_limit: 6g
+    cpus: 3.0
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3333/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  lyra-data:
+    # A named volume. To instead pin the data (incl. the model cache) to a host
+    # directory you control for easy backup, replace the two lines above with:
+    #   lyra-data:
+    #     driver: local
+    #     driver_opts: { type: none, o: bind, device: /opt/lyra-data }
+    # (create /opt/lyra-data first). See DEPLOY.md "Backup".

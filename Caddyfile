@@ -1,0 +1,78 @@
+# Lyra — reverse proxy + automatic HTTPS (Let's Encrypt).
+#
+# ONE hostname, ONE origin. Caddy terminates TLS and splits traffic:
+#   /api  /ws  /mcp  /media  ->  engine (127.0.0.1:3333)
+#   everything else           ->  web    (127.0.0.1:3000)
+#
+# Because the browser only ever sees a single origin (https://lyra.example.com),
+# the session cookie is same-origin: SameSite=Lax + credentials just work, no
+# CORS preflight in the hot path. The web bundle was built with an EMPTY
+# NEXT_PUBLIC_ENGINE_URL, so it calls "/api/...", "/media/...", opens "wss://<this
+# host>/ws", and points MCP clients at "https://<this host>/mcp".
+#
+# Caddy's reverse_proxy sets X-Forwarded-Host / X-Forwarded-Proto automatically,
+# which the engine reads to build the correct public MCP URL (see auth.ts).
+#
+# ---------------------------------------------------------------------------
+# REPLACE lyra.example.com with YOUR hostname (the ONE manual step — you must
+# point a DNS A record at this VM's public IP first; see DEPLOY.md). Caddy then
+# provisions + renews the certificate on its own.
+# ---------------------------------------------------------------------------
+
+lyra.example.com {
+	# --- Engine routes (order matters: these are matched before the catch-all) ---
+
+	# WebSocket live-edit channel. Caddy proxies Upgrade/Connection headers
+	# transparently, so no special config is needed for the ws upgrade.
+	handle /ws* {
+		reverse_proxy 127.0.0.1:3333
+	}
+
+	# REST API (auth, projects, ops, exports, chat, trends, review, ...).
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3333
+	}
+
+	# MCP streamable-HTTP endpoint (per-user Bearer token). The engine builds the
+	# advertised mcpUrl from X-Forwarded-Host/Proto, which Caddy sets here.
+	handle /mcp* {
+		reverse_proxy 127.0.0.1:3333
+	}
+
+	# Static media + rendered exports (HTTP Range for video scrubbing). The
+	# engine enforces per-user ownership on these paths in cloud mode.
+	handle /media/* {
+		reverse_proxy 127.0.0.1:3333
+	}
+
+	# --- Everything else -> the Next.js web app ---
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	# Larger uploads (source footage) — raise if users upload big files.
+	request_body {
+		max_size 2GB
+	}
+
+	encode zstd gzip
+
+	log {
+		output file /var/log/caddy/lyra.log
+		format console
+	}
+}
+
+# ---------------------------------------------------------------------------
+# LOCAL / STAGING (no domain): browse over http on the VM itself. Uncomment to
+# serve on :8080 with no TLS (Caddy won't try to get a cert for an IP/:port).
+# For a real public HTTPS host without a domain, use a Cloudflare Tunnel
+# instead (see DEPLOY.md) and keep the block above.
+# ---------------------------------------------------------------------------
+# :8080 {
+# 	handle /ws*    { reverse_proxy 127.0.0.1:3333 }
+# 	handle /api/*  { reverse_proxy 127.0.0.1:3333 }
+# 	handle /mcp*   { reverse_proxy 127.0.0.1:3333 }
+# 	handle /media/* { reverse_proxy 127.0.0.1:3333 }
+# 	handle         { reverse_proxy 127.0.0.1:3000 }
+# }
