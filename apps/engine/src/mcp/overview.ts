@@ -213,6 +213,37 @@ add it with \`addMedia\`. Blend modes: set an item's \`blendMode\` (e.g. "screen
 
 ---
 
+## Generative timeline & provenance (Wave 19 / G1)
+
+A clip can be a **prompt** that generates its own media — and every generated
+clip **remembers how it was made** (its recipe), so you can re-roll it in place.
+
+- **Generate** media you can't find with \`generateMedia({prompt, kind?, provider?,
+  …})\`. It defaults to the FREE keyless \`pollinations\` image provider, so it
+  works with no setup. \`kind:"video"\` needs a BYOK Replicate model. Pass
+  \`addToTimeline:<seconds>\` to auto-place the result. This closes the farm loop:
+  when no clip fits, generate one.
+- Providers: \`listGenProviders\` shows them + which are configured. \`pollinations\`
+  (free image), \`openai-image\` (BYOK OpenAI key), \`replicate\` (BYOK token + model
+  slug — reaches image AND video models like Flux/Kling/Luma). BYOK providers
+  without a key return a clean \`NOT_CONFIGURED\`.
+- **First/last-frame + reference images**: pass \`firstFrameAssetId\`,
+  \`lastFrameAssetId\`, \`refImageAssetIds\` — used as image inputs where the model
+  supports them and always recorded on the recipe for provenance.
+- **The recipe** lives on the created asset as \`meta.generation\`
+  ({provider, model, prompt, seed, frame/ref asset ids, params}) — visible via
+  \`viewProjectAssets\`.
+- **Re-roll, non-destructively** (the source asset is always kept):
+  \`regenerateAsset({assetId, fixSeed?, overrides?})\` re-runs the recipe with a
+  fresh seed (or a fixed one), optionally overriding the prompt/model/params
+  (edit-prompt-&-rerun). \`generateVariations({assetId, n})\` spins N re-rolls to
+  pick from.
+- Jobs are async: each returns a \`jobId\`; poll \`getGenJob({jobId})\` and the
+  finished asset arrives on the \`asset:update\` WS channel (progress on
+  \`gen:progress\`).
+
+---
+
 ## Speech & understanding (Wave 3)
 
 Uploaded video/audio is analyzed locally (Whisper transcription, ffmpeg scene

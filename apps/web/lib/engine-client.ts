@@ -55,7 +55,65 @@ export interface EngineAsset {
     noiseFloorDbBefore?: number;
     noiseFloorDbAfter?: number;
   };
+  /** G1 (Wave 19): generation recipe — present on generated assets. */
+  generation?: GenerationRecipe;
   createdAt?: string | number;
+}
+
+/* -------------------------------- gen (G1) -------------------------------- */
+
+export type GenKind = "image" | "video";
+
+/** The recipe stamped on a generated asset: "how this clip was made". */
+export interface GenerationRecipe {
+  provider: string;
+  model?: string;
+  prompt: string;
+  negativePrompt?: string;
+  seed?: number;
+  firstFrameAssetId?: string;
+  lastFrameAssetId?: string;
+  refImageAssetIds?: string[];
+  params?: Record<string, unknown>;
+  kind: GenKind;
+  createdAt: number;
+}
+
+export type GenJobStatus = "queued" | "running" | "done" | "error";
+
+export interface GenJob {
+  id: string;
+  projectId: string;
+  status: GenJobStatus;
+  recipe: GenerationRecipe;
+  resultAssetId: string | null;
+  addToTimeline: number | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GenProviderInfo {
+  id: string;
+  label: string;
+  kinds: GenKind[];
+  requiresKey: boolean;
+  note: string;
+  configured: boolean;
+}
+
+export interface GenerateBody {
+  kind?: GenKind;
+  prompt: string;
+  provider?: string;
+  model?: string;
+  seed?: number;
+  negativePrompt?: string;
+  firstFrameAssetId?: string;
+  lastFrameAssetId?: string;
+  refImageAssetIds?: string[];
+  params?: Record<string, unknown>;
+  addToTimeline?: number | null;
 }
 
 /** A footage-search result (semantic or substring). */
@@ -1017,6 +1075,16 @@ export const engine = {
       String(Math.max(0, tSeconds)),
     )}`,
 
+  /**
+   * G2 — absolute download URLs for the NLE interchange exports. These are
+   * plain GET file downloads (attachment) served with the correct content-type;
+   * the Export dialog points an <a download> at them.
+   */
+  nleFcpxmlUrl: (id: string) =>
+    `${ENGINE_URL}/api/projects/${encodeURIComponent(id)}/export/fcpxml`,
+  nleEdlUrl: (id: string) =>
+    `${ENGINE_URL}/api/projects/${encodeURIComponent(id)}/export/edl`,
+
   /** ffmpeg full-res frame grab → new image asset. */
   extractFrame: (id: string, assetId: string, tSeconds: number) =>
     req<{ asset: EngineAsset }>(
@@ -1245,6 +1313,55 @@ export const engine = {
     req<{ clip: FarmClip }>(
       `/api/farm/clips/${encodeURIComponent(id)}/regenerate`,
       { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  /* --------------------------- generative timeline (G1) ------------------ */
+
+  /** List generative providers + which are configured (pollinations is free). */
+  genProviders: () =>
+    req<{ providers: GenProviderInfo[] }>("/api/gen/providers"),
+
+  /** Generate media from a prompt into the project → a gen job. */
+  generate: (projectId: string, body: GenerateBody) =>
+    req<{ job: GenJob }>(
+      `/api/projects/${encodeURIComponent(projectId)}/generate`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  /** Regenerate a generated asset (new seed unless fixed; original kept). */
+  regenerateAsset: (
+    projectId: string,
+    body: { assetId: string; fixSeed?: boolean; overrides?: Partial<GenerateBody> },
+  ) =>
+    req<{ job: GenJob }>(
+      `/api/projects/${encodeURIComponent(projectId)}/regenerate`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  /** Spin N variations of a generated asset's recipe → N gen jobs. */
+  generateVariations: (projectId: string, assetId: string, n = 3) =>
+    req<{ jobs: GenJob[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/variations`,
+      { method: "POST", body: JSON.stringify({ assetId, n }) },
+    ),
+
+  /** Poll a generation job. */
+  getGenJob: (jobId: string) =>
+    req<{ job: GenJob }>(`/api/gen-jobs/${encodeURIComponent(jobId)}`),
+
+  /** Gen provider settings (Replicate token BYOK). */
+  getGenSettings: () =>
+    req<{
+      cloud: boolean;
+      hasReplicateToken: boolean;
+      replicateTokenMasked?: string;
+      hasOpenaiKey: boolean;
+    }>("/api/settings/gen"),
+
+  saveGenSettings: (body: { replicateToken?: string }) =>
+    req<{ ok: boolean; hasReplicateToken: boolean; replicateTokenMasked?: string }>(
+      "/api/settings/gen",
+      { method: "POST", body: JSON.stringify(body) },
     ),
 
   /* -------------------------------- auth (H1/H2/H3) ---------------------- */

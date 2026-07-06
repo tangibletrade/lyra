@@ -52,6 +52,20 @@ export interface AssetJson {
     sourceUrl?: string;
     author?: string;
   };
+  /** G1 (Wave 19): generation recipe ("how this clip was made"). */
+  generation?: {
+    provider: string;
+    model?: string;
+    prompt: string;
+    negativePrompt?: string;
+    seed?: number;
+    firstFrameAssetId?: string;
+    lastFrameAssetId?: string;
+    refImageAssetIds?: string[];
+    params?: Record<string, unknown>;
+    kind: "image" | "video";
+    createdAt: number;
+  };
   error?: string;
   createdAt: number;
 }
@@ -93,6 +107,7 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     audioFixedUrl: a.audioFixedUrl,
     audioFixStats: a.audioFixStats,
     stock: a.stock,
+    generation: a.generation,
     error: a.error,
     createdAt: a.createdAt,
   };

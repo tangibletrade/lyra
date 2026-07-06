@@ -67,6 +67,15 @@ export interface UserSettingsBlob {
     intervalDays?: number;
     lastRun?: number;
   };
+  /**
+   * G1 (Wave 19) — generative-provider BYOK keys, encrypted at rest. The
+   * OpenAI-image provider reuses the chat OpenAI key; only Replicate needs its
+   * own token here.
+   */
+  gen?: {
+    /** AES-256-GCM ciphertext of the Replicate API token. */
+    replicateTokenEnc?: string;
+  };
 }
 
 function parseBlob(raw: string | null | undefined): UserSettingsBlob {
@@ -106,11 +115,13 @@ export async function patchUserSettingsBlob(
     chat: { ...current.chat, ...patch.chat },
     stock: { ...current.stock, ...patch.stock },
     scout: { ...current.scout, ...patch.scout },
+    gen: { ...current.gen, ...patch.gen },
   };
   // Drop empty sub-objects for cleanliness.
   if (next.chat && Object.keys(next.chat).length === 0) delete next.chat;
   if (next.stock && Object.keys(next.stock).length === 0) delete next.stock;
   if (next.scout && Object.keys(next.scout).length === 0) delete next.scout;
+  if (next.gen && Object.keys(next.gen).length === 0) delete next.gen;
   await writeUserSettingsBlob(next);
   return next;
 }
@@ -193,4 +204,53 @@ export async function setUserStockKeys(patch: {
     else stock.freesoundKeyEnc = encryptSecret(patch.freesoundKey.trim());
   }
   await patchUserSettingsBlob({ stock });
+}
+
+/* ------------------------------- gen keys (G1) ---------------------------- */
+
+/**
+ * Resolve the current user's generative-provider keys/tokens (G1).
+ *   - `openai`: reuses the chat OpenAI key (per-user in cloud, env in local).
+ *   - `replicate`: per-user encrypted token (env fallback only if shared AI).
+ *
+ * In LOCAL mode both come from env / the global chat settings (layered by the
+ * caller for openai). Missing → undefined → provider throws NOT_CONFIGURED.
+ */
+export async function resolveUserGenKeys(): Promise<{
+  openai?: string;
+  replicate?: string;
+}> {
+  if (!isCloud()) {
+    return {
+      openai: process.env.OPENAI_API_KEY || undefined,
+      replicate: process.env.REPLICATE_API_TOKEN || undefined,
+    };
+  }
+  const blob = await getUserSettingsBlob();
+  const shared = sharedAiEnabled();
+  const openai =
+    blob.chat?.openaiApiKey ||
+    (shared ? process.env.OPENAI_API_KEY : undefined) ||
+    undefined;
+  const replicate =
+    (blob.gen?.replicateTokenEnc && decryptSecret(blob.gen.replicateTokenEnc)) ||
+    (shared ? process.env.REPLICATE_API_TOKEN : undefined) ||
+    undefined;
+  return { openai: openai || undefined, replicate: replicate || undefined };
+}
+
+/**
+ * Store (or clear) the current user's Replicate token, encrypted at rest.
+ * Empty string clears; `undefined` leaves untouched. Cloud-only (local uses env).
+ */
+export async function setUserGenKeys(patch: {
+  replicateToken?: string;
+}): Promise<void> {
+  const current = await getUserSettingsBlob();
+  const gen = { ...current.gen };
+  if (patch.replicateToken !== undefined) {
+    if (patch.replicateToken.trim() === "") delete gen.replicateTokenEnc;
+    else gen.replicateTokenEnc = encryptSecret(patch.replicateToken.trim());
+  }
+  await patchUserSettingsBlob({ gen });
 }

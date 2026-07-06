@@ -17,6 +17,7 @@ import {
   Download,
   ExternalLink,
   Play,
+  Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -37,6 +38,7 @@ import { useEditorStore } from "@/state/editor-store";
 import { Button } from "@/components/ui/button";
 import { Timecode } from "@/components/ui/timecode";
 import { useContextMenu, type MenuItem } from "@/components/ui/context-menu";
+import { GenerateTab } from "./GenerateTab";
 
 export function AssetPanel() {
   const projectId = useEditorStore((s) => s.projectId);
@@ -53,7 +55,9 @@ export function AssetPanel() {
     [allAssets],
   );
 
-  const [tab, setTab] = React.useState<"footage" | "stock" | "sfx">("footage");
+  const [tab, setTab] = React.useState<"footage" | "generate" | "stock" | "sfx">(
+    "footage",
+  );
   const [dragOver, setDragOver] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -256,6 +260,9 @@ export function AssetPanel() {
           <TabButton active={tab === "footage"} onClick={() => setTab("footage")}>
             Footage
           </TabButton>
+          <TabButton active={tab === "generate"} onClick={() => setTab("generate")}>
+            <Wand2 className="h-3 w-3" /> Generate
+          </TabButton>
           <TabButton active={tab === "stock"} onClick={() => setTab("stock")}>
             <Sparkles className="h-3 w-3" /> Stock
           </TabButton>
@@ -272,6 +279,17 @@ export function AssetPanel() {
 
       {tab === "sfx" ? (
         <SfxTab projectId={projectId} playhead={playhead} />
+      ) : tab === "generate" ? (
+        <GenerateTab
+          projectId={projectId}
+          assets={allAssets}
+          playhead={playhead}
+          onAssetReady={(a) => {
+            const map = new Map(allAssets.map((x) => [x.id, x]));
+            map.set(a.id, a);
+            setAssets([...map.values()]);
+          }}
+        />
       ) : tab === "stock" ? (
         <StockTab projectId={projectId} onImported={(a) => {
           const map = new Map(allAssets.map((x) => [x.id, x]));
@@ -497,12 +515,20 @@ function AssetCard({
       onContextMenu={onMenu}
       title={processing ? "Processing…" : "Click to add at playhead"}
     >
-      <div className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-control bg-bg-1">
+      <div className="relative flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-control bg-bg-1">
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={thumb} alt="" className="h-full w-full object-cover" />
         ) : (
           <KindIcon kind={asset.kind} />
+        )}
+        {asset.generation && (
+          <span
+            className="absolute right-0.5 top-0.5 rounded-full bg-accent/90 px-1 text-[9px] font-bold leading-tight text-white"
+            title={`Generated · ${asset.generation.provider}`}
+          >
+            ✦
+          </span>
         )}
       </div>
       <div className="min-w-0 flex-1">

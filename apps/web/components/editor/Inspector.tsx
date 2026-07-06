@@ -30,7 +30,8 @@ import {
   MousePointerSquareDashed,
 } from "lucide-react";
 import { toast } from "sonner";
-import { engine } from "@/lib/engine-client";
+import { engine, type EngineAsset } from "@/lib/engine-client";
+import { absoluteUrl } from "@/lib/config";
 import { speakerColor, speakerDisplayName } from "@/lib/speakers";
 import { useEditorStore } from "@/state/editor-store";
 import { useDebouncedOp } from "./useDebouncedOp";
@@ -234,6 +235,8 @@ export function Inspector({ width = 288 }: { width?: number }) {
           <Timecode seconds={item.end} fps={project.fps} />
         </span>
       </div>
+
+      <RecipeSection item={item} />
 
       {hasTransform && transform && (
         <Section title="Transform">
@@ -611,6 +614,243 @@ function ImageSection({ item }: { item: Item & { type: "image" } }) {
         Creates a new transparent PNG asset — the original stays untouched.
       </p>
     </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Recipe (G1 / Wave 19) — "every clip remembers how it was made"              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The provenance panel on any GENERATED clip: shows the recipe (prompt, model,
+ * seed, frame/ref thumbs) and the three re-rolls — Regenerate (new seed),
+ * Variations (spin N), and Edit prompt & rerun. All non-destructive: each
+ * yields a NEW asset; the current clip is never touched.
+ */
+function RecipeSection({ item }: { item: Item }) {
+  const projectId = useEditorStore((s) => s.projectId);
+  const assets = useEditorStore((s) => s.assets);
+  const setAssets = useEditorStore((s) => s.setAssets);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [editing, setEditing] = React.useState(false);
+  const [draftPrompt, setDraftPrompt] = React.useState("");
+  const [inflight, setInflight] = React.useState(0);
+
+  const assetId = (item as { assetId?: string }).assetId;
+  const asset = assetId ? assets.find((a) => a.id === assetId) : undefined;
+  const recipe = asset?.generation;
+
+  React.useEffect(() => {
+    if (recipe) setDraftPrompt(recipe.prompt);
+  }, [recipe?.prompt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!asset || !recipe) return null;
+
+  const assetById = new Map(assets.map((a) => [a.id, a]));
+
+  /** Poll a job, then merge the resulting asset into the store. */
+  const trackJob = (jobId: string) => {
+    setInflight((n) => n + 1);
+    let tries = 0;
+    const tick = async () => {
+      try {
+        const { job } = await engine.getGenJob(jobId);
+        if (job.status === "done" || job.status === "error") {
+          setInflight((n) => Math.max(0, n - 1));
+          if (job.status === "done" && job.resultAssetId && projectId) {
+            const list = await engine.getAssets(projectId);
+            const map = new Map(assets.map((a) => [a.id, a]));
+            for (const a of list) map.set(a.id, a);
+            setAssets([...map.values()]);
+            toast.success("New variant ready in your assets ✦");
+          } else if (job.status === "error") {
+            toast.error(job.error ?? "Generation failed");
+          }
+          return;
+        }
+      } catch {
+        /* keep polling */
+      }
+      if (tries++ < 120) setTimeout(tick, 1000);
+      else setInflight((n) => Math.max(0, n - 1));
+    };
+    setTimeout(tick, 800);
+  };
+
+  const regenerate = async (overrides?: { prompt?: string }) => {
+    if (!projectId) return;
+    setBusy("regen");
+    try {
+      const { job } = await engine.regenerateAsset(projectId, {
+        assetId: asset.id,
+        overrides,
+      });
+      trackJob(job.id);
+      toast.message(`Regenerating (seed ${job.recipe.seed})…`);
+      setEditing(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Regenerate failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const variations = async () => {
+    if (!projectId) return;
+    setBusy("vary");
+    try {
+      const { jobs } = await engine.generateVariations(projectId, asset.id, 3);
+      jobs.forEach((j) => trackJob(j.id));
+      toast.message(`Spinning ${jobs.length} variations…`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Variations failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Section title="Recipe ✦">
+      <p className="text-[11px] text-ink-2">
+        This clip was generated. Every re-roll makes a NEW asset — the original
+        is kept.
+      </p>
+
+      {/* Prompt (view / edit) */}
+      {editing ? (
+        <textarea
+          value={draftPrompt}
+          onChange={(e) => setDraftPrompt(e.target.value)}
+          rows={3}
+          className="w-full resize-none rounded-control border border-line-1 bg-bg-1 p-2 text-xs text-ink-0 outline-none focus:border-accent"
+        />
+      ) : (
+        <div className="rounded-control border border-line-0 bg-bg-1 p-2 text-xs text-ink-1">
+          “{recipe.prompt}”
+        </div>
+      )}
+
+      {/* Meta chips */}
+      <div className="flex flex-wrap gap-1 text-[10px] text-ink-2">
+        <Chip>{recipe.provider}</Chip>
+        {recipe.model && <Chip>{recipe.model}</Chip>}
+        {recipe.seed != null && <Chip>seed {recipe.seed}</Chip>}
+        <Chip>{recipe.kind}</Chip>
+      </div>
+
+      {/* Frame + ref thumbnails */}
+      <RecipeThumbs recipe={recipe} assetById={assetById} />
+
+      {/* Actions */}
+      {editing ? (
+        <div className="flex gap-1.5">
+          <button
+            onClick={() => void regenerate({ prompt: draftPrompt.trim() })}
+            disabled={busy != null || !draftPrompt.trim()}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-control bg-accent py-1.5 text-xs font-medium text-white disabled:opacity-50"
+          >
+            {busy === "regen" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+            Rerun
+          </button>
+          <button
+            onClick={() => {
+              setEditing(false);
+              setDraftPrompt(recipe.prompt);
+            }}
+            className="rounded-control border border-line-1 px-2 text-xs text-ink-1 hover:border-line-2"
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex gap-1.5">
+            <RecipeBtn onClick={() => void regenerate()} disabled={busy != null} busy={busy === "regen"} icon={<Wand2 className="h-3.5 w-3.5" />}>
+              Regenerate
+            </RecipeBtn>
+            <RecipeBtn onClick={() => void variations()} disabled={busy != null} busy={busy === "vary"} icon={<Sparkles className="h-3.5 w-3.5" />}>
+              Variations
+            </RecipeBtn>
+          </div>
+          <RecipeBtn onClick={() => setEditing(true)} disabled={busy != null} icon={<TypeIcon className="h-3.5 w-3.5" />}>
+            Edit prompt &amp; rerun
+          </RecipeBtn>
+        </div>
+      )}
+
+      {inflight > 0 && (
+        <p className="flex items-center gap-1.5 text-[11px] text-ink-2">
+          <Loader2 className="h-3 w-3 animate-spin" /> {inflight} generation
+          {inflight > 1 ? "s" : ""} in progress — new assets will appear in the panel.
+        </p>
+      )}
+    </Section>
+  );
+}
+
+function Chip({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="rounded-full bg-bg-3 px-1.5 py-0.5 font-mono text-ink-1">
+      {children}
+    </span>
+  );
+}
+
+function RecipeBtn({
+  onClick,
+  disabled,
+  busy,
+  icon,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  busy?: boolean;
+  icon: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className="flex flex-1 items-center justify-center gap-1.5 rounded-control border border-line-1 py-1.5 text-xs text-ink-0 hover:border-accent disabled:opacity-50"
+    >
+      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : icon}
+      {children}
+    </button>
+  );
+}
+
+function RecipeThumbs({
+  recipe,
+  assetById,
+}: {
+  recipe: NonNullable<EngineAsset["generation"]>;
+  assetById: Map<string, EngineAsset>;
+}) {
+  const rows: Array<{ label: string; id: string }> = [];
+  if (recipe.firstFrameAssetId) rows.push({ label: "First", id: recipe.firstFrameAssetId });
+  if (recipe.lastFrameAssetId) rows.push({ label: "Last", id: recipe.lastFrameAssetId });
+  for (const id of recipe.refImageAssetIds ?? []) rows.push({ label: "Ref", id });
+  if (rows.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {rows.map((r, i) => {
+        const a = assetById.get(r.id);
+        const thumb = absoluteUrl(a?.thumbUrl ?? a?.originalUrl);
+        return (
+          <div key={`${r.id}_${i}`} className="flex flex-col items-center gap-0.5" title={`${r.label}: ${a?.filename ?? r.id}`}>
+            <div className="h-9 w-12 overflow-hidden rounded-control border border-line-1 bg-bg-1">
+              {thumb ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={thumb} alt="" className="h-full w-full object-cover" />
+              ) : null}
+            </div>
+            <span className="text-[9px] text-ink-2">{r.label}</span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

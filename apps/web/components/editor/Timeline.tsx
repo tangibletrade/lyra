@@ -1668,6 +1668,15 @@ function ClipView({
           <Captions className="h-3 w-3 shrink-0" aria-label="Captions" />
         )}
         {locked && <Lock className="h-3 w-3 shrink-0 text-ink-2" aria-label="Locked" />}
+        {asset?.generation && (
+          <span
+            className="shrink-0 text-[11px] leading-none text-white"
+            title={`Generated ✦ ${asset.generation.provider}: "${asset.generation.prompt}"`}
+            aria-label="Generated clip"
+          >
+            ✦
+          </span>
+        )}
         <span className="truncate">{clipLabel(item)}</span>
       </div>
 

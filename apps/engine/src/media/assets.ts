@@ -66,6 +66,14 @@ export async function ingestAssetBytes(
   filename: string,
   buf: Buffer,
   mime = "",
+  /**
+   * Optional initial meta merged onto the inserted row (G1). Seeding fields at
+   * INSERT time — rather than patching after — is race-safe against the async
+   * processing pipeline, which reads the row up front and rewrites it on
+   * completion (a post-ingest patch would be clobbered). Use this for the
+   * generation recipe + provenance tags.
+   */
+  initialMeta?: Partial<AssetMeta>,
 ): Promise<AssetMeta> {
   const kind = detectKind(filename, mime);
   if (!kind) {
@@ -80,6 +88,7 @@ export async function ingestAssetBytes(
   await writeFile(originalPath, buf);
 
   const asset: AssetMeta = {
+    ...(initialMeta ?? {}),
     id: assetId,
     projectId,
     kind,

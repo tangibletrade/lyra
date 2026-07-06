@@ -545,6 +545,43 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-brand.ts not present — fine.
   }
+
+  // G2 (Agent G2): NLE export tool (exportNLE → FCPXML / CMX3600 EDL). Same flat
+  // register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-nle.js")) as {
+      registerNleTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerNleTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerNleTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-nle.ts not present — fine.
+  }
+
+  // Wave 19 (G1): generative-timeline tools (generateMedia, regenerateAsset,
+  // generateVariations, listGenProviders, getGenJob). Same flat register
+  // signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-gen.js")) as {
+      registerGenTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerGenTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerGenTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-gen.ts not present — fine.
+  }
 }
 
 /**

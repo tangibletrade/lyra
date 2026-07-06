@@ -126,6 +126,24 @@ export interface AssetMeta {
     sourceUrl?: string;
     author?: string;
   };
+  /**
+   * G1 (Wave 19): the generation RECIPE — present on any asset produced by a
+   * generative provider. "Every clip remembers how it was made": enough to
+   * regenerate (new seed), spin variations, or edit-the-prompt-and-rerun.
+   */
+  generation?: {
+    provider: string;
+    model?: string;
+    prompt: string;
+    negativePrompt?: string;
+    seed?: number;
+    firstFrameAssetId?: string;
+    lastFrameAssetId?: string;
+    refImageAssetIds?: string[];
+    params?: Record<string, unknown>;
+    kind: "image" | "video";
+    createdAt: number;
+  };
   error?: string;
   createdAt: number;
 }

@@ -7,6 +7,7 @@ import {
   enqueueExportMatrix,
   type ExportAspect,
 } from "../render/index.js";
+import { exportProjectFcpxml, exportProjectEdl } from "../nle/index.js";
 
 const VALID_ASPECTS: ExportAspect[] = ["16:9", "9:16", "1:1"];
 
@@ -86,6 +87,47 @@ exportsRoute.post("/projects/:id/export-matrix", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: { code: "EXPORT_MATRIX_FAILED", message } }, 500);
   }
+});
+
+/**
+ * G2 — NLE interchange exports. Owner-scoped (the underlying `getProject` reads
+ * the current request's user via ALS, so another user's project → null → 404).
+ * Returns a downloadable file with the correct content-type + attachment name.
+ *   GET /api/projects/:id/export/fcpxml -> application/xml  <name>.fcpxml
+ *   GET /api/projects/:id/export/edl    -> text/plain       <name>.edl
+ */
+exportsRoute.get("/projects/:id/export/fcpxml", async (c) => {
+  const id = c.req.param("id");
+  const out = await exportProjectFcpxml(id);
+  if (!out) {
+    return c.json({ error: { code: "NOT_FOUND", message: "project not found" } }, 404);
+  }
+  const filename = `${out.baseName}.fcpxml`;
+  return new Response(out.result.xml, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/xml; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Cache-Control": "no-store",
+    },
+  });
+});
+
+exportsRoute.get("/projects/:id/export/edl", async (c) => {
+  const id = c.req.param("id");
+  const out = await exportProjectEdl(id);
+  if (!out) {
+    return c.json({ error: { code: "NOT_FOUND", message: "project not found" } }, 404);
+  }
+  const filename = `${out.baseName}.edl`;
+  return new Response(out.result.edl, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Cache-Control": "no-store",
+    },
+  });
 });
 
 exportsRoute.get("/exports/:jobId", async (c) => {

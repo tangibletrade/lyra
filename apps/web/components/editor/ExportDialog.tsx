@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Loader2, CheckCircle2, XCircle, Download, RectangleHorizontal, RectangleVertical, Square } from "lucide-react";
+import { Loader2, CheckCircle2, XCircle, Download, RectangleHorizontal, RectangleVertical, Square, FileCode2, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { engine, EngineError, type ExportAspect, type ExportMatrixJob } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
@@ -184,6 +184,55 @@ export function ExportDialog({
             <Download className="h-4 w-4" /> Export {selected.size} format
             {selected.size === 1 ? "" : "s"}
           </Button>
+
+          {/* G2 — NLE interchange exports (finish in Premiere / DaVinci). */}
+          <div className="space-y-2 border-t border-line-0 pt-4">
+            <p className="text-xs font-medium text-ink-1">
+              Finish in another app
+            </p>
+            <p className="text-[11px] text-ink-2">
+              Export the timeline as an edit list your NLE can open — clips,
+              positions and cuts, ready to conform. Media links to your original
+              files.
+            </p>
+            <div className="flex flex-col gap-2">
+              <a
+                href={projectId ? engine.nleFcpxmlUrl(projectId) : undefined}
+                download
+                aria-disabled={!projectId}
+                className="flex items-center gap-3 rounded-card border border-line-1 px-3 py-2 text-left transition-colors hover:border-accent"
+              >
+                <FileCode2 className="h-4 w-4 text-ink-1" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-ink-0">
+                    FCPXML (Premiere/DaVinci)
+                  </span>
+                  <span className="block text-[11px] text-ink-2">
+                    Final Cut Pro XML 1.9 · imports into Premiere Pro & DaVinci
+                    Resolve
+                  </span>
+                </span>
+                <Download className="h-3.5 w-3.5 text-ink-2" />
+              </a>
+              <a
+                href={projectId ? engine.nleEdlUrl(projectId) : undefined}
+                download
+                aria-disabled={!projectId}
+                className="flex items-center gap-3 rounded-card border border-line-1 px-3 py-2 text-left transition-colors hover:border-accent"
+              >
+                <FileText className="h-4 w-4 text-ink-1" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-ink-0">
+                    EDL
+                  </span>
+                  <span className="block text-[11px] text-ink-2">
+                    CMX3600 edit decision list · universal single-track cuts
+                  </span>
+                </span>
+                <Download className="h-3.5 w-3.5 text-ink-2" />
+              </a>
+            </div>
+          </div>
         </div>
       )}
 
