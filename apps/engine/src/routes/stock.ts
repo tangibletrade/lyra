@@ -11,6 +11,12 @@ import {
   type StockProvider,
   type StockMediaType,
 } from "../media/stock.js";
+import { isCloud } from "../auth/context.js";
+import {
+  getUserSettingsBlob,
+  setUserStockKeys,
+  resolveUserStockKeys,
+} from "../auth/user-settings.js";
 
 /**
  * Wave 15-P2 Stock media routes, mounted at /api.
@@ -32,8 +38,22 @@ function maskKey(key?: string): string | undefined {
 }
 
 stockRoute.get("/settings/stock", async (c) => {
-  const s = await getStockSettings();
   const status = await stockStatus();
+  if (isCloud()) {
+    // Per-user, encrypted keys. Decrypt only to MASK — never return raw.
+    const keys = await resolveUserStockKeys();
+    const blob = await getUserSettingsBlob();
+    return c.json({
+      cloud: true,
+      hasPexelsKey: Boolean(blob.stock?.pexelsKeyEnc),
+      pexelsKeyMasked: maskKey(keys.pexels),
+      hasFreesoundKey: Boolean(blob.stock?.freesoundKeyEnc),
+      freesoundKeyMasked: maskKey(keys.freesound),
+      pexels: status.pexels,
+      freesound: status.freesound,
+    });
+  }
+  const s = await getStockSettings();
   return c.json({
     hasPexelsKey: Boolean(s.pexelsKey),
     pexelsKeyMasked: maskKey(s.pexelsKey),
@@ -53,6 +73,20 @@ stockRoute.post("/settings/stock", async (c) => {
     body = (await c.req.json()) ?? {};
   } catch {
     return c.json({ error: { code: "INVALID_ARGS", message: "Body must be JSON" } }, 400);
+  }
+  if (isCloud()) {
+    await setUserStockKeys(body);
+    const keys = await resolveUserStockKeys();
+    const status = await stockStatus();
+    return c.json({
+      ok: true,
+      hasPexelsKey: Boolean(keys.pexels),
+      pexelsKeyMasked: maskKey(keys.pexels),
+      hasFreesoundKey: Boolean(keys.freesound),
+      freesoundKeyMasked: maskKey(keys.freesound),
+      pexels: status.pexels,
+      freesound: status.freesound,
+    });
   }
   const next = await updateStockSettings(body);
   const status = await stockStatus();

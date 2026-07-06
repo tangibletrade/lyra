@@ -1,4 +1,5 @@
 import { getProject, listAssets } from "../db/repo.js";
+import { currentUserId, runWithUser } from "../auth/context.js";
 import { applyOps, type OpSpec } from "../services/apply-ops.js";
 import { broadcastAll } from "../ws.js";
 import { getPersona, type Persona } from "../personas/store.js";
@@ -52,10 +53,17 @@ export async function startRun(input: {
     personas: input.personas,
     params: { clipsPerPersona: input.clipsPerPersona, variation: input.variation },
   });
+  // H2: capture the enqueuing user so the background pipeline (which runs
+  // OUTSIDE the request's ALS scope) resolves the OWNER's Anthropic key when
+  // mining, and its owner-scoped repo reads/writes see the right user. In local
+  // mode this is "local" — a transparent no-op.
+  const ownerId = currentUserId();
   // Fire-and-forget; errors are captured onto the run row.
-  void driveRun(run.id).catch(async (err) => {
+  void runWithUser(ownerId, () => driveRun(run.id)).catch(async (err) => {
     const message = err instanceof Error ? err.message : String(err);
-    await updateRun(run.id, { status: "error", error: message, note: message });
+    await runWithUser(ownerId, () =>
+      updateRun(run.id, { status: "error", error: message, note: message }),
+    );
     emit({ runId: run.id, status: "error", note: message, error: message });
   });
   return run;

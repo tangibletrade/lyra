@@ -100,6 +100,24 @@ function dataKey(): Buffer {
 }
 
 /**
+ * Fail fast at boot (H2): in CLOUD mode a real `DATA_KEY` is REQUIRED — every
+ * per-user secret (Anthropic + stock keys) is encrypted at rest with it, and
+ * the dev fallback would silently make those secrets portable/forgeable across
+ * deploys. Throws a clear error when `LYRA_CLOUD=1` and `DATA_KEY` is unset.
+ * A no-op in local mode (the dev fallback is fine for a single-user box).
+ */
+export function assertDataKeyForCloud(): void {
+  if (process.env.LYRA_CLOUD !== "1") return;
+  const raw = process.env.DATA_KEY;
+  if (!raw || raw.trim() === "") {
+    throw new Error(
+      "DATA_KEY is required when LYRA_CLOUD=1: per-user secrets are encrypted at rest with it. " +
+        "Set a strong random DATA_KEY (e.g. `openssl rand -hex 32`) in the environment and restart.",
+    );
+  }
+}
+
+/**
  * AES-256-GCM encrypt a UTF-8 string → `<ivHex>:<tagHex>:<cipherHex>`. Used for
  * at-rest per-user secrets (e.g. the Anthropic key in H2).
  */

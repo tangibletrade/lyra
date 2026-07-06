@@ -8,6 +8,7 @@ import {
   revokeSession,
   getUserById,
   setUserAnthropicKeyEnc,
+  rotateMcpToken,
   createInvite,
   toPublicUser,
   AuthError,
@@ -18,7 +19,7 @@ import {
   readSessionToken,
   userIdOf,
 } from "../auth/middleware.js";
-import { encryptSecret } from "../auth/crypto.js";
+import { encryptSecret, decryptSecret } from "../auth/crypto.js";
 import { isCloud } from "../auth/context.js";
 
 /**
@@ -199,6 +200,18 @@ authRoute.get("/me", async (c) => {
 
 /* ------------------------------- mcp token -------------------------------- */
 
+/**
+ * Build the personal MCP connection string a user pastes into their client.
+ * In cloud the host comes from the request; the token is sent as a Bearer.
+ */
+function mcpUrlFor(c: Context): string {
+  const url = new URL(c.req.url);
+  // Prefer a proxy-provided host (Caddy terminates TLS in front of the engine).
+  const host = c.req.header("x-forwarded-host") || url.host;
+  const proto = c.req.header("x-forwarded-proto") || url.protocol.replace(":", "");
+  return `${proto}://${host}/mcp`;
+}
+
 authRoute.get("/mcp-token", async (c) => {
   const userId = userIdOf(c);
   if (!isCloud()) {
@@ -208,10 +221,72 @@ authRoute.get("/mcp-token", async (c) => {
   if (!user) {
     return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in required." } }, 401);
   }
-  return c.json({ cloud: true, token: user.mcpToken });
+  const mcpUrl = mcpUrlFor(c);
+  return c.json({
+    cloud: true,
+    token: user.mcpToken,
+    mcpUrl,
+    // A ready-to-paste hint for MCP clients.
+    connection: { url: mcpUrl, authorization: `Bearer ${user.mcpToken}` },
+  });
+});
+
+/**
+ * Rotate the caller's MCP token. The old token immediately stops resolving on
+ * /mcp; the new token is returned. Cloud-only.
+ */
+authRoute.post("/mcp-token/rotate", async (c) => {
+  const userId = userIdOf(c);
+  if (!isCloud()) {
+    return c.json(
+      { error: { code: "CLOUD_DISABLED", message: "MCP tokens apply in cloud mode." } },
+      400,
+    );
+  }
+  const user = await getUserById(userId);
+  if (!user) {
+    return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in required." } }, 401);
+  }
+  const token = await rotateMcpToken(userId);
+  const mcpUrl = mcpUrlFor(c);
+  return c.json({
+    ok: true,
+    cloud: true,
+    token,
+    mcpUrl,
+    connection: { url: mcpUrl, authorization: `Bearer ${token}` },
+  });
 });
 
 /* ----------------------------- anthropic key ------------------------------ */
+
+function maskSecret(key?: string | null): string | undefined {
+  if (!key) return undefined;
+  if (key.length <= 8) return "••••";
+  return `${key.slice(0, 4)}••••${key.slice(-4)}`;
+}
+
+/** GET the caller's Anthropic key status (MASKED — raw key never returned). */
+authRoute.get("/anthropic-key", async (c) => {
+  const userId = userIdOf(c);
+  if (!isCloud()) {
+    return c.json({
+      cloud: false,
+      hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
+      apiKeyMasked: undefined,
+    });
+  }
+  const user = await getUserById(userId);
+  if (!user) {
+    return c.json({ error: { code: "UNAUTHENTICATED", message: "Sign in required." } }, 401);
+  }
+  const dec = user.anthropicKeyEnc ? decryptSecret(user.anthropicKeyEnc) : null;
+  return c.json({
+    cloud: true,
+    hasAnthropicKey: Boolean(user.anthropicKeyEnc),
+    apiKeyMasked: maskSecret(dec),
+  });
+});
 
 authRoute.post("/anthropic-key", async (c) => {
   const userId = userIdOf(c);
@@ -237,5 +312,5 @@ authRoute.post("/anthropic-key", async (c) => {
     return c.json({ ok: true, hasAnthropicKey: false });
   }
   await setUserAnthropicKeyEnc(userId, encryptSecret(key));
-  return c.json({ ok: true, hasAnthropicKey: true });
+  return c.json({ ok: true, hasAnthropicKey: true, apiKeyMasked: maskSecret(key) });
 });

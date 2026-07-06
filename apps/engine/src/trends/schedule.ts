@@ -1,4 +1,5 @@
 import { aiQueue } from "../ai/queue.js";
+import { currentUserId, runWithUser } from "../auth/context.js";
 import { runTrendScout, ScoutNotConfiguredError, type ScoutSummary } from "./scout.js";
 import {
   getScoutSettings,
@@ -39,15 +40,22 @@ export function triggerManualScout(
   opts?: Parameters<typeof runTrendScout>[0],
 ): Promise<ScoutSummary> {
   if (inFlight) return inFlight;
+  // H2: capture the enqueuing user (the request that triggered the refresh, or
+  // "local" for a scheduled/boot run) so the queued scout — which runs OUTSIDE
+  // the request's ALS scope — resolves the OWNER's Anthropic key and reads/
+  // writes its own per-user scout settings.
+  const ownerId = currentUserId();
   inFlight = new Promise<ScoutSummary>((resolve, reject) => {
-    aiQueue.push(async () => {
-      try {
-        const summary = await runTrendScout(opts);
-        resolve(summary);
-      } catch (err) {
-        reject(err);
-      }
-    });
+    aiQueue.push(() =>
+      runWithUser(ownerId, async () => {
+        try {
+          const summary = await runTrendScout(opts);
+          resolve(summary);
+        } catch (err) {
+          reject(err);
+        }
+      }),
+    );
   }).finally(() => {
     inFlight = null;
   });

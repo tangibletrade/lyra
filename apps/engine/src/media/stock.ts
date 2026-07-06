@@ -3,15 +3,19 @@ import { ingestAssetBytes } from "./assets.js";
 import { updateAsset, getAsset, type AssetMeta } from "../db/repo.js";
 import { broadcast } from "../ws.js";
 import { toAssetJson } from "./asset-json.js";
+import { isCloud } from "../auth/context.js";
+import { resolveUserStockKeys } from "../auth/user-settings.js";
 
 /**
  * 15-P2 Stock media. Two providers:
  *   - Pexels    (video + photo)   — key: PEXELS_API_KEY / settings.pexelsKey
  *   - Freesound (audio / SFX)     — key: FREESOUND_API_KEY / settings.freesoundKey
  *
- * Keys live in the generic `settings` table under the `stock` key (same table
- * chat settings use). Missing key → NOT_CONFIGURED, so the UI/agent can show a
- * clean empty-state without exploding.
+ * In LOCAL mode keys live in the generic `settings` table under the `stock` key
+ * (same table chat settings use). In CLOUD mode (Wave H2) keys are PER-USER,
+ * encrypted at rest on the user row (`settings_json.stock.*Enc`) — resolved via
+ * resolveUserStockKeys(). Missing key → NOT_CONFIGURED, so the UI/agent can show
+ * a clean empty-state without exploding.
  *
  * Provider HTTP goes through the module-level `stockFetch` indirection so tests
  * can inject a mock without real keys / network (see setStockFetch).
@@ -63,12 +67,19 @@ export async function updateStockSettings(
   return next;
 }
 
-/** Resolve a provider key from settings → env. */
-function pexelsKey(s: StockSettings): string | undefined {
-  return s.pexelsKey || process.env.PEXELS_API_KEY || undefined;
-}
-function freesoundKey(s: StockSettings): string | undefined {
-  return s.freesoundKey || process.env.FREESOUND_API_KEY || undefined;
+/**
+ * Resolve the effective provider keys for the current request.
+ *   - Cloud ON: the current user's per-user keys (per-user → shared env if
+ *     LYRA_SHARED_AI=1); the global `settings` table is NOT consulted.
+ *   - Cloud OFF: global stock settings → env.
+ */
+async function resolveKeys(): Promise<{ pexels?: string; freesound?: string }> {
+  if (isCloud()) return resolveUserStockKeys();
+  const s = await getStockSettings();
+  return {
+    pexels: s.pexelsKey || process.env.PEXELS_API_KEY || undefined,
+    freesound: s.freesoundKey || process.env.FREESOUND_API_KEY || undefined,
+  };
 }
 
 /* ------------------------------ fetch injection --------------------------- */
@@ -315,8 +326,8 @@ export async function stockStatus(): Promise<{
   pexels: boolean;
   freesound: boolean;
 }> {
-  const s = await getStockSettings();
-  return { pexels: Boolean(pexelsKey(s)), freesound: Boolean(freesoundKey(s)) };
+  const keys = await resolveKeys();
+  return { pexels: Boolean(keys.pexels), freesound: Boolean(keys.freesound) };
 }
 
 export interface StockSearchParams {
@@ -334,12 +345,12 @@ export interface StockSearchParams {
 export async function searchStock(
   params: StockSearchParams,
 ): Promise<StockSearchResponse> {
-  const settings = await getStockSettings();
+  const keys = await resolveKeys();
   const perPage = Math.min(Math.max(params.perPage ?? 15, 1), 40);
   const query = params.query.trim();
 
   if (params.provider === "pexels") {
-    const key = pexelsKey(settings);
+    const key = keys.pexels;
     if (!key) throw new NotConfiguredError("Pexels");
     if (!query) return { provider: "pexels", query, configured: true, results: [] };
     const type = params.type === "photo" ? "photo" : "video";
@@ -348,7 +359,7 @@ export async function searchStock(
   }
 
   // Freesound (audio only).
-  const key = freesoundKey(settings);
+  const key = keys.freesound;
   if (!key) throw new NotConfiguredError("Freesound");
   if (!query) return { provider: "freesound", query, configured: true, results: [] };
   const results = await searchFreesound(query, key, perPage);

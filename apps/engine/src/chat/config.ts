@@ -5,11 +5,22 @@ import { createAnthropicClient } from "./anthropic-client.js";
 import { createOpenAIClient } from "./openai-client.js";
 import { createOllamaClient } from "./ollama-client.js";
 import type { ChatModelClient } from "./model.js";
+import { isCloud } from "../auth/context.js";
+import {
+  getUserSettingsBlob,
+  resolveUserAnthropicKey,
+} from "../auth/user-settings.js";
 
 /**
  * Resolve which model backend to use for a chat request, and build the system
- * prompt. Precedence for the Anthropic key: settings table → ANTHROPIC_API_KEY
- * env. If neither Anthropic nor Ollama is configured → NOT_CONFIGURED.
+ * prompt.
+ *
+ * Wave H2 — the Anthropic key + chat model config are PER-USER in cloud mode:
+ *   - Cloud ON: the current user's decrypted `anthropic_key_enc` is the key
+ *     (with an ANTHROPIC_API_KEY env fallback ONLY when LYRA_SHARED_AI=1); the
+ *     rest of the chat config (provider/model/openai/ollama) comes from the
+ *     user's `settings_json`. A user with no key → NOT_CONFIGURED.
+ *   - Cloud OFF: the pre-H2 behaviour — global `settings` table key → env.
  *
  * Test hook: `LYRA_CHAT_STUB=1` makes the resolver return an injected stub
  * client (set via `setStubClient`) so the loop can be exercised without a real
@@ -44,10 +55,40 @@ export interface ResolvedModel {
 }
 
 export function anthropicKey(settings: ChatSettings): string | undefined {
+  // In cloud mode `settings.apiKey` is already the per-user resolved key (see
+  // effectiveChatSettings) — NEVER fall back to the shared env here, or one
+  // user's request would silently borrow another operator-wide key. In local
+  // mode the env fallback is the OSS single-user default.
+  if (isCloud()) return settings.apiKey || undefined;
   return settings.apiKey || process.env.ANTHROPIC_API_KEY || undefined;
 }
 
+/**
+ * The effective chat settings for the CURRENT request/user.
+ *
+ *   - Cloud ON: the user's `settings_json.chat` config with `apiKey` set to the
+ *     per-user resolved Anthropic key (per-user key → shared env if
+ *     LYRA_SHARED_AI=1 → none). The global `settings` table is NOT consulted.
+ *   - Cloud OFF: the existing global chat settings (unchanged).
+ */
+export async function effectiveChatSettings(): Promise<ChatSettings> {
+  if (!isCloud()) return getChatSettings();
+  const blob = await getUserSettingsBlob();
+  const key = await resolveUserAnthropicKey();
+  return {
+    provider: blob.chat?.provider,
+    apiKey: key,
+    model: blob.chat?.model,
+    openaiApiKey: blob.chat?.openaiApiKey,
+    openaiBaseUrl: blob.chat?.openaiBaseUrl,
+    openaiModel: blob.chat?.openaiModel,
+    ollamaBaseUrl: blob.chat?.ollamaBaseUrl,
+    ollamaModel: blob.chat?.ollamaModel,
+  };
+}
+
 export function openaiKey(settings: ChatSettings): string | undefined {
+  if (isCloud()) return settings.openaiApiKey || undefined;
   return settings.openaiApiKey || process.env.OPENAI_API_KEY || undefined;
 }
 
@@ -105,7 +146,7 @@ export async function resolveModel(): Promise<ResolvedModel> {
     }
     return { client: stubClient, model: "stub", provider: "stub" };
   }
-  const settings = await getChatSettings();
+  const settings = await effectiveChatSettings();
   if (settings.provider) {
     const resolved = buildFor(settings.provider, settings);
     if (resolved) return resolved;
@@ -121,7 +162,7 @@ export async function resolveModel(): Promise<ResolvedModel> {
 /** Whether any backend is configured (used by settings GET status). */
 export async function isConfigured(): Promise<boolean> {
   if (process.env.LYRA_CHAT_STUB === "1") return true;
-  const settings = await getChatSettings();
+  const settings = await effectiveChatSettings();
   return Boolean(
     anthropicKey(settings) || hasOpenAI(settings) || settings.ollamaBaseUrl,
   );

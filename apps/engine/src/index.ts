@@ -11,6 +11,7 @@ import { ensureAuthTables } from "./auth/store.js";
 import { authMiddleware } from "./auth/middleware.js";
 import { authRoute } from "./routes/auth.js";
 import { isCloud } from "./auth/context.js";
+import { assertDataKeyForCloud } from "./auth/crypto.js";
 import { attachWebSocketServer } from "./ws.js";
 import { projectsRoute } from "./routes/projects.js";
 import { exportsRoute } from "./routes/exports.js";
@@ -89,6 +90,10 @@ app.route("/api", memeRoute); // Wave 17: meme SFX library + meme moves
 app.route("/api", farmRoute); // Wave 18: Clip Farm (mine → assemble → board)
 
 async function main(): Promise<void> {
+  // Wave H2: in cloud mode a real DATA_KEY is required — every per-user secret
+  // is encrypted at rest with it. Fail fast with a clear message before we bind
+  // a port or accept traffic.
+  assertDataKeyForCloud();
   ensureDataDirs();
   await initDb();
   // Wave H1: create the auth tables and add owner_id to the owned tables

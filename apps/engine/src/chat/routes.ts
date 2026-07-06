@@ -20,6 +20,17 @@ import {
 } from "./config.js";
 import { runChatLoop, type ChatEvent } from "./loop.js";
 import type { ModelMessage } from "./model.js";
+import { isCloud } from "../auth/context.js";
+import {
+  getUserSettingsBlob,
+  patchUserSettingsBlob,
+  resolveUserAnthropicKey,
+  sharedAiEnabled,
+} from "../auth/user-settings.js";
+import { getUserById } from "../auth/store.js";
+import { setUserAnthropicKeyEnc } from "../auth/store.js";
+import { encryptSecret } from "../auth/crypto.js";
+import { currentUserId } from "../auth/context.js";
 
 /**
  * Wave 7 (Agent E) chat + settings routes, mounted at /api.
@@ -41,6 +52,32 @@ function maskKey(key?: string): string | undefined {
 }
 
 chatRoute.get("/settings/chat", async (c) => {
+  if (isCloud()) {
+    // Per-user config lives on the user row: the Anthropic key in the encrypted
+    // `anthropic_key_enc` column, the rest in `settings_json.chat`.
+    const user = await getUserById(currentUserId());
+    const blob = await getUserSettingsBlob();
+    const perUserKey = await resolveUserAnthropicKey();
+    return c.json({
+      cloud: true,
+      provider: blob.chat?.provider,
+      hasApiKey: Boolean(user?.anthropicKeyEnc),
+      apiKeyMasked: maskKey(perUserKey),
+      // In cloud, a shared env key only counts when explicitly enabled.
+      hasEnvKey: sharedAiEnabled() && Boolean(process.env.ANTHROPIC_API_KEY),
+      model: blob.chat?.model ?? DEFAULT_MODEL,
+      defaultModel: DEFAULT_MODEL,
+      budgetModel: BUDGET_MODEL,
+      hasOpenaiKey: Boolean(blob.chat?.openaiApiKey),
+      openaiKeyMasked: maskKey(blob.chat?.openaiApiKey),
+      hasEnvOpenaiKey: sharedAiEnabled() && Boolean(process.env.OPENAI_API_KEY),
+      openaiBaseUrl: blob.chat?.openaiBaseUrl,
+      openaiModel: blob.chat?.openaiModel,
+      ollamaBaseUrl: blob.chat?.ollamaBaseUrl,
+      ollamaModel: blob.chat?.ollamaModel,
+      configured: await isConfigured(),
+    });
+  }
   const s = await getChatSettings();
   return c.json({
     provider: s.provider,
@@ -93,6 +130,54 @@ chatRoute.post("/settings/chat", async (c) => {
       },
       400,
     );
+  }
+  if (isCloud()) {
+    // Route the Anthropic key to the dedicated encrypted column; the rest of
+    // the chat config into the per-user settings blob. An empty apiKey clears.
+    if ("apiKey" in body) {
+      const key = String(body.apiKey ?? "").trim();
+      await setUserAnthropicKeyEnc(
+        currentUserId(),
+        key === "" ? null : encryptSecret(key),
+      );
+    }
+    const chatPatch: NonNullable<
+      Awaited<ReturnType<typeof getUserSettingsBlob>>["chat"]
+    > = {};
+    for (const k of [
+      "provider",
+      "model",
+      "openaiApiKey",
+      "openaiBaseUrl",
+      "openaiModel",
+      "ollamaBaseUrl",
+      "ollamaModel",
+    ] as const) {
+      if (k in body) {
+        const v = (body as Record<string, string | undefined>)[k];
+        // Empty string clears (undefined-out) the field.
+        (chatPatch as Record<string, string | undefined>)[k] =
+          v === "" ? undefined : v;
+      }
+    }
+    if (Object.keys(chatPatch).length) await patchUserSettingsBlob({ chat: chatPatch });
+    const blob = await getUserSettingsBlob();
+    const user = await getUserById(currentUserId());
+    const perUserKey = await resolveUserAnthropicKey();
+    return c.json({
+      ok: true,
+      provider: blob.chat?.provider,
+      hasApiKey: Boolean(user?.anthropicKeyEnc),
+      apiKeyMasked: maskKey(perUserKey),
+      model: blob.chat?.model ?? DEFAULT_MODEL,
+      hasOpenaiKey: Boolean(blob.chat?.openaiApiKey),
+      openaiKeyMasked: maskKey(blob.chat?.openaiApiKey),
+      openaiBaseUrl: blob.chat?.openaiBaseUrl,
+      openaiModel: blob.chat?.openaiModel,
+      ollamaBaseUrl: blob.chat?.ollamaBaseUrl,
+      ollamaModel: blob.chat?.ollamaModel,
+      configured: await isConfigured(),
+    });
   }
   const next = await updateChatSettings(body);
   return c.json({

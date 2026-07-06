@@ -236,6 +236,22 @@ export async function authenticate(
   return user;
 }
 
+/**
+ * Rotate a user's MCP token: mint a fresh `lmcp_…` token, replacing the old one
+ * (which immediately stops resolving via getUserByMcpToken). Returns the new
+ * token. Used by POST /api/auth/mcp-token/rotate.
+ */
+export async function rotateMcpToken(userId: string): Promise<string> {
+  await ensureAuthTables();
+  const db = getClient();
+  const token = `lmcp_${randomToken(24)}`;
+  await db.execute({
+    sql: `UPDATE users SET mcp_token = ? WHERE id = ?`,
+    args: [token, userId],
+  });
+  return token;
+}
+
 /** Store (or clear) a user's encrypted Anthropic key. */
 export async function setUserAnthropicKeyEnc(
   userId: string,
