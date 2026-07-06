@@ -21,33 +21,34 @@ Living index of what's shipped and what's planned. Spec files hold the detail.
   gating; Docker cloud compose + Caddy + DEPLOY.md; deploy to GCP VM alongside
   Hermes/OpenClaw. (HOSTING-SPEC.md)
 
-## Planned — near term (after hosting)
-- **Deferred verification** — real 2-voice diarization end-to-end; live recorder
-  mic path (both verified structurally, not with live hardware yet).
-- **Generative timeline (Palmier-inspired)** — waves 19–22 (PALMIER-PLAN.md):
-  generate image/video/audio AS timeline clips (BYOK providers); first/last-frame
-  + reference-image control; "every clip remembers how it was made" provenance +
-  regenerate/variations/edit-prompt-rerun; NLE export (Premiere/DaVinci XML + EDL);
-  generation-first media panel.
+## Build order (autonomous — user said keep building, don't wait for setup)
+Standing instruction: build continuously through this order. Only flag the user
+for the DNS/domain step of H4 (non-blocking) or a genuine decision. Verify each
+with real tests/screenshots; commit + push per wave.
 
-## Planned — Moda-inspired (later; from moda.app architecture)
-Ref: langchain.com/blog/how-moda-builds-production-grade-ai-design-agents-with-deep-agents
-- **Brand Kit (HIGH value — esp. got2eat)** — upgrade personas into real brand kits:
-  ingest logo, exact brand colors, fonts, and voice from a URL / Instagram / brand
-  book (a "Brand Kit Agent" like Moda's), then auto-apply across every clip,
-  caption, thumbnail, and generated asset. Turns "styled" output into genuinely
-  "on-brand" output. Build as a `brandKit` field on personas + an ingestion tool.
-- **Multi-agent split** — formalize distinct specialized agents (design/edit agent,
-  research agent that fetches+stores external content per-user, brand agent)
-  instead of one generalist chat agent. Lyra already has the shape (farm pipeline,
-  trend scout are non-chat agents); make it explicit once the chat agent feels
-  overloaded.
-- **Layout DSL** — higher-level layout vocabulary for the agent ("lower-third",
-  "safe-zone-centered", "grid-2x2") instead of raw x/y, à la Flexbox-for-LLMs.
-  (Lyra partially has this via presets/MGs; extend to positioning.)
-- **Context management** — Moda summarizes big projects and lets the agent pull
-  detail on demand. Lyra's `context` tool already does this (lightweight/detail
-  + time-range scoping) — validated, no work needed unless projects grow huge.
+1. **Hosting H2–H4** (in progress) — per-user keys/MCP tokens; auth web UI +
+   cloud gating; Docker + Caddy + DEPLOY.md + 2-user isolation dry-run.
+2. **Moda-inspired (do BEFORE Palmier — user's call):**
+   - **Brand Kit (HIGH value — got2eat)** — upgrade personas into real brand kits:
+     ingest logo, exact brand colors, fonts, voice from a URL / Instagram / brand
+     book (Brand-Kit-Agent style), auto-apply across every clip, caption,
+     thumbnail, generated asset. `brandKit` field on personas + ingestion tool.
+     Makes farm output genuinely on-brand, not just "styled." No external setup needed.
+   - **Multi-agent split** — formalize specialized agents (edit/design, research
+     that fetches+stores external content per-user, brand) vs one generalist chat
+     agent. Lyra already has the shape (farm, trend scout); make it explicit.
+   - **Layout DSL** — higher-level layout vocabulary ("lower-third",
+     "safe-zone-centered", "grid-2x2") vs raw x/y, à la Flexbox-for-LLMs.
+   - **Context management** — Moda summarizes big projects, pulls detail on demand.
+     Lyra's `context` tool already does this — validated, revisit only if projects
+     grow huge.
+   Ref: langchain.com/blog/how-moda-builds-production-grade-ai-design-agents-with-deep-agents
+3. **Deferred verification** — real 2-voice diarization end-to-end; live recorder
+   mic path (both verified structurally, not with live hardware yet).
+4. **Generative timeline (Palmier-inspired)** — waves 19–22 (PALMIER-PLAN.md):
+   generate image/video/audio AS timeline clips (BYOK providers); first/last-frame
+   + reference-image control; provenance + regenerate/variations/edit-prompt-rerun;
+   NLE export (Premiere/DaVinci XML + EDL); generation-first media panel.
 
 ## Deferred to future paid/public version
 Billing, credits/metering, tiers, org/team sharing, resource quotas, email
