@@ -13,6 +13,7 @@ import {
   Layers,
   ZoomIn,
   ZoomOut,
+  Maximize2,
   Captions,
   Eye,
   EyeOff,
@@ -28,7 +29,12 @@ import {
   Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useEditorStore, MIN_ZOOM, MAX_ZOOM } from "@/state/editor-store";
+import {
+  useEditorStore,
+  MIN_ZOOM,
+  MAX_ZOOM,
+  ABSOLUTE_MIN_ZOOM,
+} from "@/state/editor-store";
 import { absoluteUrl } from "@/lib/config";
 import { findAsset } from "@/lib/assets";
 import { useTimelineActions, findItemById } from "./timeline-actions";
@@ -71,6 +77,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
   const project = useEditorStore((s) => s.project);
   const zoom = useEditorStore((s) => s.zoom);
   const setZoom = useEditorStore((s) => s.setZoom);
+  const setZoomUnclamped = useEditorStore((s) => s.setZoomUnclamped);
   // NOTE: Timeline does NOT subscribe to `playhead` — the moving line lives in
   // the isolated <PlayheadLine>, and code paths that need the current playhead
   // read it lazily via getState(). This keeps 10Hz playhead ticks from
@@ -127,6 +134,23 @@ export function Timeline({ height = 320 }: { height?: number }) {
   );
   const duration = project ? projectDuration(project) : 0;
   const contentWidth = Math.max(600, (duration + 4) * zoom);
+
+  // "Zoom to fit": px/sec that makes the whole project exactly fill the
+  // visible scroll width. MIN_ZOOM (10px/s) is a fixed floor unrelated to
+  // project length, so long footage (several-minute raw takes) could never
+  // zoom out past it — the timeline just kept scrolling instead of fitting.
+  // setZoomUnclamped bypasses that floor down to ABSOLUTE_MIN_ZOOM.
+  const zoomToFit = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || duration <= 0) return;
+    const target = (el.clientWidth - 24) / (duration + 4);
+    setZoomUnclamped(Math.min(MAX_ZOOM, Math.max(ABSOLUTE_MIN_ZOOM, target)));
+  }, [duration, setZoomUnclamped]);
+
+  React.useEffect(() => {
+    window.addEventListener("lyra:zoom-fit", zoomToFit);
+    return () => window.removeEventListener("lyra:zoom-fit", zoomToFit);
+  }, [zoomToFit]);
   const highlightActive = followClaude && lastAgentAt > 0 && now - lastAgentAt < 600;
   const cursorActive = followClaude && lastAgentAt > 0 && now - lastAgentAt < 4000;
   const highlightedIds = React.useMemo(
@@ -844,6 +868,11 @@ export function Timeline({ height = 320 }: { height?: number }) {
           <Tooltip label="Zoom in" hint="+">
             <Button size="icon" variant="ghost" onClick={() => setZoom(zoom * 1.15)} aria-label="Zoom in">
               <ZoomIn className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip label="Zoom to fit" hint="Shift+1">
+            <Button size="icon" variant="ghost" onClick={zoomToFit} aria-label="Zoom to fit">
+              <Maximize2 className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
         </div>

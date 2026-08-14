@@ -65,6 +65,8 @@ interface EditorState {
   // local view state
   setPlayhead: (t: number) => void;
   setZoom: (z: number) => void;
+  /** Bypasses the interactive MIN_ZOOM floor — for "Zoom to fit" on long footage. */
+  setZoomUnclamped: (z: number) => void;
   select: (ids: string[]) => void;
   toggleSelect: (id: string, additive: boolean) => void;
   clearSelection: () => void;
@@ -83,8 +85,14 @@ interface EditorState {
   redo: () => Promise<void>;
 }
 
+// MIN_ZOOM is the floor for interactive zoom-out (wheel/pinch/button) — below
+// this the ruler labels and clip chrome stop being readable. It's independent
+// of project length, so "zoom out until the whole timeline fits" can need a
+// smaller px/sec than this for long footage; ABSOLUTE_MIN_ZOOM is the true
+// floor (just above zero) that only the explicit "Zoom to fit" action uses.
 export const MIN_ZOOM = 10;
 export const MAX_ZOOM = 200;
+export const ABSOLUTE_MIN_ZOOM = 0.5;
 const FOLLOW_KEY = "lyra.followClaude";
 const SNAP_BEATS_KEY = "lyra.snapToBeats";
 
@@ -242,6 +250,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setPlayhead: (t) => set({ playhead: Math.max(0, t) }),
   setZoom: (z) => set({ zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z)) }),
+  setZoomUnclamped: (z) =>
+    set({ zoom: Math.max(ABSOLUTE_MIN_ZOOM, Math.min(MAX_ZOOM, z)) }),
 
   select: (ids) => set({ selection: ids }),
   toggleSelect: (id, additive) =>

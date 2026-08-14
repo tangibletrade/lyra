@@ -293,6 +293,19 @@ export const BINDINGS: Binding[] = [
     },
   },
   {
+    id: "zoomToFit",
+    group: "View",
+    label: "Zoom timeline to fit",
+    keys: ["Shift", "1"],
+    combos: [{ key: "1", shift: true }],
+    // Fit needs the scroll container's live width, which only the Timeline
+    // component has — routed through a DOM event like the other
+    // component-scoped toggles (lyra:toggle-chat, lyra:toggle-comments).
+    run: () => {
+      window.dispatchEvent(new CustomEvent("lyra:zoom-fit"));
+    },
+  },
+  {
     id: "snapToBeats",
     group: "View",
     label: "Snap to beats",
