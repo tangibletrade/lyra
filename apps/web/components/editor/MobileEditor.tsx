@@ -1,0 +1,185 @@
+"use client";
+import * as React from "react";
+import { FolderOpen, Plus, SlidersHorizontal, MessageSquare } from "lucide-react";
+import { useEditorStore } from "@/state/editor-store";
+import { useChatStore } from "../chat/chat-store";
+import { cn } from "@/lib/utils";
+import { TopBar } from "./TopBar";
+import { LeftPanel } from "./LeftPanel";
+import { PreviewPanel } from "./PreviewPanel";
+import { Inspector } from "./Inspector";
+import { Timeline } from "./Timeline";
+import { RightRail } from "./RightRail";
+import { MobileSheet } from "./MobileSheet";
+
+/**
+ * Phone shell (<768px). The desktop editor is three fixed columns around a
+ * center stack; that can't survive a 390px viewport, so on mobile the same
+ * components are stacked vertically — preview over timeline — and the side
+ * rails become bottom sheets reachable from a tab bar.
+ *
+ * Deliberately reuses LeftPanel/Inspector/RightRail rather than reimplementing
+ * them, so features added to the desktop editor show up here for free.
+ */
+
+type Sheet = "footage" | "add" | "inspect" | null;
+
+/** Timeline height on a phone: enough for ~3 tracks without eating the preview. */
+const TIMELINE_H = 208;
+
+export function MobileEditor({
+  timelineWrapRef,
+  children,
+}: {
+  timelineWrapRef: React.RefObject<HTMLDivElement>;
+  /** Overlays (comment markers, palette, drawers) rendered by the parent. */
+  children?: React.ReactNode;
+}) {
+  const [sheet, setSheet] = React.useState<Sheet>(null);
+  const selection = useEditorStore((s) => s.selection);
+  const leftTab = useEditorStore((s) => s.leftTab);
+  const toggleChat = useChatStore((s) => s.toggle);
+
+  // A rail action that focuses a left-panel tab (Media/Audio/Captions) should
+  // swap the sheet over to Footage instead of silently doing nothing.
+  React.useEffect(() => {
+    if (leftTab) setSheet("footage");
+  }, [leftTab]);
+
+  // Deliberately no auto-open on selection: you usually tap a clip to act on
+  // it (split, delete), and a sheet springing up over the timeline fights that.
+  // The Inspect tab shows a dot when there's a selection instead.
+
+  return (
+    <div className="editor-root flex h-[100dvh] w-screen flex-col overflow-hidden bg-bg-0">
+      {/* TopBar is dense and desktop-first — let it scroll sideways rather than
+          wrap or squash its controls. */}
+      <div className="lyra-safe-top shrink-0 overflow-x-auto overflow-y-hidden">
+        <div className="min-w-max">
+          <TopBar />
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1">
+          <PreviewPanel />
+        </div>
+        <div
+          ref={timelineWrapRef}
+          className="relative flex shrink-0 flex-col border-t border-line-1"
+        >
+          <Timeline height={TIMELINE_H} />
+          {children}
+        </div>
+      </div>
+
+      <MobileTabBar
+        sheet={sheet}
+        onSelect={(s) => setSheet((cur) => (cur === s ? null : s))}
+        onChat={toggleChat}
+        selectionCount={selection.length}
+      />
+
+      <MobileSheet
+        open={sheet === "footage"}
+        onClose={() => setSheet(null)}
+        title="Footage"
+      >
+        <LeftPanel width="100%" />
+      </MobileSheet>
+
+      <MobileSheet
+        open={sheet === "add"}
+        onClose={() => setSheet(null)}
+        title="Add"
+        heightPct={46}
+      >
+        <RightRail variant="sheet" />
+      </MobileSheet>
+
+      <MobileSheet
+        open={sheet === "inspect"}
+        onClose={() => setSheet(null)}
+        title="Inspector"
+      >
+        <Inspector width="100%" />
+      </MobileSheet>
+    </div>
+  );
+}
+
+function MobileTabBar({
+  sheet,
+  onSelect,
+  onChat,
+  selectionCount,
+}: {
+  sheet: Sheet;
+  onSelect: (s: Exclude<Sheet, null>) => void;
+  onChat: () => void;
+  selectionCount: number;
+}) {
+  return (
+    <nav className="lyra-safe-bottom flex shrink-0 items-stretch border-t border-line-1 bg-bg-2">
+      <TabButton
+        icon={<FolderOpen />}
+        label="Footage"
+        active={sheet === "footage"}
+        onClick={() => onSelect("footage")}
+      />
+      <TabButton
+        icon={<Plus />}
+        label="Add"
+        active={sheet === "add"}
+        onClick={() => onSelect("add")}
+      />
+      <TabButton
+        icon={<SlidersHorizontal />}
+        label="Inspect"
+        active={sheet === "inspect"}
+        // Dot for a single selection, count for a multi-selection — so the tab
+        // advertises that there's something to inspect without stealing focus.
+        badge={selectionCount > 1 ? selectionCount : selectionCount === 1 ? "dot" : undefined}
+        onClick={() => onSelect("inspect")}
+      />
+      <TabButton icon={<MessageSquare />} label="Claude" onClick={onChat} />
+    </nav>
+  );
+}
+
+function TabButton({
+  icon,
+  label,
+  active,
+  badge,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active?: boolean;
+  /** A number renders a count pill; "dot" renders a bare presence dot. */
+  badge?: number | "dot";
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      // min-h-[52px] keeps every tab at/above the ~44px comfortable touch target.
+      className={cn(
+        "relative flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors",
+        active ? "text-accent" : "text-ink-2 active:bg-bg-3",
+      )}
+    >
+      <span className="[&>svg]:h-5 [&>svg]:w-5">{icon}</span>
+      {label}
+      {badge === "dot" ? (
+        <span className="absolute right-1/2 top-2 h-1.5 w-1.5 translate-x-4 rounded-full bg-accent" />
+      ) : badge != null ? (
+        <span className="absolute right-1/2 top-1.5 translate-x-4 rounded-full bg-accent px-1 text-[9px] leading-[14px] text-accent-ink">
+          {badge}
+        </span>
+      ) : null}
+    </button>
+  );
+}

@@ -323,8 +323,12 @@ export function TranscriptPanel() {
     const up = () => {
       dragging.current = false;
     };
-    window.addEventListener("mouseup", up);
-    return () => window.removeEventListener("mouseup", up);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
   }, []);
 
   /** Cut the current word-range selection out of its clip. */
@@ -492,7 +496,22 @@ export function TranscriptPanel() {
                   names={names}
                 />
               )}
-              <div className="flex flex-wrap gap-x-1 gap-y-0.5 px-2 py-2 leading-relaxed">
+              <div
+                className="flex flex-wrap gap-x-1 gap-y-0.5 px-2 py-2 leading-relaxed"
+                // Touch drag-select: hit-test the word under the finger, since
+                // pointerenter is suppressed by implicit capture on touch.
+                onPointerMove={(e) => {
+                  if (e.pointerType === "mouse" || !dragging.current) return;
+                  const el = document
+                    .elementFromPoint(e.clientX, e.clientY)
+                    ?.closest<HTMLElement>("[data-word-idx]");
+                  if (!el) return;
+                  const idx = Number(el.dataset.wordIdx);
+                  if (Number.isInteger(idx) && !c.words[idx]?.removed) {
+                    extendSelect(c, idx);
+                  }
+                }}
+              >
                 {c.words.map((w, i) => {
                   const inSel = r != null && i >= r.lo && i <= r.hi;
                   const sc =
@@ -502,10 +521,18 @@ export function TranscriptPanel() {
                   return (
                     <span
                       key={i}
-                      onMouseDown={(e) =>
+                      data-word-idx={i}
+                      onPointerDown={(e) =>
                         !w.removed && beginSelect(c, i, e.shiftKey)
                       }
-                      onMouseEnter={() => !w.removed && extendSelect(c, i)}
+                      // Mouse extends via enter; touch never fires enter mid-drag
+                      // (the pointer is implicitly captured), so the container's
+                      // pointermove hit-tests instead.
+                      onPointerEnter={(e) =>
+                        e.pointerType === "mouse" &&
+                        !w.removed &&
+                        extendSelect(c, i)
+                      }
                       style={sc ? { color: sc.fg } : undefined}
                       className={[
                         "cursor-pointer select-none rounded-sm px-0.5 text-xs transition-colors",

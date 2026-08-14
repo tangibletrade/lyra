@@ -89,7 +89,9 @@ export function ChatDrawer() {
   if (!open) return null;
 
   return (
-    <aside className="surface-panel relative z-20 flex h-full w-[360px] shrink-0 flex-col border-l border-line-1 bg-bg-2 shadow-[-14px_0_36px_-12px_#000c]">
+    // Mobile: full-screen overlay (a 360px column doesn't fit a phone).
+    // Desktop (md+): the original in-flow right column, unchanged.
+    <aside className="surface-panel fixed inset-0 z-[70] flex h-[100dvh] w-full shrink-0 flex-col border-l border-line-1 bg-bg-2 pb-[env(safe-area-inset-bottom,0px)] pt-[env(safe-area-inset-top,0px)] shadow-[-14px_0_36px_-12px_#000c] md:relative md:inset-auto md:z-20 md:h-full md:w-[360px] md:p-0">
       {/* Header — violet-tinted (Claude identity) */}
       <div className="hi-edge flex h-12 shrink-0 items-center justify-between border-b border-line-1 bg-ai-soft px-3.5">
         <div className="flex items-center gap-1.5 text-sm font-semibold text-ink-0">

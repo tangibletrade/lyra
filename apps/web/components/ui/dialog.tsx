@@ -36,11 +36,12 @@ export function Dialog({
     >
       <div
         className={cn(
-          "surface-float w-full max-w-md rounded-modal border border-line-1",
+          // max-h + scroll so tall dialogs stay reachable on a phone.
+          "surface-float flex max-h-[88dvh] w-full max-w-md flex-col rounded-modal border border-line-1",
           className,
         )}
       >
-        <div className="flex items-center justify-between border-b border-line-0 px-6 py-3.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-line-0 px-6 py-3.5">
           <h2 className="text-[14px] font-semibold text-ink-0">{title}</h2>
           <button
             onClick={onClose}
@@ -50,7 +51,7 @@ export function Dialog({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-6">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">{children}</div>
       </div>
     </div>
   );

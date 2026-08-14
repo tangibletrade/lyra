@@ -233,6 +233,42 @@ export function Timeline({ height = 320 }: { height?: number }) {
     setZoom(next);
   };
 
+  /* ---- Pinch-to-zoom (touch) ----------------------------------------------
+     Two-finger pinch on the timeline body maps to the same zoom as Ctrl+wheel.
+     Tracked manually because the browser's own pinch-zoom is disabled at the
+     viewport level (see app/layout.tsx). Single-pointer events fall through
+     untouched, so clip drag and scrolling are unaffected. */
+  const pinch = React.useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchBase = React.useRef<{ dist: number; zoom: number } | null>(null);
+
+  const pinchDistance = () => {
+    const pts = [...pinch.current.values()];
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+  };
+
+  const onPinchDown = (e: React.PointerEvent) => {
+    if (e.pointerType === "mouse") return;
+    pinch.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch.current.size === 2) {
+      pinchBase.current = { dist: pinchDistance(), zoom };
+    }
+  };
+
+  const onPinchMove = (e: React.PointerEvent) => {
+    if (!pinch.current.has(e.pointerId)) return;
+    pinch.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const base = pinchBase.current;
+    if (pinch.current.size < 2 || !base || base.dist === 0) return;
+    const ratio = pinchDistance() / base.dist;
+    setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, base.zoom * ratio)));
+  };
+
+  const onPinchUp = (e: React.PointerEvent) => {
+    pinch.current.delete(e.pointerId);
+    if (pinch.current.size < 2) pinchBase.current = null;
+  };
+
   // Ruler / empty-lane seek. Snaps the playhead to frame boundaries. (The lanes
   // rect already shifts with the scroll offset, so no scrollLeft term here.)
   const seekFromClientX = React.useCallback(
@@ -286,12 +322,23 @@ export function Timeline({ height = 320 }: { height?: number }) {
     additive: boolean;
   } | null>(null);
 
-  const onLanesMouseDown = (e: React.MouseEvent) => {
+  const onLanesPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     const isEmptySpace =
       target === lanesRef.current || target.dataset?.lane != null;
     if (!isEmptySpace) return;
+
+    // Touch: no marquee. A drag on empty lane space has to stay available for
+    // scrolling the timeline, so a finger only gets tap-to-seek. Marquee
+    // multi-select remains a mouse gesture; touch users box-select via
+    // tap-then-shift-equivalent (tap clips to add) instead.
+    if (e.pointerType !== "mouse") {
+      clearSelection();
+      seekFromClientX(e.clientX);
+      return;
+    }
+
     const rect = lanesRef.current!.getBoundingClientRect();
     marqueeState.current = {
       x0: e.clientX - rect.left,
@@ -821,8 +868,12 @@ export function Timeline({ height = 320 }: { height?: number }) {
         {/* Scrollable timeline body */}
         <div
           ref={scrollRef}
-          className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+          className="lyra-timeline-scroll relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
           onWheel={onWheel}
+          onPointerDownCapture={onPinchDown}
+          onPointerMoveCapture={onPinchMove}
+          onPointerUpCapture={onPinchUp}
+          onPointerCancelCapture={onPinchUp}
         >
           <div style={{ width: contentWidth, position: "relative" }}>
             {/* Ruler */}
@@ -838,7 +889,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
             <div
               ref={lanesRef}
               className="relative"
-              onMouseDown={onLanesMouseDown}
+              onPointerDown={onLanesPointerDown}
             >
               {tracks.map((track, rowIndex) => (
                 <TrackLane
@@ -1161,21 +1212,34 @@ function Ruler({
   return (
     <div
       ref={rootRef}
-      className="relative select-none border-b border-line-0 bg-bg-1"
+      className="lyra-ruler relative select-none border-b border-line-0 bg-bg-1"
       style={{ height }}
-      onMouseDown={(e) => {
+      // Pointer events so scrubbing works under a finger or stylus. Capture
+      // keeps the stream alive when the finger slides off the ruler mid-drag,
+      // which on touch is the common case rather than the exception.
+      onPointerDown={(e) => {
         dragging.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
         onSeek(e.clientX);
       }}
-      onMouseMove={(e) => {
+      onPointerMove={(e) => {
         if (dragging.current) onSeek(e.clientX);
-        setHover(timeFromClientX(e.clientX));
+        // Hover readout is a mouse affordance; a finger "hovering" is just noise.
+        if (e.pointerType === "mouse") setHover(timeFromClientX(e.clientX));
       }}
-      onMouseUp={() => (dragging.current = false)}
-      onMouseLeave={() => {
+      onPointerUp={(e) => {
+        dragging.current = false;
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          /* already released */
+        }
+      }}
+      onPointerCancel={() => {
         dragging.current = false;
         setHover(null);
       }}
+      onPointerLeave={() => setHover(null)}
     >
       {ticks.map((t) => (
         <div
@@ -1579,7 +1643,7 @@ function ClipView({
 
   return (
     <div
-      className={`absolute top-1 flex flex-col overflow-hidden rounded-clip border text-[11px] ${clipColor(
+      className={`lyra-clip absolute top-1 flex flex-col overflow-hidden rounded-clip border text-[11px] ${clipColor(
         item.type,
         selected,
       )} ${locked ? "opacity-60" : "cursor-grab active:cursor-grabbing"} ${
@@ -1651,13 +1715,13 @@ function ClipView({
 
       {/* Trim handles */}
       <div
-        className="absolute left-0 top-0 z-10 h-full w-1.5 cursor-ew-resize bg-black/20 hover:bg-black/40"
+        className="lyra-trim-handle absolute left-0 top-0 z-10 h-full w-1.5 cursor-ew-resize bg-black/20 hover:bg-black/40"
         onPointerDown={onPointerDownEdge("start")}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       />
       <div
-        className="absolute right-0 top-0 z-10 h-full w-1.5 cursor-ew-resize bg-black/20 hover:bg-black/40"
+        className="lyra-trim-handle absolute right-0 top-0 z-10 h-full w-1.5 cursor-ew-resize bg-black/20 hover:bg-black/40"
         onPointerDown={onPointerDownEdge("end")}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

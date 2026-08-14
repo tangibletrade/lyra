@@ -41,7 +41,18 @@ const CANVAS_PRESETS: Array<{ label: string; width: number; height: number }> = 
   { label: "Square 1:1", width: 1080, height: 1080 },
 ];
 
-export function RightRail() {
+/**
+ * Lets RailButton render labels in the sheet without threading a prop through
+ * every call site. On touch there is no hover, so the desktop tooltip never
+ * appears — the sheet shows the label inline instead.
+ */
+const SheetContext = React.createContext(false);
+
+/**
+ * `variant="sheet"` reflows the rail into a wrapping grid for the mobile
+ * bottom sheet; "rail" is the desktop vertical column.
+ */
+export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) {
   const railDrawer = useEditorStore((s) => s.railDrawer);
   const setRailDrawer = useEditorStore((s) => s.setRailDrawer);
   const requestLeftTab = useEditorStore((s) => s.requestLeftTab);
@@ -96,7 +107,15 @@ export function RightRail() {
   };
 
   return (
-    <div className="surface-panel relative z-10 flex w-14 shrink-0 flex-col items-center gap-1.5 border-l border-line-1 bg-bg-2 py-2.5">
+    <SheetContext.Provider value={variant === "sheet"}>
+    <div
+      className={cn(
+        "surface-panel relative z-10 bg-bg-2",
+        variant === "rail"
+          ? "flex w-14 shrink-0 flex-col items-center gap-1.5 border-l border-line-1 py-2.5"
+          : "grid grid-cols-4 gap-2 p-3",
+      )}
+    >
       <RailButton icon={<Type />} label="Text" onClick={() => void addText()} />
       <RailButton
         icon={<Sparkles />}
@@ -141,7 +160,12 @@ export function RightRail() {
         }
       />
 
-      <div className="my-1 h-px w-7 bg-line-0" />
+      <div
+        className={cn(
+          "h-px bg-line-0",
+          variant === "rail" ? "my-1 w-7" : "col-span-4 my-1 w-full",
+        )}
+      />
 
       <RailButton
         icon={<Activity />}
@@ -162,6 +186,7 @@ export function RightRail() {
         )}
       </div>
     </div>
+    </SheetContext.Provider>
   );
 }
 
@@ -178,6 +203,7 @@ function RailButton({
   active?: boolean;
   disabled?: boolean;
 }) {
+  const inSheet = React.useContext(SheetContext);
   return (
     <button
       onClick={onClick}
@@ -185,7 +211,10 @@ function RailButton({
       title={label}
       aria-label={label}
       className={cn(
-        "group relative flex h-11 w-11 items-center justify-center rounded-control transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)]",
+        "group relative flex items-center justify-center rounded-control transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)]",
+        inSheet
+          ? "h-[68px] w-full flex-col gap-1.5 px-1 text-[10.5px] font-medium leading-tight"
+          : "h-11 w-11",
         disabled
           ? "cursor-not-allowed text-ink-2"
           : active
@@ -194,8 +223,15 @@ function RailButton({
       )}
     >
       <span className="[&>svg]:h-[18px] [&>svg]:w-[18px]">{icon}</span>
-      {/* Tooltip */}
-      <span className="surface-float pointer-events-none absolute right-full z-50 mr-2 whitespace-nowrap rounded-control border border-line-0 px-2.5 py-1.5 text-[11.5px] text-ink-0 opacity-0 transition-opacity duration-[140ms] group-hover:opacity-100">
+      {/* In the sheet the label is inline — there is no hover to reveal it. */}
+      {inSheet && <span className="text-center">{label}</span>}
+      {/* Tooltip (desktop rail only — the sheet shows the label inline) */}
+      <span
+        className={cn(
+          "surface-float pointer-events-none absolute right-full z-50 mr-2 whitespace-nowrap rounded-control border border-line-0 px-2.5 py-1.5 text-[11.5px] text-ink-0 opacity-0 transition-opacity duration-[140ms] group-hover:opacity-100",
+          inSheet && "hidden",
+        )}
+      >
         {label}
       </span>
     </button>

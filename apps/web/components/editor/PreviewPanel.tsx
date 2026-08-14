@@ -422,7 +422,9 @@ export function PreviewPanel() {
         </div>
       </div>
 
-      <div className="hi-edge surface-panel relative z-10 flex h-12 shrink-0 items-center justify-between border-t border-line-1 bg-bg-2 px-3.5">
+      {/* Transport bar. gap-3 + overflow-x-auto so the three groups scroll
+          rather than crush each other on a phone-width viewport. */}
+      <div className="hi-edge surface-panel relative z-10 flex h-12 shrink-0 items-center justify-between gap-3 overflow-x-auto border-t border-line-1 bg-bg-2 px-3.5">
         <div className="flex items-center gap-1">
           <Button size="icon" variant="ghost" onClick={() => step(-1)} title="Prev frame">
             <SkipBack className="h-4 w-4" />

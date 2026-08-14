@@ -385,6 +385,104 @@
   animation-delay: 120ms;
 }
 
+/* ---- Touch baseline ----------------------------------------------------- */
+/* Applies on any touch device (phone, tablet, touchscreen laptop) — it tunes
+   input handling, not layout. Layout switches at the 768px breakpoint. */
+@media (pointer: coarse) {
+  /* Kill the grey flash on tap and iOS's callout/selection menus, which fire
+     constantly during timeline drags. Inputs keep normal selection. */
+  * {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+  }
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* Anything that owns a drag gesture must claim it from the browser's
+     scroll/zoom handling, or the first move cancels the pointer stream. */
+  [data-touch-drag],
+  [role="separator"],
+  .lyra-clip,
+  .lyra-trim-handle,
+  .lyra-ruler {
+    touch-action: none;
+  }
+
+  /* Timeline scrolls horizontally under a finger; vertical stays with the page. */
+  .lyra-timeline-scroll {
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Fat trim handles. 6px is a mouse target; a finger needs ~20px. The visual
+     hairline stays thin — the handle grows outward into a transparent margin. */
+  .lyra-trim-handle {
+    width: 20px;
+  }
+  .lyra-trim-handle::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: 8px;
+    background: rgba(255, 255, 255, 0.35);
+    border-radius: 2px;
+  }
+
+  /* iOS zooms the page when focusing a <16px input. */
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}
+
+/* ---- Mobile shell ------------------------------------------------------- */
+@media (max-width: 767px) {
+  /* Use the dynamic viewport unit so the shell doesn't sit under mobile
+     Safari's collapsing URL bar. */
+  .editor-root {
+    height: 100dvh;
+    width: 100vw;
+  }
+
+  /* Respect the notch and the home indicator. */
+  .lyra-safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .lyra-safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Rails/drawers written as fixed-width desktop columns become full-width
+     sheets. Targets the shared drawer surface rather than each component. */
+  .lyra-sheet-body > [class*="w-["] {
+    width: 100% !important;
+  }
+  /* Panels written as `shrink-0` desktop columns collapse to content height
+     inside the sheet; make the sheet's single child fill it instead. */
+  .lyra-sheet-body > * {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+}
+
+/* Bottom sheet motion. */
+@keyframes lyra-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+.lyra-sheet {
+  animation: lyra-sheet-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 /* ---- Motion: reduced-motion collapses everything to instant ------------- */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -145,7 +145,7 @@ export function HistoryDrawer({
   );
 
   return (
-    <div className="fixed bottom-0 right-0 top-12 z-40 flex w-[340px] flex-col border-l border-line-0 bg-bg-1 shadow-float">
+    <div className="fixed bottom-0 right-0 top-12 z-40 flex w-full max-w-[92vw] flex-col border-l border-line-0 bg-bg-1 pb-[env(safe-area-inset-bottom,0px)] shadow-float md:w-[340px] md:max-w-none md:pb-0">
       <div className="flex items-center justify-between border-b border-line-0 px-3 py-2">
         <span className="text-sm font-semibold text-ink-0">History</span>
         <div className="flex items-center gap-1.5">

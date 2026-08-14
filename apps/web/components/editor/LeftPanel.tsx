@@ -23,7 +23,8 @@ const TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
 
 const KNOWN_TABS = new Set<Tab>(["assets", "reference", "transcript"]);
 
-export function LeftPanel({ width = 256 }: { width?: number }) {
+// `width` accepts a string so the mobile sheet can pass "100%".
+export function LeftPanel({ width = 256 }: { width?: number | string }) {
   const [tab, setTab] = React.useState<Tab>("assets");
   const leftTab = useEditorStore((s) => s.leftTab);
   const clearLeftTabRequest = useEditorStore((s) => s.clearLeftTabRequest);

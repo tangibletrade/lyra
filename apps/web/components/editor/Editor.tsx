@@ -24,6 +24,15 @@ import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { OnboardingHints } from "./OnboardingHints";
 import { CommentsDrawer } from "../review/CommentsDrawer";
 import { RulerCommentMarkers } from "../review/RulerCommentMarkers";
+import { MobileEditor } from "./MobileEditor";
+import { MobileSheet } from "./MobileSheet";
+import { useIsMobile } from "@/lib/use-media-query";
+
+const RAIL_DRAWER_TITLES: Record<string, string> = {
+  presets: "Graphics",
+  voiceover: "Voice Over",
+  record: "Record",
+};
 
 export function Editor({
   projectId,
@@ -101,7 +110,35 @@ export function Editor({
 
   const project = useEditorStore((s) => s.project);
   const railDrawer = useEditorStore((s) => s.railDrawer);
+  const setRailDrawer = useEditorStore((s) => s.setRailDrawer);
+  const isMobile = useIsMobile();
   if (!project) return null;
+
+  // Phone shell: same components, stacked, with the rails as bottom sheets.
+  // Rail drawers and the chat/command overlays are shared with desktop.
+  if (isMobile) {
+    return (
+      <>
+        <MobileEditor timelineWrapRef={timelineWrapRef}>
+          <RulerCommentMarkers timelineRef={timelineWrapRef} />
+        </MobileEditor>
+        {/* The rail drawers are fixed-width in-flow columns on desktop; on a
+            phone they get the same bottom-sheet treatment as the rails. */}
+        <MobileSheet
+          open={railDrawer != null}
+          onClose={() => setRailDrawer(null)}
+          title={RAIL_DRAWER_TITLES[railDrawer ?? "presets"]}
+        >
+          {railDrawer === "presets" && <PresetBrowser />}
+          {railDrawer === "voiceover" && <VoiceOverDrawer />}
+          {railDrawer === "record" && <RecordDrawer />}
+        </MobileSheet>
+        <CommentsDrawer open={commentsOpen} onClose={() => setCommentsOpen(false)} />
+        <ChatDrawer />
+        <CommandPalette />
+      </>
+    );
+  }
 
   return (
     <div className="editor-root flex h-screen w-screen flex-col overflow-hidden bg-bg-0">
