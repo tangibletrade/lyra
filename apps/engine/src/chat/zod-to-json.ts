@@ -122,8 +122,23 @@ function convert(s: z.ZodTypeAny): JsonSchema {
       return { type: "array", items: zodTypeToJson(el) };
     }
     case "ZodTuple": {
-      const items = ((def.items as z.ZodTypeAny[]) ?? []).map(zodTypeToJson);
-      return { type: "array", items };
+      // Draft 2020-12 dropped array-form `items` (per-index schemas) in favor
+      // of `prefixItems`; array-form `items` is what draft-07 used and is what
+      // Anthropic's validator rejects. A fixed-length tuple of same-typed
+      // elements (the only tuples used in this codebase) round-trips fine as
+      // a plain array schema with minItems/maxItems.
+      const elements = (def.items as z.ZodTypeAny[]) ?? [];
+      const itemSchemas = elements.map(zodTypeToJson);
+      const first = itemSchemas[0];
+      const uniform =
+        itemSchemas.length > 0 &&
+        itemSchemas.every((s) => JSON.stringify(s) === JSON.stringify(first));
+      return {
+        type: "array",
+        items: uniform ? first : {},
+        minItems: elements.length,
+        maxItems: elements.length,
+      };
     }
     case "ZodObject": {
       const shape =
