@@ -5,6 +5,7 @@ import {
   Keyframe,
   Marker,
   Mask,
+  type MaskPointSample,
   Project,
   ProjectStyle,
   Track,
@@ -1074,11 +1075,55 @@ function normalizePathPoints(
   return out;
 }
 
+/**
+ * Validate a `Mask.pointTrack` for the invariants `interpolateMaskPoints`
+ * (and the eventual pairwise lerp) depends on. Unlike `normalizePathPoints`,
+ * this THROWS rather than decimating: a point-track sample must keep exactly
+ * the point count it was resampled to upstream (see the engine's
+ * contour-resample.ts), because decimating one sample independently of its
+ * neighbours would give it a different count than the rest of the track and
+ * break index-wise correspondence between samples. A 250-point sample is a
+ * caller bug, not something this op should silently "fix" into a different,
+ * unrequested shape.
+ */
+function validatePointTrack(track: MaskPointSample[]): void {
+  if (track.length === 0) return;
+  let prevTime = -Infinity;
+  let pointCount: number | undefined;
+  for (const sample of track) {
+    if (sample.points.length < MASK_PATH_MIN_POINTS) {
+      throw new OpError(
+        "INVALID_ARGS",
+        `pointTrack sample requires at least ${MASK_PATH_MIN_POINTS} points, got ${sample.points.length}`,
+      );
+    }
+    if (pointCount === undefined) {
+      pointCount = sample.points.length;
+    } else if (sample.points.length !== pointCount) {
+      throw new OpError(
+        "INVALID_ARGS",
+        `pointTrack samples must have equal point counts, got ${pointCount} and ${sample.points.length}`,
+      );
+    }
+    if (sample.time <= prevTime) {
+      throw new OpError(
+        "INVALID_ARGS",
+        `pointTrack sample times must be strictly increasing, got ${sample.time} after ${prevTime}`,
+      );
+    }
+    prevTime = sample.time;
+  }
+}
+
 export function setMask(project: Project, args: SetMaskArgs): Project {
   const p = clone(project);
   const { item } = locateItem(p, args.itemId);
   assertNotLocked(item);
   let mask = Mask.parse(args.mask);
+  if (mask.pointTrack && mask.pointTrack.length > 0) {
+    validatePointTrack(mask.pointTrack);
+    mask = { ...mask, points: mask.pointTrack[0]!.points };
+  }
   if (mask.shape === "path") {
     mask = { ...mask, points: normalizePathPoints(mask.points ?? []) };
   }

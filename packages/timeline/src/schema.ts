@@ -108,6 +108,20 @@ export type MaskShape = z.infer<typeof MaskShape>;
 export const Point = z.object({ x: z.number(), y: z.number() });
 export type Point = z.infer<typeof Point>;
 
+/**
+ * A single time-stamped contour sample for an animated mask (Wave N: mask
+ * tracking). `points` must have the same length across every sample in a
+ * given `pointTrack` — that invariant is enforced by `setMask`, not here in
+ * the schema, because Zod has no cross-array-element arity check. `time` is
+ * item-local seconds, the same timebase as `Keyframe.time`.
+ */
+export const MaskPointSample = z.object({
+  time: NonNegativeTime,
+  points: z.array(Point),
+  easing: Easing.default("linear"),
+});
+export type MaskPointSample = z.infer<typeof MaskPointSample>;
+
 export const Mask = z.object({
   shape: MaskShape,
   /** Required for "path"; optional bounding hint for rect/ellipse. */
@@ -115,6 +129,17 @@ export const Mask = z.object({
   feather: z.number().nonnegative().default(0),
   inverted: z.boolean().default(false),
   keyframes: z.array(Keyframe).default([]),
+  /**
+   * Wave N: animated contour, sampled at fixed point-count over time (see
+   * `interpolateMaskPoints` in animation.ts and `resampleContour` in the
+   * engine's contour-resample.ts for how samples get a consistent length and
+   * winding). MUST stay `.optional()`, never `.default([])` — `ops.ts#finalize`
+   * re-parses and persists the whole Project on every op, so a defaulted key
+   * would silently materialize `pointTrack: []` on every mask in every
+   * existing project the moment any unrelated op ran. `.optional()` keeps an
+   * absent key absent through parse, so old docs render byte-identically.
+   */
+  pointTrack: z.array(MaskPointSample).optional(),
 });
 export type Mask = z.infer<typeof Mask>;
 

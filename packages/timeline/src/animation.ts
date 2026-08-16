@@ -1,4 +1,4 @@
-import type { Easing, Keyframe } from "./schema.js";
+import type { Easing, Keyframe, MaskPointSample } from "./schema.js";
 
 /**
  * Keyframe interpolation — pure math, zero Remotion imports.
@@ -115,4 +115,52 @@ export function interpolateKeyframes(
     }
   }
   return last.value;
+}
+
+/**
+ * Interpolate an animated mask contour (`Mask.pointTrack`) at `time`.
+ *
+ * Semantics deliberately mirror `interpolateKeyframes`:
+ * - `undefined`/empty track => `undefined` (caller falls back to `mask.points`).
+ * - Before the first sample: holds the first sample's points.
+ * - After the last sample: holds the last sample's points.
+ * - Between two samples: `applyEasing(b.easing, frac)` then pairwise lerp of
+ *   index i (samples are produced with a fixed point count and consistent
+ *   winding/anchor upstream — see the engine's contour-resample.ts — so index
+ *   i means the same thing on every sample).
+ *
+ * Unlike `interpolateKeyframes`, this runs per masked item per rendered
+ * frame, so it does a single linear scan with NO `.filter()`/`.sort()`
+ * prologue (samples are required to already be time-sorted; `setMask`
+ * validates that on write) and allocates exactly one output array.
+ */
+export function interpolateMaskPoints(
+  track: MaskPointSample[] | undefined,
+  time: number,
+): { x: number; y: number }[] | undefined {
+  if (!track || track.length === 0) return undefined;
+
+  const first = track[0]!;
+  if (track.length === 1 || time <= first.time) return first.points;
+
+  const last = track[track.length - 1]!;
+  if (time >= last.time) return last.points;
+
+  for (let i = 0; i < track.length - 1; i++) {
+    const a = track[i]!;
+    const b = track[i + 1]!;
+    if (time >= a.time && time <= b.time) {
+      const span = b.time - a.time;
+      const frac = span === 0 ? 0 : (time - a.time) / span;
+      const eased = applyEasing(b.easing, frac);
+      const out = new Array<{ x: number; y: number }>(a.points.length);
+      for (let j = 0; j < a.points.length; j++) {
+        const pa = a.points[j]!;
+        const pb = b.points[j]!;
+        out[j] = { x: pa.x + (pb.x - pa.x) * eased, y: pa.y + (pb.y - pa.y) * eased };
+      }
+      return out;
+    }
+  }
+  return last.points;
 }
