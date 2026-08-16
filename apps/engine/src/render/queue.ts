@@ -3,8 +3,10 @@ import {
   selectComposition,
   renderMedia,
 } from "@remotion/renderer";
-import { resolve } from "node:path";
-import { cpus } from "node:os";
+import { resolve, join } from "node:path";
+import { cpus, tmpdir } from "node:os";
+import { readdir, stat, rm } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import { nanoid } from "nanoid";
 import { RENDERS_DIR } from "../paths.js";
 import {
@@ -77,6 +79,80 @@ export async function reapInterruptedExports(): Promise<number> {
     args: ["Interrupted by an engine restart — re-run the export."],
   });
   return res.rowsAffected ?? 0;
+}
+
+/** Remotion's per-render asset cache: `<tmpdir>/remotion-v4-<version>-assets<id>`. */
+const REMOTION_TMP_PREFIX = "remotion-v4-";
+/** Old enough that no live render could still own it (renders are minutes). */
+const STALE_TMP_HOURS = 3;
+
+/**
+ * Delete Remotion asset caches left behind by renders that never shut down
+ * cleanly.
+ *
+ * Remotion removes its own cache when renderMedia finishes, so an orphan means
+ * the process died first — which is exactly what reapInterruptedExports() above
+ * exists for. Every engine restart mid-render therefore leaks a directory the
+ * size of the footage that render touched (0.4-4.5 GB each here), and nothing
+ * ever collected them: 166 accumulated to ~17 GB and the next export failed
+ * with `ENOSPC: no space left on device` at 0%, which reads as a render bug
+ * rather than a full disk.
+ *
+ * Ages out rather than clearing the prefix wholesale so a concurrently running
+ * export's own cache is never pulled out from under it. Best-effort by design —
+ * a temp file we cannot delete must not stop the engine from starting.
+ */
+export async function sweepStaleRenderCaches(): Promise<{
+  removed: number;
+  bytes: number;
+}> {
+  const dir = tmpdir();
+  let removed = 0;
+  let bytes = 0;
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch {
+    return { removed: 0, bytes: 0 };
+  }
+  const cutoff = Date.now() - STALE_TMP_HOURS * 3600_000;
+  for (const name of entries) {
+    if (!name.startsWith(REMOTION_TMP_PREFIX)) continue;
+    const full = join(dir, name);
+    try {
+      const st = await stat(full);
+      if (!st.isDirectory() || st.mtimeMs > cutoff) continue;
+      bytes += await dirSize(full);
+      await rm(full, { recursive: true, force: true });
+      removed++;
+    } catch {
+      // Locked by another process, already gone, or not ours to delete.
+    }
+  }
+  return { removed, bytes };
+}
+
+/** Recursive byte total, best-effort — used only to report what was reclaimed. */
+async function dirSize(dir: string): Promise<number> {
+  let total = 0;
+  let entries: Dirent[];
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const e of entries) {
+    const full = join(dir, e.name);
+    if (e.isDirectory()) total += await dirSize(full);
+    else {
+      try {
+        total += (await stat(full)).size;
+      } catch {
+        /* raced with deletion */
+      }
+    }
+  }
+  return total;
 }
 
 /**

@@ -38,7 +38,10 @@ import { registerLibraryTools } from "./mcp/tools-library.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
 import { resumeAnalysisJobs } from "./ai/analyze.js";
-import { reapInterruptedExports } from "./render/queue.js";
+import {
+  reapInterruptedExports,
+  sweepStaleRenderCaches,
+} from "./render/queue.js";
 
 /**
  * Lyra engine — Node (Hono) on :3333. Single source of truth for the timeline
@@ -259,6 +262,22 @@ async function main(): Promise<void> {
       if (n > 0) {
         console.log(
           `[lyra-engine] failed ${n} export(s) interrupted by a restart`,
+        );
+      }
+    })
+    .catch(() => {});
+
+  // Same cause, second symptom: a render killed mid-flight also leaks its
+  // Remotion asset cache (hundreds of MB to several GB each). Nothing collected
+  // them, so they accumulated until an export died with ENOSPC on a full disk.
+  sweepStaleRenderCaches()
+    .then(({ removed, bytes }) => {
+      if (removed > 0) {
+        console.log(
+          `[lyra-engine] removed ${removed} stale render cache(s), reclaimed ${(
+            bytes /
+            1024 ** 3
+          ).toFixed(2)} GB`,
         );
       }
     })

@@ -81,6 +81,11 @@ completed — its scene cuts are what the shot rhythm is derived from.
 Watch the percentage rather than the bar. If you closed the dialog, reopening it
 shows renders already in progress.
 
+**An export failed with "interrupted by an engine restart".** The server
+restarted while it was rendering — which is what happens every time you save a
+file, if you are running from source. Nothing is wrong with the edit; press
+re-run. If you are editing the code, finish your renders first.
+
 **Something says "not configured".** Only generating new media from a prompt
 needs an API key. Editing, transcription, search and export never do.
 
