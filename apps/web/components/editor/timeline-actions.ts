@@ -97,53 +97,16 @@ export function useTimelineActions() {
 
     /**
      * Ripple delete: remove the selected items AND close the gaps they leave by
-     * shifting every downstream item on each affected track left by the deleted
-     * span. Single batch so it's one undo step. Only ripples same-track items
-     * that start at/after the earliest deleted start on that track.
+     * shifting every later item on each affected track earlier by that track's
+     * deleted span. Backed by the single `rippleDeleteItems` op (see
+     * packages/timeline/src/ops.ts) so it's one undo step and ripple stays
+     * scoped per-track — other tracks are never touched.
      */
     rippleDeleteSelected: async () => {
       const { selection, project } = useEditorStore.getState();
       if (!project || selection.length === 0) return;
-      const selSet = new Set(selection);
-      const deleted = allItems(project).filter((i) => selSet.has(i.id));
-      if (deleted.length === 0) return;
-
-      // Per track: total deleted span + the earliest deleted start.
-      const byTrack = new Map<string, { span: number; from: number }>();
-      for (const t of project.tracks) {
-        const del = t.items.filter((i) => selSet.has(i.id));
-        if (del.length === 0) continue;
-        const span = del.reduce((s, i) => s + (i.end - i.start), 0);
-        const from = Math.min(...del.map((i) => i.start));
-        byTrack.set(t.id, { span, from });
-      }
-
-      const moveOps: Array<{ op: string; args: Record<string, unknown> }> = [];
-      for (const t of project.tracks) {
-        const info = byTrack.get(t.id);
-        if (!info) continue;
-        // Downstream survivors on this track, in start order, shift left by span.
-        const downstream = t.items
-          .filter((i) => !selSet.has(i.id) && i.start >= info.from)
-          .sort((a, b) => a.start - b.start);
-        for (const i of downstream) {
-          moveOps.push({
-            op: "moveItem",
-            args: {
-              itemId: i.id,
-              start: Math.max(0, i.start - info.span),
-              trackId: t.id,
-            },
-          });
-        }
-      }
-
       await safe(
-        () =>
-          runOps([
-            { op: "deleteItems", args: { itemIds: selection } },
-            ...moveOps,
-          ]),
+        () => runOp("rippleDeleteItems", { itemIds: selection }),
         "Ripple delete",
       );
       useEditorStore.getState().clearSelection();

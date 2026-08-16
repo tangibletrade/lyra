@@ -704,6 +704,112 @@ export function removeRanges(project: Project, args: RemoveRangesArgs): Project 
 }
 
 /* -------------------------------------------------------------------------- */
+/* Ripple delete / insert                                                     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Ripple is scoped PER TRACK, never across all tracks. A track holds one
+ * continuous story (the A-roll, one overlay layer, one audio bed); shifting
+ * everything on it in lockstep preserves that track's internal timing. But an
+ * overlay on another track (a caption, a lower-third, a cutaway) is anchored
+ * to a specific moment in a DIFFERENT track's footage — if a ripple delete on
+ * the video track silently dragged that overlay along too, the caption would
+ * end up captioning the wrong line, or the cutaway would fire over the wrong
+ * shot. That desync is invisible until playback and is exactly the failure
+ * mode this feature must not introduce. Cross-track alignment is a decision
+ * for whoever is watching the timeline, not something a delete/insert should
+ * make silently.
+ */
+
+export interface RippleDeleteItemsArgs {
+  itemIds: string[];
+}
+
+/**
+ * Delete items, then close the gap on each affected track by pulling every
+ * later item on that SAME track earlier by exactly that track's total
+ * deleted span. Tracks with no deleted items are left completely untouched.
+ * One op → one undo step, unlike composing deleteItems + moveItem client-side.
+ */
+export function rippleDeleteItems(
+  project: Project,
+  args: RippleDeleteItemsArgs,
+): Project {
+  const p = clone(project);
+  const toDelete = new Set(args.itemIds);
+  if (toDelete.size === 0) {
+    throw new OpError("INVALID_ARGS", "rippleDeleteItems requires at least one itemId");
+  }
+  for (const id of toDelete) {
+    const { item } = locateItem(p, id);
+    assertNotLocked(item);
+  }
+
+  const tracks = p.tracks.map((t) => {
+    const deleted = t.items.filter((i) => toDelete.has(i.id));
+    if (deleted.length === 0) {
+      // Untouched: no deleted item lives on this track.
+      return t;
+    }
+    const span = deleted.reduce((s, i) => s + itemDuration(i), 0);
+    const from = Math.min(...deleted.map((i) => i.start));
+    const survivors = t.items.filter((i) => !toDelete.has(i.id));
+    const shifted = survivors.map((i) => {
+      if (i.start < from) return i; // upstream of the earliest deletion: untouched
+      const dur = itemDuration(i);
+      const start = Math.max(0, i.start - span);
+      return { ...i, start, end: start + dur };
+    });
+    return { ...t, items: shifted.sort((a, b) => a.start - b.start) };
+  });
+  return finalize({ ...p, tracks });
+}
+
+export interface RippleInsertGapArgs {
+  trackId: string;
+  /** Timeline second at which to open the gap. */
+  at: number;
+  /** Gap width in seconds; every item starting at/after `at` shifts later by this. */
+  duration: number;
+}
+
+/**
+ * The inverse of a ripple delete: open a gap of `duration` seconds at `at` on
+ * one track by pushing every item on that SAME track starting at/after `at`
+ * later by `duration`. Items that only overlap `at` (started earlier, still
+ * playing) are left alone — opening a gap mid-item would require splitting it,
+ * which callers can do explicitly with splitItem first if that's what's wanted.
+ * Leaves the gap itself empty; callers add/move an item into it afterwards.
+ */
+export function rippleInsertGap(
+  project: Project,
+  args: RippleInsertGapArgs,
+): Project {
+  if (args.duration <= 0) {
+    throw new OpError("INVALID_ARGS", `duration must be > 0, got ${args.duration}`);
+  }
+  if (args.at < 0) {
+    throw new OpError("TIME_OUT_OF_BOUNDS", `at must be >= 0, got ${args.at}`);
+  }
+  const p = clone(project);
+  const track = findTrack(p, args.trackId);
+  for (const i of track.items) {
+    if (i.start >= args.at - 1e-9) assertNotLocked(i);
+  }
+  const shifted = track.items.map((i) => {
+    if (i.start < args.at - 1e-9) return i; // before the gap: untouched
+    const dur = itemDuration(i);
+    const start = i.start + args.duration;
+    return { ...i, start, end: start + dur };
+  });
+  const newTrack: Track = {
+    ...track,
+    items: shifted.sort((a, b) => a.start - b.start),
+  };
+  return finalize(replaceTrack(p, newTrack));
+}
+
+/* -------------------------------------------------------------------------- */
 /* Set reference video (project-level style reference)                        */
 /* -------------------------------------------------------------------------- */
 

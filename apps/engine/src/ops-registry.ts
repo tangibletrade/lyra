@@ -18,6 +18,8 @@ const WHITELIST = [
   "trimItem",
   "slipItem",
   "deleteItems",
+  "rippleDeleteItems",
+  "rippleInsertGap",
   "cloneItem",
   "editItemProperties",
   "setTransform",
