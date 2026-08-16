@@ -8,6 +8,7 @@ import {
   type ExportAspect,
 } from "../render/index.js";
 import { exportProjectFcpxml, exportProjectEdl } from "../nle/index.js";
+import { getClient } from "../db/client.js";
 
 const VALID_ASPECTS: ExportAspect[] = ["16:9", "9:16", "1:1"];
 
@@ -137,6 +138,60 @@ exportsRoute.get("/exports/:jobId", async (c) => {
     return c.json({ error: { code: "NOT_FOUND", message: "job not found" } }, 404);
   }
   return c.json(job);
+});
+
+/**
+ * Persistent exports list — backs the Export dialog's "in-flight and recent
+ * for this project" view. Unlike GET /api/activity (a global top-N feed that a
+ * busy engine can push a project's own row out of), this queries the `exports`
+ * table scoped to a single project_id, so a render started in a since-closed
+ * dialog or a previous page load is always findable here.
+ */
+exportsRoute.get("/projects/:id/exports", async (c) => {
+  const id = c.req.param("id");
+  const limitRaw = Number(c.req.query("limit"));
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(50, Math.floor(limitRaw)) : 20;
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT job_id, created_at FROM exports WHERE project_id = ? ORDER BY created_at DESC LIMIT ?`,
+    args: [id, limit],
+  });
+  const jobs = await Promise.all(
+    res.rows.map(async (row) => {
+      const jobId = String(row.job_id);
+      const createdAt = Number(row.created_at);
+      const job = await getExportJob(jobId);
+      if (!job) return null;
+      return { ...job, createdAt };
+    }),
+  );
+  return c.json({ exports: jobs.filter((j): j is NonNullable<typeof j> => j !== null) });
+});
+
+/**
+ * Re-run a failed (or interrupted-by-restart) export with default settings —
+ * the recovery path reapInterruptedExports() explicitly tells the user to
+ * take. This only covers plain project exports; aspect-specific matrix
+ * retries are re-issued client-side via export-matrix (the client already
+ * knows which aspect a job was).
+ */
+exportsRoute.post("/exports/:jobId/retry", async (c) => {
+  const jobId = c.req.param("jobId");
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT project_id FROM exports WHERE job_id = ?`,
+    args: [jobId],
+  });
+  const row = res.rows[0];
+  if (!row) {
+    return c.json({ error: { code: "NOT_FOUND", message: "job not found" } }, 404);
+  }
+  const projectId = String(row.project_id);
+  if (!(await projectExists(projectId))) {
+    return c.json({ error: { code: "NOT_FOUND", message: "project not found" } }, 404);
+  }
+  const newJobId = await enqueueExport(projectId, {});
+  return c.json({ jobId: newJobId });
 });
 
 exportsRoute.get("/projects/:id/frame", async (c) => {

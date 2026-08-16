@@ -1,18 +1,32 @@
 "use client";
 import * as React from "react";
-import { Loader2, CheckCircle2, XCircle, Download, RectangleHorizontal, RectangleVertical, Square, FileCode2, FileText } from "lucide-react";
+import { Loader2, CheckCircle2, XCircle, Download, RectangleHorizontal, RectangleVertical, Square, FileCode2, FileText, Plus, RotateCcw, ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
-import { engine, EngineError, type ExportAspect, type ExportMatrixJob } from "@/lib/engine-client";
+import { engine, EngineError, type ExportAspect, type ExportMatrixJob, type ExportListItem } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
 import { useEditorStore } from "@/state/editor-store";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 
 /**
- * Export dialog v2 (Wave 15-P2). Pick one or more social aspects — 16:9,
- * 9:16 (auto-reframe), 1:1 (auto-reframe) — and queue an export per aspect. The
- * vertical/square jobs auto-reframe an in-memory copy of the project (the real
- * project is never mutated). Each aspect renders its own progress + download.
+ * Export dialog v3 (persistent exports list). Pick one or more social aspects
+ * — 16:9, 9:16 (auto-reframe), 1:1 (auto-reframe) — and queue an export per
+ * aspect. The vertical/square jobs auto-reframe an in-memory copy of the
+ * project (the real project is never mutated).
+ *
+ * Unlike v2, jobs are not owned by this component's lifetime: the list is
+ * rehydrated from GET /api/projects/:id/exports (the `exports` DB table,
+ * scoped to this project) on every mount/open, so a render started in a
+ * since-closed dialog, a previous page load, or another tab is always
+ * findable here. This component stays mounted permanently (see TopBar), and
+ * polls in the background regardless of `open` so progress keeps advancing
+ * even while the dialog is closed.
+ *
+ * The engine doesn't persist per-job aspect/label/dimensions (no schema for
+ * it), so that metadata is cached client-side in localStorage, keyed by
+ * jobId, the moment a job is queued. Jobs the engine reports that this
+ * browser never cached (another session, or the cache was cleared) still
+ * show up — just as a generic "Export" row with status/progress/download.
  */
 
 const ASPECTS: Array<{
@@ -26,13 +40,87 @@ const ASPECTS: Array<{
   { key: "1:1", label: "Square 1:1", hint: "1080×1080 · auto-reframe", icon: <Square className="h-4 w-4" /> },
 ];
 
-type JobState = {
-  job: ExportMatrixJob;
-  status: "queued" | "rendering" | "done" | "error";
+type JobStatus = "queued" | "rendering" | "done" | "error";
+
+interface CachedMeta {
+  aspect?: ExportAspect;
+  label: string;
+  width?: number;
+  height?: number;
+}
+
+interface TrackedJob {
+  jobId: string;
+  meta: CachedMeta;
+  status: JobStatus;
   progress: number;
   url?: string;
   error?: string;
-};
+  createdAt: number;
+  /** Set while a retry request for this row is in flight. */
+  retrying?: boolean;
+}
+
+const META_CACHE_KEY = "lyra:export-job-meta:v1";
+const META_CACHE_MAX = 100;
+
+function loadMetaCache(): Record<string, CachedMeta> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(META_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveJobMeta(entries: Array<{ jobId: string; meta: CachedMeta }>) {
+  if (typeof window === "undefined" || entries.length === 0) return;
+  try {
+    const cache = loadMetaCache();
+    for (const { jobId, meta } of entries) cache[jobId] = meta;
+    // Cap growth: keep this best-effort — drop oldest-inserted keys past the cap.
+    const keys = Object.keys(cache);
+    if (keys.length > META_CACHE_MAX) {
+      for (const k of keys.slice(0, keys.length - META_CACHE_MAX)) delete cache[k];
+    }
+    window.localStorage.setItem(META_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    /* localStorage unavailable/full — metadata cache is best-effort */
+  }
+}
+
+function metaFor(jobId: string, cache: Record<string, CachedMeta>): CachedMeta {
+  return cache[jobId] ?? { label: "Export" };
+}
+
+function toTracked(item: ExportListItem, cache: Record<string, CachedMeta>): TrackedJob {
+  return {
+    jobId: item.jobId,
+    meta: metaFor(item.jobId, cache),
+    status: item.status,
+    progress: item.progress,
+    url: item.outputUrl ? absoluteUrl(item.outputUrl) : undefined,
+    error: item.error,
+    createdAt: item.createdAt,
+  };
+}
+
+function mergeTracked(prev: TrackedJob[], incoming: TrackedJob[]): TrackedJob[] {
+  const byId = new Map(prev.map((j) => [j.jobId, j]));
+  for (const job of incoming) {
+    const existing = byId.get(job.jobId);
+    // Preserve richer client-known metadata (e.g. from a just-started job) if
+    // the server round-trip somehow raced ahead without it.
+    byId.set(job.jobId, {
+      ...job,
+      meta: existing && existing.meta.aspect && !job.meta.aspect ? existing.meta : job.meta,
+    });
+  }
+  return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
+}
 
 export function ExportDialog({
   open,
@@ -45,27 +133,73 @@ export function ExportDialog({
   const [selected, setSelected] = React.useState<Set<ExportAspect>>(
     () => new Set<ExportAspect>(["16:9"]),
   );
-  const [phase, setPhase] = React.useState<
-    "idle" | "starting" | "running" | "unavailable" | "error"
-  >("idle");
+  const [view, setView] = React.useState<"list" | "picker">("picker");
+  const [loading, setLoading] = React.useState(false);
+  const [unavailable, setUnavailable] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState("");
-  const [jobs, setJobs] = React.useState<JobState[]>([]);
-  const pollRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const [jobs, setJobs] = React.useState<TrackedJob[]>([]);
+
+  const pollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollingRef = React.useRef(false);
+
+  const refresh = React.useCallback(async (): Promise<TrackedJob[]> => {
+    if (!projectId) return [];
+    const cache = loadMetaCache();
+    const res = await engine.listProjectExports(projectId);
+    const tracked = res.exports.map((e) => toTracked(e, cache));
+    setJobs((prev) => mergeTracked(prev, tracked));
+    return tracked;
+  }, [projectId]);
+
+  const schedulePoll = React.useCallback(() => {
+    if (pollingRef.current) return;
+    pollingRef.current = true;
+    const tick = async () => {
+      try {
+        const tracked = await refresh();
+        const stillActive = tracked.some(
+          (j) => j.status === "queued" || j.status === "rendering",
+        );
+        if (stillActive) {
+          pollTimerRef.current = setTimeout(tick, 1200);
+          return;
+        }
+      } catch {
+        // Transient engine hiccup — back off and try again rather than give up.
+        pollTimerRef.current = setTimeout(tick, 3000);
+        return;
+      }
+      pollingRef.current = false;
+      pollTimerRef.current = null;
+    };
+    void tick();
+  }, [refresh]);
+
+  // Rehydrate on mount / whenever the project changes — this is what makes a
+  // running or finished export findable after a reload, not just a reopen.
+  React.useEffect(() => {
+    if (!projectId) return;
+    void refresh().then((tracked) => {
+      setView(tracked.length > 0 ? "list" : "picker");
+      const stillActive = tracked.some(
+        (j) => j.status === "queued" || j.status === "rendering",
+      );
+      if (stillActive) schedulePoll();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
 
   React.useEffect(() => {
     return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
     };
   }, []);
 
-  // Reset when re-opened.
+  // Re-sync (cheap) whenever the dialog is opened, so a background poll that
+  // wound down while it was closed doesn't leave a stale "done" missing.
   React.useEffect(() => {
-    if (open) {
-      setPhase("idle");
-      setJobs([]);
-      setErrorMsg("");
-    }
-  }, [open]);
+    if (open && projectId) void refresh();
+  }, [open, projectId, refresh]);
 
   const toggle = (a: ExportAspect) => {
     setSelected((prev) => {
@@ -78,68 +212,114 @@ export function ExportDialog({
 
   const start = async () => {
     if (!projectId || selected.size === 0) return;
-    // Preserve canonical order.
     const aspects = ASPECTS.map((a) => a.key).filter((k) => selected.has(k));
-    setPhase("starting");
+    setLoading(true);
+    setErrorMsg("");
     try {
       const res = await engine.exportMatrix(projectId, { aspects });
-      const initial: JobState[] = res.jobs.map((job) => ({
-        job,
-        status: "queued",
-        progress: 0,
-      }));
-      setJobs(initial);
-      setPhase("running");
-
-      pollRef.current = setInterval(async () => {
-        const settled = await Promise.all(
-          initial.map(async (js) => {
-            try {
-              const s = await engine.getExport(js.job.jobId);
-              return { jobId: js.job.jobId, s };
-            } catch {
-              return { jobId: js.job.jobId, s: null };
-            }
-          }),
-        );
-        setJobs((prev) =>
-          prev.map((js) => {
-            const found = settled.find((x) => x.jobId === js.job.jobId);
-            if (!found || !found.s) return js;
-            const s = found.s;
-            return {
-              ...js,
-              status: s.status,
-              progress: s.progress ?? js.progress,
-              url: s.status === "done" ? absoluteUrl(s.outputUrl) : js.url,
-              error: s.status === "error" ? s.error ?? "render failed" : js.error,
-            };
-          }),
-        );
-        // Stop polling once all jobs are terminal.
-        const done = settled.every(
-          (x) => x.s && (x.s.status === "done" || x.s.status === "error"),
-        );
-        if (done && pollRef.current) {
-          clearInterval(pollRef.current);
-          pollRef.current = null;
-        }
-      }, 1000);
+      applyNewJobs(res.jobs);
+      setView("list");
+      schedulePoll();
     } catch (e) {
       if (e instanceof EngineError && (e.status === 404 || e.status === 501)) {
-        setPhase("unavailable");
+        setUnavailable(true);
         toast.message("Renderer not ready yet");
       } else {
         setErrorMsg(describe(e));
-        setPhase("error");
+        toast.error(describe(e));
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const applyNewJobs = (matrixJobs: ExportMatrixJob[]) => {
+    const now = Date.now();
+    const metaEntries = matrixJobs.map((job) => ({
+      jobId: job.jobId,
+      meta: { aspect: job.aspect, label: job.label, width: job.width, height: job.height },
+    }));
+    saveJobMeta(metaEntries);
+    const fresh: TrackedJob[] = matrixJobs.map((job) => ({
+      jobId: job.jobId,
+      meta: { aspect: job.aspect, label: job.label, width: job.width, height: job.height },
+      status: "queued",
+      progress: 0,
+      createdAt: now,
+    }));
+    setJobs((prev) => mergeTracked(prev, fresh));
+  };
+
+  const retry = async (job: TrackedJob) => {
+    if (!projectId) return;
+    setJobs((prev) => prev.map((j) => (j.jobId === job.jobId ? { ...j, retrying: true } : j)));
+    try {
+      if (job.meta.aspect) {
+        const res = await engine.exportMatrix(projectId, { aspects: [job.meta.aspect] });
+        applyNewJobs(res.jobs);
+      } else {
+        const res = await engine.retryExport(job.jobId);
+        saveJobMeta([{ jobId: res.jobId, meta: { label: "Export" } }]);
+        setJobs((prev) =>
+          mergeTracked(prev, [
+            {
+              jobId: res.jobId,
+              meta: { label: "Export" },
+              status: "queued",
+              progress: 0,
+              createdAt: Date.now(),
+            },
+          ]),
+        );
+      }
+      setView("list");
+      schedulePoll();
+    } catch (e) {
+      toast.error(describe(e));
+    } finally {
+      setJobs((prev) => prev.map((j) => (j.jobId === job.jobId ? { ...j, retrying: false } : j)));
     }
   };
 
   return (
     <Dialog open={open} onClose={onClose} title="Export video" className="max-w-lg">
-      {phase === "idle" && (
+      {unavailable ? (
+        <div className="space-y-2 text-sm text-ink-1">
+          <p>The renderer isn’t available yet.</p>
+          <p className="text-ink-2">
+            Export will light up once the engine’s render queue is running.
+          </p>
+        </div>
+      ) : view === "list" ? (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-ink-1">
+              {jobs.length} export{jobs.length === 1 ? "" : "s"}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => setView("picker")}>
+              <Plus className="h-3.5 w-3.5" /> New export
+            </Button>
+          </div>
+          {jobs.length === 0 ? (
+            <p className="text-sm text-ink-2">No exports yet for this project.</p>
+          ) : (
+            <div className="space-y-3">
+              {jobs.map((js) => (
+                <JobRow key={js.jobId} js={js} onRetry={() => retry(js)} />
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
         <div className="space-y-4">
+          {jobs.length > 0 && (
+            <button
+              onClick={() => setView("list")}
+              className="flex items-center gap-1 text-xs text-ink-2 hover:text-ink-0"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Back to exports
+            </button>
+          )}
           <p className="text-sm text-ink-1">
             Choose one or more social formats. Vertical and square cuts
             auto-reframe your edit to keep the subject in frame — your original
@@ -176,12 +356,22 @@ export function ExportDialog({
               );
             })}
           </div>
+          {errorMsg && (
+            <div className="lyra-error-stripe flex items-center gap-2 text-sm text-danger">
+              <XCircle className="h-4 w-4" /> {errorMsg}
+            </div>
+          )}
           <Button
             variant="primary"
             onClick={start}
-            disabled={selected.size === 0}
+            disabled={selected.size === 0 || loading}
           >
-            <Download className="h-4 w-4" /> Export {selected.size} format
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            Export {selected.size} format
             {selected.size === 1 ? "" : "s"}
           </Button>
 
@@ -235,55 +425,24 @@ export function ExportDialog({
           </div>
         </div>
       )}
-
-      {phase === "starting" && (
-        <div className="flex items-center gap-2 text-sm text-ink-1">
-          <Loader2 className="h-4 w-4 animate-spin" /> Queuing exports…
-        </div>
-      )}
-
-      {phase === "running" && (
-        <div className="space-y-3">
-          {jobs.map((js) => (
-            <JobRow key={js.job.jobId} js={js} />
-          ))}
-        </div>
-      )}
-
-      {phase === "unavailable" && (
-        <div className="space-y-2 text-sm text-ink-1">
-          <p>The renderer isn’t available yet.</p>
-          <p className="text-ink-2">
-            Export will light up once the engine’s render queue is running.
-          </p>
-        </div>
-      )}
-
-      {phase === "error" && (
-        <div className="space-y-3">
-          <div className="lyra-error-stripe flex items-center gap-2 text-sm text-danger">
-            <XCircle className="h-4 w-4" /> {errorMsg}
-          </div>
-          <Button variant="outline" onClick={() => setPhase("idle")}>
-            Try again
-          </Button>
-        </div>
-      )}
     </Dialog>
   );
 }
 
-function JobRow({ js }: { js: JobState }) {
-  const meta = ASPECTS.find((a) => a.key === js.job.aspect);
+function JobRow({ js, onRetry }: { js: TrackedJob; onRetry: () => void }) {
+  const meta = ASPECTS.find((a) => a.key === js.meta.aspect);
+  const dims = js.meta.width && js.meta.height ? `${js.meta.width}×${js.meta.height}` : null;
   return (
     <div className="rounded-card border border-line-0 bg-bg-2 p-3">
       <div className="mb-2 flex items-center justify-between">
         <span className="flex items-center gap-2 text-sm font-medium text-ink-0">
-          <span className="text-ink-1">{meta?.icon}</span>
-          {js.job.label}
-          <span className="text-[11px] font-normal text-ink-2 tabular-nums">
-            {js.job.width}×{js.job.height}
-          </span>
+          {meta && <span className="text-ink-1">{meta.icon}</span>}
+          {js.meta.label}
+          {dims && (
+            <span className="text-[11px] font-normal text-ink-2 tabular-nums">
+              {dims}
+            </span>
+          )}
         </span>
         {js.status === "done" ? (
           <span className="flex items-center gap-1 text-xs text-accent">
@@ -302,7 +461,17 @@ function JobRow({ js }: { js: JobState }) {
       </div>
 
       {js.status === "error" ? (
-        <p className="text-[11px] text-danger">{js.error}</p>
+        <div className="space-y-2">
+          <p className="text-[11px] text-danger">{js.error}</p>
+          <Button variant="outline" size="sm" onClick={onRetry} disabled={js.retrying}>
+            {js.retrying ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RotateCcw className="h-3.5 w-3.5" />
+            )}
+            Re-export
+          </Button>
+        </div>
       ) : js.status === "done" && js.url ? (
         <a href={js.url} target="_blank" rel="noreferrer" download>
           <Button variant="primary" size="sm">

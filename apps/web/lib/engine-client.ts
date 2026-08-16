@@ -336,6 +336,16 @@ export interface ExportMatrixResponse {
   jobs: ExportMatrixJob[];
 }
 
+/** One row from GET /api/projects/:id/exports (persistent per-project list). */
+export interface ExportListItem {
+  jobId: string;
+  status: "queued" | "rendering" | "done" | "error";
+  progress: number;
+  outputUrl?: string;
+  error?: string;
+  createdAt: number;
+}
+
 /* -------------------------------- stock (15-P2) --------------------------- */
 
 export type StockProvider = "pexels" | "freesound";
@@ -1106,6 +1116,23 @@ export const engine = {
       outputUrl?: string;
       error?: string;
     }>(`/api/exports/${encodeURIComponent(jobId)}`),
+
+  /**
+   * Persistent per-project exports list — in-flight and recent jobs
+   * regardless of which browser session/dialog started them. Backs the
+   * Export dialog's "reopen and it's still there" view.
+   */
+  listProjectExports: (id: string, limit = 20) =>
+    req<{ exports: ExportListItem[] }>(
+      `/api/projects/${encodeURIComponent(id)}/exports?limit=${limit}`,
+    ),
+
+  /** Re-run a failed/interrupted export (plain project export, default settings). */
+  retryExport: (jobId: string) =>
+    req<{ jobId: string }>(`/api/exports/${encodeURIComponent(jobId)}/retry`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 
   /**
    * Wave 15-P2: social export matrix. Queues one export job per requested
