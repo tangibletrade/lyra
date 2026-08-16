@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { guard, jsonContent, type ToolResult } from "./helpers.js";
 import { listProjects, listAssets, type AssetMeta } from "../db/repo.js";
-import { semanticSearch, type SearchResult } from "../ai/search.js";
+import { semanticSearch, type SearchResult, type SearchFilters } from "../ai/search.js";
 
 /**
  * MCP module — library-wide semantic search. Loaded from index.ts (not
@@ -142,7 +142,7 @@ export function registerLibraryTools(
 
   register(
     "searchLibrary",
-    "Semantic search across EVERY project you own — not just one. Same CLIP visual + MiniLM transcript blend as searchProjectAssets, merged and ranked across your whole library so you can pull a moment from any video you've ever uploaded. Returns {projectId, assetId, matchType:'visual'|'transcript'|'substring', score, timestamp?, snippet?, thumbUrl?, duplicateLocations?} per result — when the same clip (by filename+kind+duration) turns up in more than one of your projects (e.g. after using project-duplicate), only the best-scoring row is returned and its other locations are listed in duplicateLocations instead of eating separate slots in `limit`. Assets whose frame embeddings came from a superseded vision model are excluded from visual scoring (not mis-scored) — see visionIndexStatus/reindexVision if results look thin.",
+    "Semantic search across EVERY project you own — not just one. Same CLIP visual + MiniLM transcript blend as searchProjectAssets, merged and ranked across your whole library so you can pull a moment from any video you've ever uploaded. Optionally narrow by WHEN (after/before, ISO-8601 dates) and/or WHERE (near lat/lon + radiusKm, straight-line haversine distance) before ranking — both compose with the text query and with each other (e.g. \"someone talking\" + after 2026-07-01 + within 5km of a point). There is no place-name lookup: `near` takes coordinates only, never a city or address. Assets whose files carry no recording-time or GPS metadata (common — e.g. WhatsApp-processed clips strip it) are excluded whenever the corresponding filter is active, since they can't prove they satisfy it; with no filters passed, results are exactly as if filtering didn't exist. Returns {projectId, assetId, matchType:'visual'|'transcript'|'substring', score, timestamp?, snippet?, thumbUrl?, recordedAt?, location?, duplicateLocations?} per result — when the same clip (by filename+kind+duration) turns up in more than one of your projects (e.g. after using project-duplicate), only the best-scoring row is returned and its other locations are listed in duplicateLocations instead of eating separate slots in `limit`. Assets whose frame embeddings came from a superseded vision model are excluded from visual scoring (not mis-scored) — see visionIndexStatus/reindexVision if results look thin.",
     {
       query: z.string(),
       limit: z
@@ -152,8 +152,45 @@ export function registerLibraryTools(
         .max(50)
         .optional()
         .describe("Max results across the whole library (default 12)."),
+      after: z
+        .string()
+        .optional()
+        .describe("Only assets recorded on/after this ISO-8601 date/time."),
+      before: z
+        .string()
+        .optional()
+        .describe("Only assets recorded on/before this ISO-8601 date/time."),
+      lat: z
+        .number()
+        .optional()
+        .describe("Latitude of the search point, for the location proximity filter."),
+      lon: z
+        .number()
+        .optional()
+        .describe("Longitude of the search point, for the location proximity filter."),
+      radiusKm: z
+        .number()
+        .positive()
+        .optional()
+        .describe("Radius in kilometers around (lat, lon). Required together with lat/lon to filter by location."),
     },
-    async ({ query, limit }: { query: string; limit?: number }) =>
+    async ({
+      query,
+      limit,
+      after,
+      before,
+      lat,
+      lon,
+      radiusKm,
+    }: {
+      query: string;
+      limit?: number;
+      after?: string;
+      before?: string;
+      lat?: number;
+      lon?: number;
+      radiusKm?: number;
+    }) =>
       guard(async () => {
         // Owner-scoped by construction: listProjects() only returns projects
         // the current ALS user owns, and listAssets(id) re-checks ownership
@@ -166,10 +203,22 @@ export function registerLibraryTools(
           allAssets.push(...(await listAssets(p.id)));
         }
         const effectiveLimit = limit ?? 12;
+        const filters: SearchFilters | undefined =
+          after || before || (lat !== undefined && lon !== undefined && radiusKm !== undefined)
+            ? {
+                after,
+                before,
+                near:
+                  lat !== undefined && lon !== undefined && radiusKm !== undefined
+                    ? { lat, lon, radiusKm }
+                    : undefined,
+              }
+            : undefined;
         const { results, mode } = await semanticSearch(
           query,
           allAssets,
           overfetchLimit(effectiveLimit),
+          filters,
         );
         const deduped = dedupeAcrossProjects(results, allAssets).slice(
           0,
