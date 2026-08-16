@@ -60,6 +60,22 @@ export interface Sam2SegmentOptions {
   threshold?: number;
   /** Max polygon points a `path` Mask carries. Default 40. */
   maxPoints?: number;
+  /**
+   * OPTIONAL STRETCH (mask-track.ts): feed a previous call's raw 256x256
+   * logit plane (see `Sam2SegmentResult.maskLogits`) back in as `input_masks`
+   * with `has_input_masks=1`, the cheapest available stabilizer for
+   * re-prompting the same subject on a nearby frame. Omit for the original,
+   * proven single-frame behavior — this field is additive-only and leaves
+   * `smartMask`'s call path byte-identical (zero plane, `has_input_masks=0`).
+   */
+  previousMaskLogits?: Float32Array;
+  /**
+   * OPTIONAL STRETCH: also return the chosen proposal's raw 256x256 logit
+   * plane (pre-sigmoid, uncropped) in the result, for a caller to pass back
+   * in as `previousMaskLogits` on the next frame. Costs one extra typed-array
+   * copy; default false.
+   */
+  returnLogits?: boolean;
 }
 
 export interface Sam2SegmentResult {
@@ -69,6 +85,8 @@ export interface Sam2SegmentResult {
   score: number;
   /** Rough confidence signal: fraction of the (unpadded) frame the mask covers. */
   areaFraction: number;
+  /** Only present when `opts.returnLogits` was set. Raw 256x256 logits, pre-sigmoid, uncropped. */
+  maskLogits?: Float32Array;
 }
 
 /* ------------------------------ lazy sessions ------------------------------ */
@@ -208,12 +226,18 @@ export async function segment(
 
   const inputPoints = new ort.Tensor("float32", Float32Array.from(coords), [1, numPoints, 2]);
   const inputLabels = new ort.Tensor("float32", Float32Array.from(labels), [1, numPoints]);
+  // Stretch stabilizer (default off, see Sam2SegmentOptions.previousMaskLogits):
+  // when absent this is byte-identical to the original zero-plane behavior.
   const inputMasks = new ort.Tensor(
     "float32",
-    new Float32Array(MASK_SIZE * MASK_SIZE),
+    opts.previousMaskLogits ?? new Float32Array(MASK_SIZE * MASK_SIZE),
     [1, 1, MASK_SIZE, MASK_SIZE],
   );
-  const hasInputMasks = new ort.Tensor("float32", Float32Array.from([0]), [1]);
+  const hasInputMasks = new ort.Tensor(
+    "float32",
+    Float32Array.from([opts.previousMaskLogits ? 1 : 0]),
+    [1],
+  );
 
   const decOut = await decoder.run({
     image_embeddings: encOut.image_embeddings,
@@ -264,5 +288,19 @@ export async function segment(
   });
   if (!polygon) return null;
 
-  return { points: polygon.points, score: bestScore, areaFraction: polygon.areaFraction };
+  let maskLogits: Float32Array | undefined;
+  if (opts.returnLogits) {
+    maskLogits = new Float32Array(MASK_SIZE * MASK_SIZE);
+    const raw = predMasks.data as ArrayLike<number>;
+    for (let i = 0; i < maskLogits.length; i++) {
+      maskLogits[i] = raw[planeOffset + i] as number;
+    }
+  }
+
+  return {
+    points: polygon.points,
+    score: bestScore,
+    areaFraction: polygon.areaFraction,
+    ...(maskLogits ? { maskLogits } : {}),
+  };
 }
