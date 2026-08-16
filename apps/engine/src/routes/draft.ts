@@ -5,12 +5,14 @@ import { planReferenceDraft, ReferenceDraftError } from "../ai/reference-draft.j
 import { planPacing, PacingError } from "../ai/pacing-ops.js";
 import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import { planGradeMatch, GradeError } from "../ai/grade-ops.js";
+import { planAudioFixOps } from "../ai/audio-ops.js";
+import { duckProject } from "../ai/ducking.js";
 import { applyOps, type OpSpec } from "../services/apply-ops.js";
 
 export const draftRoute = new Hono();
 
 export interface DraftStageReport {
-  stage: "place" | "pacing" | "captions" | "grade";
+  stage: "place" | "pacing" | "captions" | "grade" | "audio";
   status: "applied" | "skipped";
   message: string;
   code?: string;
@@ -116,10 +118,18 @@ export async function buildReferenceDraft(
     });
   } else {
     if (alreadyPlaced) {
-      // Explicit replace: clear the previous draft's clips before laying the
-      // new ones, so re-running never doubles them up.
+      // Explicit replace: clear the previous draft's clips AND its overlay
+      // (caption/text) items before laying the new ones. Captions are timed
+      // against the clips they were built on top of — leaving them behind
+      // when the clips are replaced orphans them against footage that no
+      // longer exists (words stretching past the new, shorter video track,
+      // then caption-over-black for the remainder). Re-running never doubles
+      // anything up because the whole prior draft, not just the video track,
+      // is cleared first.
       const priorIds = doc.tracks.flatMap((t) =>
-        t.items.filter((i) => i.type === "video" || i.type === "image").map((i) => i.id),
+        t.items
+          .filter((i) => i.type === "video" || i.type === "image" || i.type === "caption" || i.type === "text")
+          .map((i) => i.id),
       );
       if (priorIds.length > 0) {
         await run([{ op: "deleteItems", args: { itemIds: priorIds } }], "draft/build replace");
@@ -167,6 +177,33 @@ export async function buildReferenceDraft(
   try {
     const capPlan = await buildCaptionOps({ projectId, project: doc, assets, onlyGaps: true });
     await run(capPlan.ops, "draft/build captions");
+
+    // buildCaptionOps maps each caption to its underlying transcript word
+    // timing verbatim, so the last utterance's last word can run a couple
+    // hundred ms past the clip's trimmed-out point on the timeline. Clamp any
+    // caption/text tail back to the video track's own end so a build never
+    // leaves a caption-only sliver hanging past the last picture — the same
+    // failure mode (words surviving past the video they were built on) that
+    // the replace-path fix above targets, just at the tail instead of a
+    // whole stale set.
+    const maxVideoEnd = Math.max(
+      0,
+      ...doc.tracks.flatMap((t) =>
+        t.items.filter((i) => i.type === "video" || i.type === "image").map((i) => i.end),
+      ),
+    );
+    const clampOps: OpSpec[] = [];
+    for (const t of doc.tracks) {
+      for (const i of t.items) {
+        if ((i.type === "caption" || i.type === "text") && i.end > maxVideoEnd && i.start < maxVideoEnd) {
+          clampOps.push({ op: "editItemProperties", args: { itemId: i.id, patch: { end: maxVideoEnd } } });
+        }
+      }
+    }
+    if (clampOps.length > 0) {
+      await run(clampOps, "draft/build caption tail clamp");
+    }
+
     stages.push({
       stage: "captions",
       status: "applied",
@@ -197,6 +234,58 @@ export async function buildReferenceDraft(
     } else {
       throw err;
     }
+  }
+
+  /* -------------------------------------------------------------------- */
+  /* Stage 5: audio — clean/normalize the placed clips' own audio, then     */
+  /* duck any remaining bed under speech. 11 clips off 11 different        */
+  /* cameras otherwise play back at whatever level each one recorded at.   */
+  /* Never fatal: a bad source file or an absent transcript degrades this  */
+  /* stage to "skipped" with a code, exactly like pacing/captions/grade —  */
+  /* it must never unwind the draft already built.                        */
+  /* -------------------------------------------------------------------- */
+  try {
+    const audioFix = await planAudioFixOps(projectId, doc, assets);
+    if (audioFix.ops.length > 0) {
+      await run(audioFix.ops, "draft/build audio fix");
+    }
+
+    // duckProject re-loads the project itself and applies its own ops
+    // through applyOps (ai/ducking.ts:242-345) — it is intentionally always
+    // safe to call, returning a no-op "skipped" result when there are no
+    // speech spans (no transcript) rather than throwing.
+    const duck = await duckProject(projectId, {
+      source: { ...BUILD_SOURCE, label: "draft/build duck" },
+    });
+    const reloaded = await getProject(projectId);
+    if (reloaded) {
+      doc = reloaded.project;
+      version = reloaded.version;
+    } else {
+      version = duck.version;
+    }
+
+    const duckedCount = duck.results.length;
+    const duckNote =
+      duckedCount > 0
+        ? `ducked ${duckedCount} bed(s) under speech`
+        : "nothing to duck";
+    stages.push({
+      stage: "audio",
+      status: audioFix.status === "applied" || duckedCount > 0 ? "applied" : "skipped",
+      message: `${audioFix.message} (${duckNote})`,
+      code: audioFix.status === "skipped" && duckedCount === 0 ? audioFix.code : undefined,
+    });
+  } catch (err) {
+    // Belt-and-suspenders: planAudioFixOps/duckProject already swallow their
+    // own per-item failures, but the audio stage must never be able to throw
+    // and take the whole build down with it.
+    stages.push({
+      stage: "audio",
+      status: "skipped",
+      message: err instanceof Error ? err.message : "Audio stage failed unexpectedly.",
+      code: "AUDIO_STAGE_ERROR",
+    });
   }
 
   return { projectId, version, referenceFilename: reference.filename, stages };

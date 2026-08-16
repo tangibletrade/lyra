@@ -190,6 +190,19 @@ export interface ReferenceDraftPlan {
 const W_VISUAL = 0.7;
 const W_TAG = 0.2;
 const W_MOTION = 0.1;
+const DEFAULT_WEIGHTS: Weights = { visual: W_VISUAL, tag: W_TAG, motion: W_MOTION };
+/**
+ * The opener (shot 0) is the only shot most viewers ever see, and the closer
+ * is what the draft leaves them with — everything else is "the middle". The
+ * plain greedy pass gave neither any special treatment: shot 0 got whatever
+ * the index-order walk turned up first, and the last shot picked over
+ * leftovers after every other span had been retired. Weighting these two
+ * picks almost entirely on visual similarity — and assigning them BEFORE the
+ * greedy middle pass, so they choose from the full unused pool rather than
+ * scraps — is the cheapest fix that needs no new data: shot.index and
+ * shots.length already exist.
+ */
+const EDGE_WEIGHTS: Weights = { visual: 0.92, tag: 0.06, motion: 0.02 };
 /** Motion figures within this band count as "close enough" (full credit at 0). */
 const MOTION_BAND = 0.2;
 /**
@@ -242,8 +255,12 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
   const overlapsUsed = (assetId: string, start: number, end: number): boolean =>
     used.some((u) => u.assetId === assetId && start < u.end && end > u.start);
 
-  const assignments: ReferenceDraftAssignment[] = [];
-  for (const shot of storyboard.shots) {
+  // Keyed by shot.index rather than a flat push, because the opener/closer
+  // are assigned out of order (before the greedy middle pass) but must still
+  // land back in reference order for the ops emission below.
+  const assignmentsByIndex = new Map<number, ReferenceDraftAssignment>();
+
+  function assignShot(shot: StoryboardShot, weights: Weights): void {
     // Prefer a FULL-length placement first — otherwise a short clip that
     // merely scores well on tags/motion can beat a longer clip with a lower
     // but real visual score, leaving multi-second beats covered by
@@ -254,14 +271,14 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
     // different clips reads as a sequence; one clip winning three shots
     // because it happens to be long and on-topic reads as a mistake. Only
     // fall back to reusing an asset when no untouched one can cover the beat.
-    const usedAssetIds = new Set(assignments.map((a) => a.assetId));
+    const usedAssetIds = new Set([...assignmentsByIndex.values()].map((a) => a.assetId));
     let best: CandidateResult | null = null;
     let truncated = false;
     let note: string | undefined;
     for (const minLenRatio of [1, MIN_LENGTH_RATIO, 0]) {
       best =
-        bestCandidate(shot, footage, used, overlapsUsed, minLenRatio, usedAssetIds) ??
-        bestCandidate(shot, footage, used, overlapsUsed, minLenRatio, null);
+        bestCandidate(shot, footage, used, overlapsUsed, minLenRatio, usedAssetIds, weights) ??
+        bestCandidate(shot, footage, used, overlapsUsed, minLenRatio, null, weights);
       if (best) {
         truncated = minLenRatio < 1;
         if (minLenRatio === 0) {
@@ -270,7 +287,7 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
         break;
       }
     }
-    if (!best) continue; // every candidate on every asset was already used up
+    if (!best) return; // every candidate on every asset was already used up
 
     const isImage = best.asset.kind === "image";
     used.push({
@@ -278,7 +295,7 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
       start: isImage ? 0 : best.start,
       end: isImage ? Infinity : best.end, // retire the whole still, not just this span
     });
-    assignments.push({
+    assignmentsByIndex.set(shot.index, {
       shotIndex: shot.index,
       targetLength: round(shot.length),
       assetId: best.asset.id,
@@ -292,6 +309,24 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
       note,
     });
   }
+
+  // Open on the strongest shot, land the ending: assign the opener and closer
+  // FIRST, against the full unused pool, weighted almost entirely on visual
+  // match. Everything else falls back to the ordinary greedy middle pass,
+  // which now necessarily picks from what the edges left behind — same
+  // trade-off the reference itself makes, since a viewer forgives an
+  // unremarkable middle shot far more readily than a weak hook or ending.
+  const openShot = storyboard.shots[0]!;
+  const closeShot = storyboard.shots[storyboard.shots.length - 1]!;
+  assignShot(openShot, EDGE_WEIGHTS);
+  if (closeShot.index !== openShot.index) assignShot(closeShot, EDGE_WEIGHTS);
+
+  for (const shot of storyboard.shots) {
+    if (assignmentsByIndex.has(shot.index)) continue; // opener/closer already placed
+    assignShot(shot, DEFAULT_WEIGHTS);
+  }
+
+  const assignments = [...assignmentsByIndex.values()].sort((a, b) => a.shotIndex - b.shotIndex);
 
   if (assignments.length === 0) {
     throw new ReferenceDraftError(
@@ -355,6 +390,12 @@ function freeIntervals(
   return free;
 }
 
+interface Weights {
+  visual: number;
+  tag: number;
+  motion: number;
+}
+
 interface CandidateResult {
   asset: AssetMeta;
   start: number;
@@ -379,6 +420,7 @@ function bestCandidate(
   overlapsUsed: (assetId: string, start: number, end: number) => boolean,
   minLenRatio: number,
   excludeAssetIds: Set<string> | null,
+  weights: Weights = DEFAULT_WEIGHTS,
 ): CandidateResult | null {
   let best: CandidateResult | null = null;
 
@@ -404,7 +446,7 @@ function bestCandidate(
       const end = start + len;
       if (overlapsUsed(asset.id, start, end)) continue;
 
-      const s = scoreCandidate(shot, asset, start, end);
+      const s = scoreCandidate(shot, asset, start, end, weights);
       if (!best || s.total > best.score) {
         best = { asset, start, end, score: s.total, visual: s.visual, tag: s.tag, motion: s.motion };
       }
@@ -426,6 +468,7 @@ function scoreCandidate(
   asset: AssetMeta,
   start: number,
   end: number,
+  weights: Weights = DEFAULT_WEIGHTS,
 ): ScoreBreakdown {
   let visual = 0;
   if (shot.embedding && visionFramesUsable(asset)) {
@@ -440,7 +483,12 @@ function scoreCandidate(
     shot.motion != null && asset.motion != null
       ? Math.max(0, 1 - Math.abs(shot.motion - asset.motion) / MOTION_BAND)
       : 0;
-  return { visual, tag, motion, total: W_VISUAL * visual + W_TAG * tag + W_MOTION * motion };
+  return {
+    visual,
+    tag,
+    motion,
+    total: weights.visual * visual + weights.tag * tag + weights.motion * motion,
+  };
 }
 
 /** Fraction of the shot's tags also present on the candidate asset. */
