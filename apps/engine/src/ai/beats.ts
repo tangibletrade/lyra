@@ -1,7 +1,12 @@
 import { runFfmpeg } from "../media/ffmpeg.js";
+import { beatBackendPreference, runBeatThis, tempoFromBeats } from "./beat-this.js";
 
 /**
- * Wave 12B — beat/onset detection in pure Node (no deps).
+ * Beat/onset detection. Two backends behind `analyzeBeatsFile` — the optional
+ * `beat_this` learned tracker (ai/beat-this.ts) and, when it is unavailable,
+ * the pure-Node DSP below.
+ *
+ * Wave 12B — the DSP path: beat/onset detection in pure Node (no deps).
  *
  * Pipeline (all hand-rolled DSP):
  *   1. ffmpeg → mono 22.05kHz f32 PCM.
@@ -25,6 +30,20 @@ export interface BeatAnalysis {
   beats: number[];
   /** Raw detected onset times (seconds). */
   onsets: number[];
+  /**
+   * Bar starts (seconds), a subset of `beats`. Cutting on downbeats reads as
+   * musical where cutting on beats reads as busy, so this is the more useful
+   * grid for montage — see `downbeatsEstimated` before trusting it.
+   */
+  downbeats?: number[];
+  /**
+   * True when `downbeats` is "every 4th beat" rather than a real detection
+   * (the DSP backend has no bar model). Consumers that care about musical
+   * correctness should say so in the UI rather than presenting it as detected.
+   */
+  downbeatsEstimated?: boolean;
+  /** Which backend produced this analysis. */
+  source?: "beat_this" | "dsp";
 }
 
 /* ------------------------------ constants -------------------------------- */
@@ -441,7 +460,7 @@ function materializeGrid(
  * tempo refinement and phase; envelope autocorrelation seeds the candidate
  * periods (and their octave relatives) so we search the right neighbourhood.
  */
-export async function analyzeBeatsFile(
+export async function analyzeBeatsDsp(
   inputPath: string,
   durationSec?: number,
 ): Promise<BeatAnalysis | null> {
@@ -496,5 +515,59 @@ export async function analyzeBeatsFile(
       phaseSec: chosen.phaseSec,
     };
   const grid = materializeGrid(refined.periodSec, refined.phaseSec, dur);
-  return { bpm: grid.bpm, offset: grid.offset, beats: grid.beats, onsets };
+  return {
+    bpm: grid.bpm,
+    offset: grid.offset,
+    beats: grid.beats,
+    onsets,
+    // The DSP path has no bar-level model; assume 4/4 from the first beat. It
+    // is a usable cutting guide, but it is an assumption, not a detection —
+    // hence `downbeatsEstimated`.
+    downbeats: grid.beats.filter((_, i) => i % 4 === 0),
+    downbeatsEstimated: true,
+    source: "dsp",
+  };
+}
+
+/* --------------------------- backend dispatch ----------------------------- */
+
+/**
+ * Full beat analysis for a media file, via the best available backend.
+ *
+ *   - `beat_this` (CPJKU) when the optional Python sidecar is installed. A
+ *     learned tracker: holds tempo through rubato, sparse percussion, and live
+ *     drift, and detects real DOWNBEATS rather than assuming 4/4.
+ *   - the in-process spectral-flux DSP otherwise — no dependencies, strong on
+ *     steady percussive material, which is most music people cut to.
+ *
+ * `LYRA_BEAT_BACKEND=dsp` pins the old behaviour; `=beat_this` makes the
+ * sidecar mandatory-if-present (still falls back rather than failing the job,
+ * but logs loudly). Default `auto` prefers beat_this and is silent when absent.
+ *
+ * Returns null if the audio is effectively silent / too short.
+ */
+export async function analyzeBeatsFile(
+  inputPath: string,
+  durationSec?: number,
+): Promise<BeatAnalysis | null> {
+  const pref = beatBackendPreference();
+  if (pref !== "dsp") {
+    const bt = await runBeatThis(inputPath);
+    if (bt) {
+      const { bpm, offset } = tempoFromBeats(bt.beats);
+      return {
+        bpm,
+        offset,
+        beats: bt.beats,
+        // beat_this reports beats, not raw transients. Onsets feed snapping and
+        // the waveform ticks, and beats are the useful subset for both, so we
+        // publish them there too rather than leaving the field empty.
+        onsets: bt.beats,
+        downbeats: bt.downbeats,
+        downbeatsEstimated: false,
+        source: "beat_this",
+      };
+    }
+  }
+  return analyzeBeatsDsp(inputPath, durationSec);
 }

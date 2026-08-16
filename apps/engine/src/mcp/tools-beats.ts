@@ -98,7 +98,7 @@ export function registerBeatTools(
   /* ------------------------------ analyzeBeats --------------------------- */
   register(
     "analyzeBeats",
-    "Detect tempo, beat grid, and onsets for an AUDIO or video-with-audio asset (pure-Node spectral-flux DSP). Persists meta.beats {bpm, offset, beats[], onsets[]} on the asset and returns them. Use before cutToBeats, or to refresh a stale grid. Beats are used by the timeline 'Snap to beats' toggle and the beat ticks on audio clips.",
+    "Detect tempo, beat grid, downbeats, and onsets for an AUDIO or video-with-audio asset. Uses the beat_this learned tracker when the optional Python sidecar is installed (real downbeats, holds tempo through drift/rubato), else the built-in spectral-flux DSP (downbeats assumed 4/4 — check `downbeatsEstimated`). Persists meta.beats {bpm, offset, beats[], onsets[], downbeats[], source} and returns it. Use before cutToBeats, or to refresh a stale grid. Beats drive the timeline 'Snap to beats' toggle and the beat ticks on audio clips. Prefer cutting on downbeats for montage — beat-rate cuts read as busy.",
     {
       ...projectIdParam,
       assetId: z.string().describe("Audio or video asset id to analyze."),
@@ -134,7 +134,7 @@ export function registerBeatTools(
           assetId: args.assetId,
           beats: result,
           summary: result
-            ? `Detected ${result.bpm} BPM (${result.beats.length} beats, ${result.onsets.length} onsets).`
+            ? `Detected ${result.bpm} BPM via ${result.source ?? "dsp"} (${result.beats.length} beats, ${result.downbeats?.length ?? 0} downbeats${result.downbeatsEstimated ? ", assumed 4/4" : ""}, ${result.onsets.length} onsets).`
             : "No beats detected (silent or too short).",
         });
       }),
@@ -165,6 +165,12 @@ export function registerBeatTools(
         .describe(
           "'sequential' (default): videos placed in order, cycling. 'spread': videos distributed round-robin across segments.",
         ),
+      grid: z
+        .enum(["beats", "downbeats"])
+        .optional()
+        .describe(
+          "Which grid to cut against. 'beats' (default) is every beat; 'downbeats' is bar starts — musically stronger cut points, and detected properly when analyzeBeats ran on the beat_this backend. With 'downbeats', everyNBeats counts bars.",
+        ),
       trackId: z
         .string()
         .optional()
@@ -176,6 +182,7 @@ export function registerBeatTools(
       videoAssetIds?: string[];
       everyNBeats?: number;
       trimStrategy?: "spread" | "sequential";
+      grid?: "beats" | "downbeats";
       trackId?: string;
     }) =>
       guard(async () => {
@@ -196,14 +203,20 @@ export function registerBeatTools(
 
         const audioAsset = await getAsset(pid, audioItem.assetId);
         if (!audioAsset) throw new Error(`ASSET_NOT_FOUND: ${audioItem.assetId}`);
-        const grid = audioAsset.beats?.beats;
-        if (!grid || grid.length < 2) {
+        const wantDownbeats = args.grid === "downbeats";
+        // Fall back to the beat grid when downbeats were asked for but none
+        // were detected — a cut on beats is better than an error.
+        const sourceGrid =
+          wantDownbeats && (audioAsset.beats?.downbeats?.length ?? 0) >= 2
+            ? audioAsset.beats!.downbeats!
+            : audioAsset.beats?.beats;
+        if (!sourceGrid || sourceGrid.length < 2) {
           throw new Error(
             "NO_BEATS: audio asset has no beat grid. Run analyzeBeats on it first.",
           );
         }
 
-        const beats = timelineBeatsForItem(audioItem, grid);
+        const beats = timelineBeatsForItem(audioItem, sourceGrid);
         if (beats.length < 2) {
           throw new Error(
             "NO_BEATS_IN_SPAN: no beat grid falls within the audio item's span.",
