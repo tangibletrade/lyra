@@ -157,7 +157,12 @@ const defs: EffectDef[] = [
     name: "lumetri-color-lite",
     label: "Lumetri Color (Lite)",
     category: "color",
-    description: "Basic color grade: exposure, temperature, tint, highlights, shadows.",
+    description:
+      "Basic color grade: exposure, temperature, tint, highlights, shadows, " +
+      "per-channel lift/gamma/gain color wheels, and vibrance. The wheel and " +
+      "vibrance params render through an SVG filter (see apply.ts) — CSS " +
+      "filters alone can't express independent shadow/mid/highlight color " +
+      "balance. All nine wheel channels and vibrance default to neutral (0).",
     supportedTypes: VISUAL_MEDIA,
     params: [
       { key: "exposure", label: "Exposure", type: "number", default: 0, min: -2, max: 2, step: 0.01, animatable: true },
@@ -165,6 +170,24 @@ const defs: EffectDef[] = [
       { key: "tint", label: "Tint", type: "number", default: 0, min: -100, max: 100, step: 1, animatable: true },
       { key: "highlights", label: "Highlights", type: "number", default: 0, min: -100, max: 100, step: 1, animatable: true },
       { key: "shadows", label: "Shadows", type: "number", default: 0, min: -100, max: 100, step: 1, animatable: true },
+      // Lift/gamma/gain: three signed per-channel offsets each (not the
+      // classical 0..2 multipliers) so every wheel param shares one "0 =
+      // neutral" convention with the rest of the effect and with grade-ops'
+      // amounts. See effects/apply.ts `channelCurve` for how these three
+      // combine into a single affine+gamma curve per channel.
+      { key: "liftR", label: "Lift R", type: "number", default: 0, min: -1, max: 1, step: 0.01, animatable: true },
+      { key: "liftG", label: "Lift G", type: "number", default: 0, min: -1, max: 1, step: 0.01, animatable: true },
+      { key: "liftB", label: "Lift B", type: "number", default: 0, min: -1, max: 1, step: 0.01, animatable: true },
+      { key: "gammaR", label: "Gamma R", type: "number", default: 0, min: -0.9, max: 2, step: 0.01, animatable: true },
+      { key: "gammaG", label: "Gamma G", type: "number", default: 0, min: -0.9, max: 2, step: 0.01, animatable: true },
+      { key: "gammaB", label: "Gamma B", type: "number", default: 0, min: -0.9, max: 2, step: 0.01, animatable: true },
+      { key: "gainR", label: "Gain R", type: "number", default: 0, min: -1, max: 1, step: 0.01, animatable: true },
+      { key: "gainG", label: "Gain G", type: "number", default: 0, min: -1, max: 1, step: 0.01, animatable: true },
+      { key: "gainB", label: "Gain B", type: "number", default: 0, min: -1, max: 1, step: 0.01, animatable: true },
+      // Vibrance: positive values boost low-saturation pixels more than
+      // already-saturated ones (protects skin tones); negative values do the
+      // reverse (desaturate the least-colorful pixels first). See apply.ts.
+      { key: "vibrance", label: "Vibrance", type: "number", default: 0, min: -1, max: 1, step: 0.01, animatable: true },
     ],
   },
   {

@@ -15,8 +15,12 @@ import { pickFrameTimestamps } from "./scenes.js";
  * from each placed clip's own source media, and nudges the clips that are
  * actually off toward the reference using the brightness/contrast/saturation
  * effects the registry already ships, plus lumetri-color-lite's temperature
- * for the warm/cool cast those three exposure-only levers can't touch — no
- * new rendering path, no stored analysis field, the reference's profile is
+ * for the warm/cool cast those three exposure-only levers can't touch and its
+ * vibrance (once the wheels/vibrance work landed in effects/apply.ts) for
+ * saturation boosts specifically — vibrance's own already-saturated-pixels
+ * protection is a better match for "raise mean saturation toward the
+ * reference" than a flat multiplier ever was (see the ratio>1 branch below).
+ * No new rendering path, no stored analysis field, the reference's profile is
  * measured on demand from its media file exactly like `extractPalette` is.
  *
  * Returns ops rather than applying them, exactly like pacing/captions, so the
@@ -70,7 +74,13 @@ export interface GradeClipChange {
   before: GradeProfile;
   after: { luma: number; contrast: number; saturation: number; warmth: number };
   /** Only the metrics that were actually outside tolerance carry an amount. */
-  amounts: { brightness?: number; contrast?: number; saturation?: number; temperature?: number };
+  amounts: {
+    brightness?: number;
+    contrast?: number;
+    saturation?: number;
+    temperature?: number;
+    vibrance?: number;
+  };
 }
 
 export interface GradePlan {
@@ -146,6 +156,7 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
   const contrastRange = contrastDef.params[0]!;
   const saturationRange = saturationDef.params[0]!;
   const temperatureRange = lumetriDef.params.find((p) => p.key === "temperature")!;
+  const vibranceRange = lumetriDef.params.find((p) => p.key === "vibrance")!;
 
   const ops: Array<{ op: string; args: Record<string, unknown> }> = [];
   const changes: GradeClipChange[] = [];
@@ -168,6 +179,7 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
     let contrastAmount: number | undefined;
     let saturationAmount: number | undefined;
     let temperatureAmount: number | undefined;
+    let vibranceAmount: number | undefined;
 
     if (
       Math.abs(refProfile.luma - profile.luma) > tolerance &&
@@ -243,14 +255,39 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
        * and desaturating are both visible damage, so neither direction gets the
        * headroom that brightening does.
        */
-      const SATURATION_MIN = 0.8;
-      const SATURATION_MAX = 1.35;
-      saturationAmount = clamp(
-        refProfile.saturation / profile.saturation,
-        Math.max(saturationRange.min ?? 0, SATURATION_MIN),
-        Math.min(saturationRange.max ?? 3, SATURATION_MAX),
-      );
-      amounts.saturation = saturationAmount;
+      const ratio = refProfile.saturation / profile.saturation;
+      if (ratio > 1) {
+        /*
+         * Route boosts through vibrance, not blanket saturation.
+         *
+         * This branch is precisely the failure mode described above (2.3x
+         * saturation -> orange skin, cyan fringing): "boost color" and
+         * "boost EVERY pixel's color equally" were the same operation
+         * because `saturation` was the only lever that could add color.
+         * Vibrance (see effects/apply.ts) boosts low-saturation pixels more
+         * than already-vivid ones by construction, so the amount needed to
+         * correct the reference's mean saturation lands as a much gentler,
+         * skin-tone-safe push instead of a flat multiplier on everything.
+         * Desaturating (ratio < 1, below) stays on the plain `saturation`
+         * lever — uniformly pulling color OUT is safe; the risk was only
+         * ever in uniformly pushing it IN.
+         */
+        const VIBRANCE_BOOST_MAX = 0.4;
+        vibranceAmount = clamp(
+          ratio - 1,
+          0,
+          Math.min(vibranceRange.max ?? 1, VIBRANCE_BOOST_MAX),
+        );
+        amounts.vibrance = vibranceAmount;
+      } else {
+        const SATURATION_MIN = 0.8;
+        saturationAmount = clamp(
+          ratio,
+          Math.max(saturationRange.min ?? 0, SATURATION_MIN),
+          saturationRange.max ?? 3,
+        );
+        amounts.saturation = saturationAmount;
+      }
     }
     // Warmth is a signed delta ((r−b)/255), not a ratio — unlike the three
     // metrics above it can straddle zero, so dividing would blow up or flip
@@ -270,22 +307,38 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
       brightnessAmount == null &&
       contrastAmount == null &&
       saturationAmount == null &&
-      temperatureAmount == null
+      temperatureAmount == null &&
+      vibranceAmount == null
     ) {
       withinTolerance++;
       continue;
     }
 
-    const add: Array<{ name: string; params: Record<string, number> }> = [];
-    const update: Array<{ id: string; params: Record<string, number> }> = [];
+    // Keyed by name (for adds) / effect id (for updates) rather than pushed
+    // as flat arrays: temperature and vibrance can BOTH land on the same
+    // lumetri-color-lite instance now that vibrance exists alongside it, and
+    // writeEffects' `add` path mints a fresh effect id per array entry — two
+    // separate add entries for the same absent effect would silently create
+    // two lumetri-color-lite instances on one item instead of one with both
+    // params set. Merging here keeps "one call per underlying effect" true
+    // regardless of how many of its params this pass is touching.
+    const addByName = new Map<string, Record<string, number>>();
+    const updateById = new Map<string, Record<string, number>>();
     // `update`'s params merge onto the effect's existing params (see
     // writeEffects in ops.ts), so a multi-param effect like lumetri-color-lite
     // only has its named key touched — its other params (exposure, tint, …)
     // survive untouched.
     const pushEffect = (name: string, paramKey: string, amount: number) => {
       const existing = item.effects.find((e) => e.name === name);
-      if (existing) update.push({ id: existing.id, params: { [paramKey]: amount } });
-      else add.push({ name, params: { [paramKey]: amount } });
+      if (existing) {
+        const params = updateById.get(existing.id) ?? {};
+        params[paramKey] = amount;
+        updateById.set(existing.id, params);
+      } else {
+        const params = addByName.get(name) ?? {};
+        params[paramKey] = amount;
+        addByName.set(name, params);
+      }
     };
     if (brightnessAmount != null) pushEffect("brightness", "amount", brightnessAmount);
     if (contrastAmount != null) pushEffect("contrast", "amount", contrastAmount);
@@ -293,6 +346,11 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
     if (temperatureAmount != null) {
       pushEffect("lumetri-color-lite", "temperature", temperatureAmount);
     }
+    if (vibranceAmount != null) {
+      pushEffect("lumetri-color-lite", "vibrance", vibranceAmount);
+    }
+    const add = Array.from(addByName, ([name, params]) => ({ name, params }));
+    const update = Array.from(updateById, ([id, params]) => ({ id, params }));
 
     ops.push({
       op: "writeEffects",
@@ -311,7 +369,20 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
       after: {
         luma: round4(profile.luma * (brightnessAmount ?? 1)),
         contrast: round4(profile.contrast * (contrastAmount ?? 1)),
-        saturation: round4(profile.saturation * (saturationAmount ?? 1)),
+        // vibranceAmount only ever fires when saturationAmount didn't (see
+        // the ratio>1 branch above), so exactly one of these two terms is
+        // non-neutral. Vibrance doesn't scale mean saturation by a flat
+        // ratio — it boosts by headroom, less as a pixel's own saturation
+        // approaches its ceiling — so `profile.saturation * (1 + amount *
+        // (1 - profile.saturation))` is a mean-field approximation of that
+        // curve for reporting, not the exact per-pixel result the render
+        // produces.
+        saturation: round4(
+          saturationAmount != null
+            ? profile.saturation * saturationAmount
+            : profile.saturation *
+                (1 + (vibranceAmount ?? 0) * (1 - profile.saturation)),
+        ),
         // Temperature is an additive push on a signed delta, not a ratio —
         // add it back onto the pre-grade warmth the same way the effect does.
         warmth: round4(profile.warmth + (temperatureAmount ?? 0) / WARMTH_TO_TEMPERATURE),

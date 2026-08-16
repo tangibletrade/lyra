@@ -171,7 +171,7 @@ export const RenderItem: React.FC<RenderItemProps> = ({
 
   const { transform } = computeTransform(item, localTime);
   const effects = resolveEffects(item, localTime);
-  const { filter, overlays, chromatic } = applyEffects(effects);
+  const { filter, overlays, chromatic, svgFilters } = applyEffects(effects, item.id);
 
   // Wave 16-Q1: boundary transition CSS (opacity/clip-path/transform/filter)
   // around the item's edges. contentDuration excludes any crossfade extension.
@@ -259,6 +259,21 @@ export const RenderItem: React.FC<RenderItemProps> = ({
 
   return (
     <AbsoluteFill style={outerStyle}>
+      {/* Wheels/vibrance SVG filter defs referenced by `filter`'s url(#id).
+          Zero-size and only present when the item actually uses lift/gamma/
+          gain/vibrance (see buildGradeSvgFilter's neutral short-circuit) —
+          most items never render this node at all. One <svg> per graded
+          item per frame; flagged as a perf item worth measuring on very
+          large (100+ item) grade-heavy timelines, not yet load-tested here. */}
+      {svgFilters.length > 0 && (
+        <svg width={0} height={0} style={{ position: "absolute" }} aria-hidden="true">
+          <defs
+            dangerouslySetInnerHTML={{
+              __html: svgFilters.map((f) => f.svgFilterXml).join(""),
+            }}
+          />
+        </svg>
+      )}
       <div style={boxStyle}>
         {Object.keys(maskWrapStyle).length > 0 ? (
           <div style={{ width, height, ...maskWrapStyle }}>{content}</div>

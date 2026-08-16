@@ -19,6 +19,33 @@ export interface OverlaySpec {
   layers?: Array<{ filter: string; transform: string }>;
 }
 
+/**
+ * An SVG <filter> definition the box's CSS `filter` string references via
+ * `url(#id)`. This is the ONLY vehicle in this codebase that can express
+ * lift/gamma/gain (independent shadow/mid/highlight color balance) and
+ * vibrance (a saturation boost that varies by how saturated a pixel already
+ * is) — CSS filter functions are a fixed vocabulary (brightness/contrast/
+ * saturate/hue-rotate/…) with no per-channel-range or per-pixel-saturation
+ * primitive. render-item.tsx is responsible for rendering `svgFilterXml`
+ * into an actual `<svg><defs>` in the DOM; this module only computes it.
+ *
+ * Establishing this path (not extending one): grep confirms the only other
+ * `url(#lyra-...)` reference in the package (render-item.tsx's chromatic-
+ * aberration `url(#lyra-ca-r)`) points at an id defined nowhere — it has
+ * never rendered anything. The lone SVG filter that actually works today is
+ * the inline feTurbulence noise tile below, and that's a data-URI background
+ * image, not a `<filter>` applied via CSS `filter: url(#id)`. So this is new
+ * ground: ids MUST be unique per item instance (`lyra-grade-{itemId}-{fx.id}`)
+ * or every clip using this effect would resolve to whichever `<filter>` the
+ * DOM happens to register first under a shared id, since Remotion mounts all
+ * Sequences' content into one shared document.
+ */
+export interface SvgFilterDef {
+  id: string;
+  /** Inner XML for `<filter id="…">…</filter>`, incl. the wrapping tag. */
+  svgFilterXml: string;
+}
+
 export interface AppliedEffects {
   /** Combined CSS filter string (may be empty). */
   filter: string;
@@ -26,6 +53,8 @@ export interface AppliedEffects {
   overlays: OverlaySpec[];
   /** Whether chromatic-aberration wants layered channel clones of content. */
   chromatic?: { offset: number; angle: number };
+  /** SVG filter defs referenced by `filter` (see SvgFilterDef doc above). */
+  svgFilters: SvgFilterDef[];
 }
 
 function num(v: unknown, fallback: number): number {
@@ -50,10 +79,17 @@ function noiseDataUri(monochrome: boolean): string {
 
 /**
  * Compute the render primitives for a set of (already time-resolved) effects.
+ *
+ * `itemId` seeds SVG filter ids (see SvgFilterDef) so two clips both running
+ * lumetri-color-lite never collide in the shared Remotion DOM.
  */
-export function applyEffects(effects: readonly Effect[]): AppliedEffects {
+export function applyEffects(
+  effects: readonly Effect[],
+  itemId: string,
+): AppliedEffects {
   const filters: string[] = [];
   const overlays: OverlaySpec[] = [];
+  const svgFilters: SvgFilterDef[] = [];
   let chromatic: AppliedEffects["chromatic"];
 
   for (const fx of effects) {
@@ -121,6 +157,21 @@ export function applyEffects(effects: readonly Effect[]): AppliedEffects {
         // highlights/shadows -> contrast around midpoint
         const contrast = 1 + (highlights - shadows) / 400;
         if (contrast !== 1) filters.push(`contrast(${contrast})`);
+        // Wheels + vibrance: pushed AFTER the CSS approximations above so the
+        // SVG filter grades the already exposure/contrast-adjusted image,
+        // mirroring how a real Lumetri panel puts basic corrections ahead of
+        // the color wheels. Filter order is significant (render-item.tsx
+        // composes this string left-to-right with transition filters too),
+        // so this placement is a deliberate choice, not an accident of
+        // switch-statement order.
+        const gradeFilter = buildGradeSvgFilter(
+          `lyra-grade-${itemId}-${fx.id}`,
+          p,
+        );
+        if (gradeFilter) {
+          svgFilters.push(gradeFilter);
+          filters.push(`url(#${gradeFilter.id})`);
+        }
         break;
       }
       case "vignette": {
@@ -170,7 +221,195 @@ export function applyEffects(effects: readonly Effect[]): AppliedEffects {
     }
   }
 
-  return { filter: filters.join(" ").trim(), overlays, chromatic };
+  return { filter: filters.join(" ").trim(), overlays, chromatic, svgFilters };
+}
+
+/**
+ * Per-channel lift/gamma/gain -> a single affine-then-power curve:
+ *   out = clamp(in * slope + intercept, 0, 1) ^ exponent
+ * where slope/intercept fold lift (shadow offset) and gain (highlight
+ * offset) together, and exponent is the gamma (midtone) term. At lift=gain=
+ * gamma=0 this reduces to slope=1, intercept=0, exponent=1 — the identity —
+ * so neutral params are guaranteed to be a no-op rather than merely "close".
+ *
+ * Why gain reads mostly on highlights and lift mostly on shadows despite
+ * both being applied by the same multiply-then-add: gain is multiplicative
+ * (scales `in`, so its absolute effect grows with `in` — biggest near 1) and
+ * lift is additive (a constant shift, so it's the dominant term when `in` is
+ * near 0 and gets diluted, relatively, as `in` grows). This is the standard
+ * lift/gamma/gain formulation used by color-grading tools (DaVinci, Lumetri).
+ */
+function channelCurve(
+  lift: number,
+  gamma: number,
+  gain: number,
+): { slope: number; intercept: number; exponent: number } {
+  const slope = 1 + gain - lift;
+  const intercept = lift;
+  // Registry floors gamma at -0.9 so (1+gamma) never reaches 0, but clamp
+  // again here defensively since params can arrive from outside the
+  // registry's own UI (e.g. a hand-written writeEffects call).
+  const exponent = 1 / (1 + Math.max(gamma, -0.95));
+  return { slope, intercept, exponent };
+}
+
+/** feFuncR/G/B/A children for one feComponentTransfer, type="linear". */
+function linearFuncs(r: number, ri: number, g: number, gi: number, b: number, bi: number): string {
+  return (
+    `<feFuncR type="linear" slope="${r}" intercept="${ri}"/>` +
+    `<feFuncG type="linear" slope="${g}" intercept="${gi}"/>` +
+    `<feFuncB type="linear" slope="${b}" intercept="${bi}"/>` +
+    `<feFuncA type="identity"/>`
+  );
+}
+
+/** feFuncR/G/B/A children for one feComponentTransfer, type="gamma" (all channels share one exponent). */
+function gammaFuncs(exponent: number): string {
+  const f = `type="gamma" amplitude="1" exponent="${exponent}" offset="0"`;
+  return `<feFuncR ${f}/><feFuncG ${f}/><feFuncB ${f}/><feFuncA type="identity"/>`;
+}
+
+/** feFuncR/G/B invert (1-x), feFuncA passthrough — a single-input negation. */
+function invertFuncs(): string {
+  const inv = `type="linear" slope="-1" intercept="1"`;
+  return `<feFuncR ${inv}/><feFuncG ${inv}/><feFuncB ${inv}/><feFuncA type="identity"/>`;
+}
+
+/**
+ * Vibrance as a saturation-dependent boost: decompose the graded image into
+ * luminance + (above-luminance magnitude) + (below-luminance magnitude), run
+ * each nonnegative magnitude through a gamma curve (exponent < 1 raises small
+ * inputs proportionally more than large ones and leaves 0 and 1 fixed —
+ * "boost low, protect already-saturated, never invent color in a gray
+ * pixel"), then recombine signed. A plain feColorMatrix `saturate()` can't do
+ * this: it scales chroma by one constant factor everywhere, boosting the
+ * MOST-saturated pixels the most in absolute terms — the opposite of
+ * vibrance.
+ *
+ * HARD-WON CONSTRAINT — verified by hand against this rendering engine
+ * (Chromium via canvas `ctx.filter`, cross-checked against the actual
+ * server-rendered project frame): `feComposite operator="arithmetic"`
+ * recomputes ALPHA with the SAME k1..k4 formula as color. Two fully-opaque
+ * inputs (alpha=1 each) subtracted (k2=1,k3=-1) yield alpha=1-1=0, and once
+ * alpha hits exactly 0 this renderer discards the color too — every pixel
+ * comes back (0,0,0,0), not the graded result. This makes the "obvious"
+ * design (subtract to get a signed diff from luminance, boost, add back)
+ * silently render as a black hole rather than a grade. There is no `k`
+ * combination that both computes a genuine per-channel subtraction AND keeps
+ * alpha at a safe nonzero constant (the same coefficients multiply both).
+ *
+ * The fix: never let a subtraction see two alpha=1 inputs.
+ *   - `feBlend` (lighten/darken/difference) composites alpha via the normal
+ *     Porter-Duff "over" model regardless of blend mode, so it stays safe —
+ *     used here to get magnitudes (`|a-b|`) without arithmetic.
+ *   - `feComposite` ADD (k2=1,k3=1) is safe too: alpha sums to 2 and clamps
+ *     to 1, never to 0.
+ *   - The one recombination that's genuinely a subtraction (`lum - negBoost`)
+ *     is rewritten via inversion (`1 - x`, a single-input feComponentTransfer
+ *     — no second alpha=1 operand involved) so it becomes an ADD in disguise:
+ *     `lum - negBoost = 1 - ((1-lum) + negBoost)`.
+ *   - Folding the highlight and shadow branches into one result uses the
+ *     same trick again: `lum + posBoost - negBoost = 1 - ((1-(lum+posBoost))
+ *     + negBoost)`, which needs no subtraction operator anywhere.
+ *
+ * The boost curve itself also needs a specific shape, not just any concave
+ * gamma. `f(x)=x^exponent` with two fixed endpoints f(0)=0, f(1)=1 is
+ * necessarily a "hump" (f(x)-x rises off of 0, peaks, falls back to 0) — no
+ * concave curve through those endpoints can be monotonically decreasing
+ * (that would require f(0) to already exceed the identity line by the most).
+ * A mild exponent (e.g. the naive `2^-vibrance`) puts that hump's peak around
+ * x≈0.3, which can leave a very-high-saturation population (x≈0.8, past the
+ * peak but not by much) gaining MORE than a very-low one (x≈0.01, still on
+ * the shallow rising part) — the opposite of what "vibrance" means and of
+ * what the acceptance check compares. Scaling the exponent by
+ * VIBRANCE_EXPONENT_SCALE pushes the hump's peak close to 0 so that both a
+ * realistic low-saturation and high-saturation population sit on its
+ * descending side, with the low one closer to the peak (bigger gain).
+ */
+function vibranceStage(inputResult: string, exponent: number): { xml: string; outputResult: string } {
+  const boost = gammaFuncs(exponent);
+  const xml =
+    `<feColorMatrix in="${inputResult}" type="saturate" values="0" result="vibLum"/>` +
+    // Magnitudes via feBlend (alpha-safe), not feComposite subtract.
+    `<feBlend in="${inputResult}" in2="vibLum" mode="lighten" result="vibHi"/>` +
+    `<feBlend in="${inputResult}" in2="vibLum" mode="darken" result="vibLo"/>` +
+    `<feBlend in="vibHi" in2="vibLum" mode="difference" result="vibPos"/>` +
+    `<feBlend in="vibLum" in2="vibLo" mode="difference" result="vibNeg"/>` +
+    `<feComponentTransfer in="vibPos" result="vibPosBoost">${boost}</feComponentTransfer>` +
+    `<feComponentTransfer in="vibNeg" result="vibNegBoost">${boost}</feComponentTransfer>` +
+    // vibHiResult = lum + posBoost (ADD only — safe).
+    `<feComposite in="vibLum" in2="vibPosBoost" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="vibHiResult"/>` +
+    // Fold in the shadow side via inversion instead of subtracting:
+    // final = lum + posBoost - negBoost = 1 - ((1-vibHiResult) + negBoost).
+    `<feComponentTransfer in="vibHiResult" result="vibInvHi">${invertFuncs()}</feComponentTransfer>` +
+    `<feComposite in="vibInvHi" in2="vibNegBoost" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="vibSumInv"/>` +
+    `<feComponentTransfer in="vibSumInv" result="vibOut">${invertFuncs()}</feComponentTransfer>`;
+  return { xml, outputResult: "vibOut" };
+}
+
+/**
+ * Build the wheels+vibrance SVG filter for one lumetri-color-lite instance,
+ * or `undefined` if every relevant param is at its neutral default (0) — the
+ * frame-identity acceptance check depends on this filter being fully absent,
+ * not merely a no-op `<filter>`, both to guarantee pixel-exactness and to
+ * avoid paying an extra per-item, per-frame SVG rasterization cost on
+ * projects that never touch the feature (see file-level perf note below).
+ */
+function buildGradeSvgFilter(
+  id: string,
+  p: Record<string, unknown>,
+): SvgFilterDef | undefined {
+  const liftR = num(p.liftR, 0), liftG = num(p.liftG, 0), liftB = num(p.liftB, 0);
+  const gammaR = num(p.gammaR, 0), gammaG = num(p.gammaG, 0), gammaB = num(p.gammaB, 0);
+  const gainR = num(p.gainR, 0), gainG = num(p.gainG, 0), gainB = num(p.gainB, 0);
+  const vibrance = num(p.vibrance, 0);
+
+  const wheelsNeutral =
+    liftR === 0 && liftG === 0 && liftB === 0 &&
+    gammaR === 0 && gammaG === 0 && gammaB === 0 &&
+    gainR === 0 && gainG === 0 && gainB === 0;
+  if (wheelsNeutral && vibrance === 0) return undefined;
+
+  const r = channelCurve(liftR, gammaR, gainR);
+  const g = channelCurve(liftG, gammaG, gainG);
+  const b = channelCurve(liftB, gammaB, gainB);
+
+  let body =
+    `<feComponentTransfer in="SourceGraphic" result="graded1">` +
+    linearFuncs(r.slope, r.intercept, g.slope, g.intercept, b.slope, b.intercept) +
+    `</feComponentTransfer>` +
+    `<feComponentTransfer in="graded1"${vibrance !== 0 ? ' result="graded2"' : ""}>` +
+    // Each channel has its own gamma exponent here (R/G/B may differ), so
+    // this is built inline rather than via the `gammaFuncs` helper below,
+    // which assumes one exponent shared across channels — true only for
+    // vibrance's luminance-based curve, not for per-channel color balance.
+    `<feFuncR type="gamma" amplitude="1" exponent="${r.exponent}" offset="0"/>` +
+    `<feFuncG type="gamma" amplitude="1" exponent="${g.exponent}" offset="0"/>` +
+    `<feFuncB type="gamma" amplitude="1" exponent="${b.exponent}" offset="0"/>` +
+    `<feFuncA type="identity"/>` +
+    `</feComponentTransfer>`;
+
+  if (vibrance !== 0) {
+    // VIBRANCE_EXPONENT_SCALE: see the big comment on vibranceStage for why
+    // the boost curve's "hump" (rise, peak, fall back to 0) must have its
+    // peak pushed close to x=0 — a mild scale leaves it around x≈0.3, where
+    // a very-high-saturation population (past the peak, still close to it)
+    // can out-gain a very-low-saturation one (still on the shallow early
+    // rise), inverting what "vibrance" is supposed to mean.
+    const VIBRANCE_EXPONENT_SCALE = 4;
+    const exponent = Math.pow(2, -VIBRANCE_EXPONENT_SCALE * vibrance);
+    body += vibranceStage("graded2", exponent).xml;
+  }
+
+  // color-interpolation-filters="sRGB": SVG filters default to linearRGB,
+  // but every CSS filter composed alongside this one (brightness, contrast,
+  // the transition dissolve filters in render-item.tsx) operates in sRGB.
+  // Left at the SVG default, this filter would grade in a different color
+  // space than the rest of the chain and than the Lumetri numbers it's
+  // trying to reproduce — visible as a mismatch between preview/export and
+  // the reference grade the acceptance check compares against.
+  const xml = `<filter id="${id}" color-interpolation-filters="sRGB">${body}</filter>`;
+  return { id, svgFilterXml: xml };
 }
 
 /** Convert a hex/rgb color + alpha 0..1 into an rgba() string. */
