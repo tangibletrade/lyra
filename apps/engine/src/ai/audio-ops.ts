@@ -42,6 +42,39 @@ import type { OpSpec } from "../services/apply-ops.js";
  *      bad/near-silent measurement on a very short span can't produce a
  *      wild or clipping gain; unmeasurable spans are left alone.
  *
+ *   3. PROGRAMME LOUDNESS (measured this round from an exported reference
+ *      MP4 via loudnorm's analysis pass): the reference sits at an
+ *      integrated -14.21 LUFS / +0.02 dBTP with a narrow 4.90 LU loudness
+ *      range -- clearly mastered/limited -- while a per-span-leveled draft
+ *      still lands ~7-8dB quieter overall (draft measured at -25.1 dB RMS /
+ *      -1.9 dBFS peak). A parallel spectral/beat-grid/gap-energy check found
+ *      NO music bed under the reference's speech gaps (gap-region energy and
+ *      spectral fingerprint match confirmed-speech regions and an ordinary
+ *      non-music calibration clip; the beat grid ai/beats.ts reports is not
+ *      discriminating -- every clip gets one). So the gap is mastering, not
+ *      a missing bed: do not add music here.
+ *
+ *      The fix folds into step 2 rather than fighting it: the per-span
+ *      target every clip is leveled *to* is retargeted from the old -16
+ *      (audio-fix.ts's own baked-in level, chosen only so this correction
+ *      wouldn't undo that pass) to the reference's measured -14.2, raising
+ *      the whole programme toward the reference's mastering level using the
+ *      exact same per-span mechanism that already flattens cut-to-cut jumps
+ *      -- one target, so consistency and programme level compose instead of
+ *      two passes disagreeing. True intra-clip dynamic-range compression
+ *      (closing the reference's 4.9 LU vs. the draft's ~9.4 LU loudness
+ *      range) is NOT attempted here: the timeline schema only exposes a
+ *      single scalar `item.volume` gain per clip
+ *      (packages/timeline/src/schema.ts), which cannot express an envelope-
+ *      following compressor -- that would need a real `acompressor` pass
+ *      baked into the audio file itself (audio-fix.ts territory) or a new
+ *      per-frame audio filter in the render pipeline, neither of which this
+ *      stage owns.
+ *
+ *      Opt-out: pass `{ masterLoudness: false }` to `planAudioFixOps`
+ *      (wired through `draft/build`'s `masterLoudness` option) to fall back
+ *      to the legacy -16 LUFS per-span target with no programme lift.
+ *
  * Per-item, never per-build: a single corrupt/odd source file failing ffmpeg
  * must not sink the whole draft, so failures here are swallowed and counted,
  * not thrown — the caller (buildReferenceDraft) reports this stage
@@ -49,8 +82,13 @@ import type { OpSpec } from "../services/apply-ops.js";
  * otherwise.
  */
 
-/** Same integrated-loudness target as media/audio-fix.ts's AUDIO_FIX_FILTER. */
-const TARGET_LUFS = -16;
+/** Legacy per-span target: same integrated-loudness target as media/audio-fix.ts's
+ *  AUDIO_FIX_FILTER. Used only when the programme-loudness lift is opted out of. */
+const LEGACY_TARGET_LUFS = -16;
+/** Programme-mastering target: the reference's own measured integrated loudness
+ *  (-14.21 LUFS, ffmpeg loudnorm analysis over the full exported reference MP4).
+ *  Default per-span target — see module doc, point 3. */
+const PROGRAMME_TARGET_LUFS = -14.2;
 const TARGET_TP = -1.5;
 const TARGET_LRA = 11;
 /** Ignore/clamp corrections outside this range — a few dB is a real jump; */
@@ -71,7 +109,12 @@ function mediaUrlToPath(url: string): string | null {
  * the dB gain needed to bring that span to TARGET_LUFS. Returns undefined if
  * the span can't be measured (too short/silent/corrupt) rather than guessing.
  */
-async function measureSpanGainDb(path: string, start: number, end: number): Promise<number | undefined> {
+async function measureSpanGainDb(
+  path: string,
+  start: number,
+  end: number,
+  targetLufs: number,
+): Promise<number | undefined> {
   const duration = end - start;
   if (!(duration > 0.1)) return undefined; // too short to trust a loudness read
   try {
@@ -84,7 +127,7 @@ async function measureSpanGainDb(path: string, start: number, end: number): Prom
       "-i",
       path,
       "-af",
-      `loudnorm=I=${TARGET_LUFS}:TP=${TARGET_TP}:LRA=${TARGET_LRA}:print_format=json`,
+      `loudnorm=I=${targetLufs}:TP=${TARGET_TP}:LRA=${TARGET_LRA}:print_format=json`,
       "-f",
       "null",
       "-",
@@ -94,10 +137,10 @@ async function measureSpanGainDb(path: string, start: number, end: number): Prom
     const stats = JSON.parse(jsonMatch[0]) as { input_i?: string };
     const inputI = Number(stats.input_i);
     // loudnorm reports -70 (its floor) for effectively silent input — nothing
-    // meaningful to correct, and "boosting silence to -16 LUFS" would just
+    // meaningful to correct, and "boosting silence to target" would just
     // amplify noise/hiss.
     if (!Number.isFinite(inputI) || inputI <= -60) return undefined;
-    return TARGET_LUFS - inputI;
+    return targetLufs - inputI;
   } catch {
     return undefined;
   }
@@ -115,11 +158,20 @@ function isVideoItem(i: Item): i is Extract<Item, { type: "video" }> {
   return i.type === "video";
 }
 
+export interface PlanAudioFixOptions {
+  /** Lift the per-span target from the legacy -16 LUFS to the reference's
+   *  measured programme loudness (-14.2 LUFS). Default true. Set false to
+   *  opt out and keep the old clip-consistency-only behaviour. */
+  masterLoudness?: boolean;
+}
+
 export async function planAudioFixOps(
   projectId: string,
   project: Project,
   assets: AssetMeta[],
+  opts: PlanAudioFixOptions = {},
 ): Promise<AudioFixStageResult> {
+  const targetLufs = opts.masterLoudness === false ? LEGACY_TARGET_LUFS : PROGRAMME_TARGET_LUFS;
   const assetById = new Map(assets.map((a) => [a.id, a]));
   const videoItems = project.tracks.flatMap((t) => t.items.filter(isVideoItem));
 
@@ -171,7 +223,7 @@ export async function planAudioFixOps(
     if (fixedUrl) {
       const fixedPath = mediaUrlToPath(fixedUrl);
       if (fixedPath) {
-        const gainDb = await measureSpanGainDb(fixedPath, item.trimStart, item.trimEnd);
+        const gainDb = await measureSpanGainDb(fixedPath, item.trimStart, item.trimEnd, targetLufs);
         if (gainDb !== undefined) {
           const clampedDb = Math.max(-MAX_CORRECTION_DB, Math.min(MAX_CORRECTION_DB, gainDb));
           const targetVolume = Math.max(
@@ -214,7 +266,12 @@ export async function planAudioFixOps(
   }
 
   const failedNote = failedCount > 0 ? `; ${failedCount} clip(s) failed and were left untouched` : "";
-  const levelNote = leveledCount > 0 ? ` Leveled ${leveledCount} clip(s) to match at cuts.` : "";
+  const levelNote =
+    leveledCount > 0
+      ? ` Leveled ${leveledCount} clip(s) to ${targetLufs} LUFS to match at cuts${
+          targetLufs === PROGRAMME_TARGET_LUFS ? " and lift toward the reference's mastering level" : ""
+        }.`
+      : "";
   return {
     status: "applied",
     message: `Cleaned + normalized audio for ${fixedCount} clip(s) and switched ${flaggedCount} to the fixed track${failedNote}.${levelNote}`,

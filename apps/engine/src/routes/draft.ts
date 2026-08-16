@@ -30,6 +30,10 @@ export interface DraftBuildOptions {
   trackId?: string;
   /** Rebuild the placed clips even if the timeline already has some. */
   replace?: boolean;
+  /** Lift the audio stage's per-span target to the reference's measured
+   *  programme loudness (-14.2 LUFS) instead of the legacy -16 LUFS
+   *  clip-consistency-only target. Default true; set false to opt out. */
+  masterLoudness?: boolean;
 }
 
 /** Thrown with a stable HTTP-shaped code so both REST and MCP can map it. */
@@ -268,7 +272,9 @@ export async function buildReferenceDraft(
   /* it must never unwind the draft already built.                        */
   /* -------------------------------------------------------------------- */
   try {
-    const audioFix = await planAudioFixOps(projectId, doc, assets);
+    const audioFix = await planAudioFixOps(projectId, doc, assets, {
+      masterLoudness: opts.masterLoudness,
+    });
     if (audioFix.ops.length > 0) {
       await run(audioFix.ops, "draft/build audio fix");
     }
@@ -367,7 +373,7 @@ draftRoute.post("/:id/draft/plan", async (c) => {
 draftRoute.post("/:id/draft/build", async (c) => {
   const projectId = c.req.param("id");
   const body = await c.req
-    .json<{ assetId?: string; trackId?: string; replace?: boolean }>()
+    .json<{ assetId?: string; trackId?: string; replace?: boolean; masterLoudness?: boolean }>()
     .catch(() => ({}) as Record<string, never>);
 
   try {
