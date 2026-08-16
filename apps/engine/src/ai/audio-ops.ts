@@ -7,9 +7,20 @@ import { MEDIA_DIR } from "../paths.js";
 import type { OpSpec } from "../services/apply-ops.js";
 
 /**
- * Audio stage for the reference-draft chain (routes/draft.ts): make an
+ * Audio leveling planner, shared by the reference-draft chain
+ * (routes/draft.ts, one stage among several) AND its own standalone route
+ * (media/assets.ts's `POST /:id/audio/level/plan`): make an
  * 11-clips-from-11-cameras draft sound like ONE recording instead of a jump
  * cut in level/noise floor every shot.
+ *
+ * This planner always measures against the CURRENT project document passed
+ * in, never a snapshot from when the draft was built — so re-running it
+ * (via either entry point) after a clip is added, replaced, or retrimmed
+ * levels exactly that clip too, instead of leaving it at whatever level its
+ * source recorded (see the standalone route's doc for the coverage gap this
+ * closes). It only emits ops for spans whose fixed/flag/volume state
+ * actually needs to change, so re-running it over an already-leveled
+ * timeline is a cheap no-op rather than reapplying identical corrections.
  *
  * This does not invent a music bed (no music-asset source exists in the
  * repo) — it makes the audio the draft already placed consistent:
@@ -72,8 +83,21 @@ import type { OpSpec } from "../services/apply-ops.js";
  *      stage owns.
  *
  *      Opt-out: pass `{ masterLoudness: false }` to `planAudioFixOps`
- *      (wired through `draft/build`'s `masterLoudness` option) to fall back
- *      to the legacy -16 LUFS per-span target with no programme lift.
+ *      (wired through `draft/build`'s `masterLoudness` option and the
+ *      standalone route's own `masterLoudness` body field) to fall back to
+ *      the legacy -16 LUFS per-span target with no programme lift.
+ *
+ *   4. CEILING GUARD: the same exported reference reel that motivated the
+ *      -14.2 LUFS lift also measured +0.06 dBTP true peak — marginally over
+ *      full scale, i.e. clipping — because lifting a quiet span's gain to hit
+ *      the louder programme target ignored how close that span's own peaks
+ *      already sat to 0 dBFS. loudnorm's measure pass reports each span's
+ *      true peak for free, so the applied gain is additionally capped so
+ *      `measured true peak + gain` never crosses CEILING_DBTP (-0.3 dBTP,
+ *      leaving headroom for a downstream encoder's intersample overshoot).
+ *      This can override the louder programme target on a hot span — the
+ *      ceiling always wins over hitting -14.2 exactly, because a clipped
+ *      louder span is worse than a slightly quieter clean one.
  *
  * Per-item, never per-build: a single corrupt/odd source file failing ffmpeg
  * must not sink the whole draft, so failures here are swallowed and counted,
@@ -96,6 +120,19 @@ const TARGET_LRA = 11;
 const MAX_CORRECTION_DB = 8;
 const MIN_VOLUME = 0.35;
 const MAX_VOLUME = 1.8; // schema max is 2; leave a small margin.
+/**
+ * True-peak ceiling: the exported reference reel measured +0.06 dBTP —
+ * marginally over full scale, i.e. clipping — after per-span leveling raised
+ * quiet spans toward the -14.2 LUFS programme target with no regard for how
+ * close to 0 dBFS that span's peaks already sat. loudnorm's single-pass
+ * "measure" mode reports each span's own true peak for free (input_tp) in the
+ * same JSON used for the loudness gain, so the ceiling is enforced by capping
+ * the applied gain — never letting `inputTp + appliedGainDb` exceed this —
+ * rather than a second ffmpeg pass or a real limiter. -0.3 dB of headroom
+ * under 0 dBTP absorbs the intersample overshoot a downstream encoder's
+ * reconstruction filter can introduce, which raw sample peaks don't capture.
+ */
+const CEILING_DBTP = -0.3;
 
 function mediaUrlToPath(url: string): string | null {
   const prefix = "/media/";
@@ -103,18 +140,27 @@ function mediaUrlToPath(url: string): string | null {
   return resolve(MEDIA_DIR, url.slice(prefix.length));
 }
 
+interface SpanMeasurement {
+  /** dB gain needed to bring the span's integrated loudness to targetLufs. */
+  gainDb: number;
+  /** The span's own measured true peak (dBTP), before any gain is applied. */
+  inputTp: number;
+}
+
 /**
  * Measure the exact [start, end) span of `path` via loudnorm's single-pass
  * JSON "measure" output (the analysis half of two-pass loudnorm) and return
- * the dB gain needed to bring that span to TARGET_LUFS. Returns undefined if
- * the span can't be measured (too short/silent/corrupt) rather than guessing.
+ * the dB gain needed to bring that span to TARGET_LUFS plus its measured true
+ * peak (so the caller can cap the gain against a true-peak ceiling). Returns
+ * undefined if the span can't be measured (too short/silent/corrupt) rather
+ * than guessing.
  */
-async function measureSpanGainDb(
+async function measureSpan(
   path: string,
   start: number,
   end: number,
   targetLufs: number,
-): Promise<number | undefined> {
+): Promise<SpanMeasurement | undefined> {
   const duration = end - start;
   if (!(duration > 0.1)) return undefined; // too short to trust a loudness read
   try {
@@ -134,13 +180,20 @@ async function measureSpanGainDb(
     ]);
     const jsonMatch = /\{[\s\S]*\}/.exec(stderr);
     if (!jsonMatch) return undefined;
-    const stats = JSON.parse(jsonMatch[0]) as { input_i?: string };
+    const stats = JSON.parse(jsonMatch[0]) as { input_i?: string; input_tp?: string };
     const inputI = Number(stats.input_i);
     // loudnorm reports -70 (its floor) for effectively silent input — nothing
     // meaningful to correct, and "boosting silence to target" would just
     // amplify noise/hiss.
     if (!Number.isFinite(inputI) || inputI <= -60) return undefined;
-    return targetLufs - inputI;
+    const inputTp = Number(stats.input_tp);
+    return {
+      gainDb: targetLufs - inputI,
+      // A missing/unparseable true peak must not silently disable the
+      // ceiling guard — treat it as already at the ceiling so the guard
+      // still clamps rather than trusting an unmeasured value.
+      inputTp: Number.isFinite(inputTp) ? inputTp : CEILING_DBTP,
+    };
   } catch {
     return undefined;
   }
@@ -223,13 +276,27 @@ export async function planAudioFixOps(
     if (fixedUrl) {
       const fixedPath = mediaUrlToPath(fixedUrl);
       if (fixedPath) {
-        const gainDb = await measureSpanGainDb(fixedPath, item.trimStart, item.trimEnd, targetLufs);
-        if (gainDb !== undefined) {
-          const clampedDb = Math.max(-MAX_CORRECTION_DB, Math.min(MAX_CORRECTION_DB, gainDb));
-          const targetVolume = Math.max(
-            MIN_VOLUME,
-            Math.min(MAX_VOLUME, Math.pow(10, clampedDb / 20)),
-          );
+        const measurement = await measureSpan(fixedPath, item.trimStart, item.trimEnd, targetLufs);
+        if (measurement !== undefined) {
+          const { gainDb, inputTp } = measurement;
+          let clampedDb = Math.max(-MAX_CORRECTION_DB, Math.min(MAX_CORRECTION_DB, gainDb));
+          // True-peak ceiling guard (see CEILING_DBTP doc): never let this
+          // span's own peak, after the applied gain, cross the ceiling — a
+          // span that already sits close to 0 dBFS gets less lift (or none)
+          // even though its integrated loudness alone would call for more.
+          const maxGainForCeiling = CEILING_DBTP - inputTp;
+          const ceilingLimited = clampedDb > maxGainForCeiling;
+          if (ceilingLimited) clampedDb = maxGainForCeiling;
+          const rawVolume = Math.pow(10, clampedDb / 20);
+          // MIN_VOLUME is a "don't over-attenuate" floor for the ordinary
+          // consistency correction; it must not override the ceiling guard,
+          // which can legitimately demand quieter than that floor on a span
+          // that was already hot. The ceiling is a hard technical limit
+          // (avoid clipping); MIN_VOLUME is a quality preference — the former
+          // wins when they conflict.
+          const targetVolume = ceilingLimited
+            ? Math.max(0, Math.min(MAX_VOLUME, rawVolume))
+            : Math.max(MIN_VOLUME, Math.min(MAX_VOLUME, rawVolume));
           const currentVolume = item.volume ?? 1;
           // Skip near-no-op corrections (< ~0.3 dB) so a stable draft doesn't
           // keep emitting churn ops on repeated builds.
