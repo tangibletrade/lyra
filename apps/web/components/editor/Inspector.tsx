@@ -2418,7 +2418,13 @@ function Section({
 
   return (
     <div
-      className="card mx-3 mt-3 overflow-hidden border border-line-1 transition-shadow duration-[140ms]"
+      // shrink-0 is load-bearing: the Inspector is a flex column, so these
+      // cards default to flex-shrink:1 and get COMPRESSED to fit its height
+      // instead of overflowing it. scrollHeight then equals clientHeight — no
+      // scrollbar ever appears — while each card (overflow-hidden) silently
+      // clips its own contents mid-row. That is why the panel would not scroll
+      // and its lower controls were unreachable.
+      className="card mx-3 mt-3 shrink-0 overflow-hidden border border-line-1 transition-shadow duration-[140ms]"
       {...(marker ? { [`data-${marker}`]: "" } : {})}
     >
       <button
