@@ -111,8 +111,13 @@ apps/engine            Hono server (:3333) — REST, WebSocket, MCP, media pipel
 data/                  SQLite DB, media files, models, renders (gitignored)
 ```
 
+New here? **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)** — the one flow to
+start with, where every other feature fits, and what to check when something
+looks broken.
+
 Docs: [ARCHITECTURE.md](ARCHITECTURE.md) · [CONTRACT.md](CONTRACT.md) ·
-[MCP-SPEC.md](MCP-SPEC.md) · [AI-SPEC.md](AI-SPEC.md)
+[MCP-SPEC.md](MCP-SPEC.md) · [AI-SPEC.md](AI-SPEC.md) ·
+[docs/CONNECT-AGENTS.md](docs/CONNECT-AGENTS.md)
 
 ## Hosting
 
