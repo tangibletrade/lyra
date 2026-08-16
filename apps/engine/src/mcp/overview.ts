@@ -17,6 +17,27 @@ Read this once at the start of a session, then use \`context()\` to stay oriente
 
 ---
 
+## Skills — read the procedure before you improvise one
+
+Lyra exposes ~70 tools. The tool list tells you what can be called; it does not
+tell you the ORDER, the preconditions, or the choices that separate a good edit
+from a merely valid one. Those live in **skills**.
+
+- \`listSkills()\` — the index (name, one-liner, when it applies). Cheap; call it
+  when a request maps to a multi-step job.
+- \`loadSkill({name})\` — the full procedure. **Load it BEFORE the first edit**,
+  not after you are stuck.
+
+Current skills: captions, short-form-assembly, beat-sync, clip-farm,
+generative-timeline, broll-and-search, audio-cleanup, masking-and-keyframes,
+brand-and-persona, delivery.
+
+The user's explicit instruction always beats a skill default. If they say
+"cut on every beat", do that — the skill's preference for downbeats is a
+default, not a rule.
+
+---
+
 ## Core workflow
 
 1. **Bind a project.** Most tools accept an optional \`projectId\`. If you omit it,

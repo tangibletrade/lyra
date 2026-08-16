@@ -12,7 +12,7 @@ export function createMcpServer(deps: ToolDeps = {}): McpServer {
     {
       capabilities: { tools: {} },
       instructions:
-        "Lyra is a self-hosted AI video editor. Call getAgentOverview first for the workflow, ID system, track layering, and effect/keyframe rules, then use context() to stay oriented. All edits mutate one server-side timeline document and broadcast live to any open browser tab.",
+        "Lyra is a self-hosted AI video editor. Call getAgentOverview first for the workflow, ID system, track layering, and effect/keyframe rules, then use context() to stay oriented. For any multi-step editing job (captions, short-form assembly, beat sync, generation, b-roll, audio cleanup, delivery) call listSkills() and loadSkill() BEFORE editing — the skills carry the ordering and preconditions the tool list does not. All edits mutate one server-side timeline document and broadcast live to any open browser tab.",
     },
   );
   registerTools(server, deps);

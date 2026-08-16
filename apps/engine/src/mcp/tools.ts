@@ -46,6 +46,7 @@ import {
   timelineUtterances,
   timelineWords,
 } from "../ai/transcript-map.js";
+import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import { detectFillers as detectFillersImpl } from "../ai/fillers.js";
 import {
   getUserTemplate,
@@ -291,6 +292,24 @@ export async function loadOptionalToolModules(): Promise<void> {
     }
   } catch {
     // tools-checkpoints.ts not present — fine.
+  }
+
+  // The agent skill layer (listSkills, loadSkill). Same flat register
+  // signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-skills.js")) as {
+      registerSkillTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerSkillTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerSkillTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-skills.ts not present — fine.
   }
 
   // Wave 9 (Agent I): trend-scout tools (refreshTrendingPresets,
@@ -1213,98 +1232,36 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           ? applyAnchor(anchor, project, undefined)
           : undefined;
 
-        // Source utterances: explicit, or built from timeline transcripts. Each
-        // group carries an optional speaker label for per-speaker styling.
-        type W = { text: string; start: number; end: number };
-        type Group = { words: W[]; speaker?: string };
-        let groups: Group[];
-        if (utterances && utterances.length > 0) {
-          groups = utterances.map((u) => ({ words: u.words, speaker: u.speaker }));
-        } else {
-          const assets = await dbListAssets(id);
-          const utts = timelineUtterances(project, assets);
-          if (utts.length === 0) {
-            throw new Error(
-              "NO_UTTERANCES: No utterances provided and no timeline media has a transcript yet. Upload/place a video or audio clip and wait for analysis, or pass utterances explicitly.",
-            );
+        // Shared with the editor's Captions button (REST /captions/plan) so the
+        // two cannot drift — see ai/caption-ops.ts.
+        let built;
+        try {
+          built = await buildCaptionOps({
+            projectId: id,
+            project,
+            assets: await dbListAssets(id),
+            utterances,
+            style: style as string | Record<string, unknown> | undefined,
+            perSpeakerStyles: perSpeakerStyles as
+              | Record<string, string | Record<string, unknown>>
+              | undefined,
+            trackId,
+            transform: captionTransform,
+            maxWordsPerCaption: chunkSize,
+          });
+        } catch (err) {
+          // Preserve the historical "CODE: message" contract for tool callers.
+          if (err instanceof CaptionBuildError) {
+            throw new Error(`${err.code}: ${err.message}`);
           }
-          groups = utts.map((u) => ({
-            words: u.words.map((w) => ({ text: w.text.trim(), start: w.start, end: w.end })),
-            speaker: u.speaker,
-          }));
-        }
-
-        // Resolve the base style once, and each per-speaker style once (cached).
-        // Precedence when no explicit style is given:
-        //   1. M1 brand kit (attached directly or via persona) — brand colors +
-        //      heading font win, so captions are genuinely on-brand.
-        //   2. Wave 17 persona caption template ("mode" steers the look).
-        let effectiveStyle = style as string | Record<string, unknown> | undefined;
-        if (effectiveStyle === undefined) {
-          const kit = await brandKitForProject(id).catch(() => null);
-          if (kit) {
-            effectiveStyle = brandCaptionStyle(kit) as unknown as Record<string, unknown>;
-          } else {
-            const personaId = (project as { personaId?: string }).personaId;
-            if (personaId) {
-              const persona = await getPersona(personaId);
-              if (persona?.captionTemplate) effectiveStyle = persona.captionTemplate;
-            }
-          }
-        }
-        const baseStyle = resolveCaptionStyle(effectiveStyle);
-        const speakerStyleCache = new Map<string, ReturnType<typeof resolveCaptionStyle>>();
-        const styleForSpeaker = (speaker?: string) => {
-          if (speaker && perSpeakerStyles && speaker in perSpeakerStyles) {
-            if (!speakerStyleCache.has(speaker)) {
-              speakerStyleCache.set(
-                speaker,
-                resolveCaptionStyle(
-                  perSpeakerStyles[speaker] as string | Record<string, unknown>,
-                ),
-              );
-            }
-            return speakerStyleCache.get(speaker);
-          }
-          return baseStyle;
-        };
-
-        // Chunk each utterance into <=chunkSize-word captions, styling by speaker.
-        const ops: { op: string; args?: unknown }[] = [];
-        let count = 0;
-        const speakersSeen = new Set<string>();
-        for (const group of groups) {
-          const words = group.words;
-          const resolvedStyle = styleForSpeaker(group.speaker);
-          if (group.speaker) speakersSeen.add(group.speaker);
-          for (let i = 0; i < words.length; i += chunkSize) {
-            const chunk = words.slice(i, i + chunkSize);
-            if (chunk.length === 0) continue;
-            const start = Math.min(...chunk.map((w) => w.start));
-            const end = Math.max(...chunk.map((w) => w.end));
-            if (!(end > start)) continue; // skip degenerate
-            const item: Record<string, unknown> = {
-              type: "caption",
-              start,
-              end,
-              words: chunk,
-            };
-            if (resolvedStyle) item.style = resolvedStyle;
-            if (captionTransform) item.transform = captionTransform;
-            if (group.speaker) item.speaker = group.speaker;
-            ops.push({ op: "addItem", args: { item, trackId } });
-            count++;
-          }
-        }
-        if (ops.length === 0) {
-          throw new Error("NO_CAPTIONS: nothing to caption (empty word set).");
+          throw err;
         }
         const speakerNote =
-          speakersSeen.size > 0
-            ? ` across ${speakersSeen.size} speaker(s)`
+          built.speakers.length > 0
+            ? ` across ${built.speakers.length} speaker(s)`
             : "";
-        return mutate(id, ops, (before, after) => ({
-          summary: `Added ${count} caption item(s)${utterances ? "" : " from timeline transcripts"}${speakerNote}.`,
+        return mutate(id, built.ops, (before, after) => ({
+          summary: `Added ${built.count} caption item(s)${built.fromTranscripts ? " from timeline transcripts" : ""}${speakerNote}.`,
           affectedItemIds: newItemIds(before, after),
         }));
       }),
