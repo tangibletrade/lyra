@@ -1266,7 +1266,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
     "addCaptions",
     {
       description:
-        "Add caption items (one per chunk of up to 5 words) to an overlay track. Pass explicit utterances:[{words:[{text,start,end}], speaker?}], OR omit them to auto-build captions from the transcripts of video/audio items already on the timeline (word times are mapped to timeline time; diarized speaker labels are carried through). style may be a template NAME (clean-bottom | karaoke-highlight | bold-center-word | subtle-lower — see listCaptionTemplates) or an inline style object. perSpeakerStyles maps a speaker label (e.g. \"SPEAKER_1\") to a template name or inline style, overriding `style` for that speaker's captions (each caption carries its speaker's style + a `speaker` field). Optional trackId (defaults to an overlay track).",
+        "Add caption items (one per chunk of up to 5 words) to an overlay track. Pass explicit utterances:[{words:[{text,start,end}], speaker?}], OR omit them to auto-build captions from the transcripts of video/audio items already on the timeline (word times are mapped to timeline time; diarized speaker labels are carried through). style may be a template NAME (clean-bottom | karaoke-highlight | bold-center-word | subtle-lower — see listCaptionTemplates) or an inline style object. perSpeakerStyles maps a speaker label (e.g. \"SPEAKER_1\") to a template name or inline style, overriding `style` for that speaker's captions (each caption carries its speaker's style + a `speaker` field). Optional trackId (defaults to an overlay track). Only stretches of the timeline that have NO caption yet are captioned, so re-running after you extend a timeline captions just the new part instead of stacking a second full set on top of the first — pass replace:true for the old wholesale behaviour.",
       inputSchema: {
         ...projectIdParam,
         utterances: z
@@ -1304,9 +1304,24 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           .max(12)
           .optional()
           .describe("Words per caption chunk (default 5)."),
+        replace: z
+          .boolean()
+          .optional()
+          .describe(
+            "Re-caption stretches that already have captions instead of only filling gaps. Default false — see the tool description.",
+          ),
       },
     },
-    async ({ projectId, utterances, style, perSpeakerStyles, trackId, anchor, maxWordsPerCaption }) =>
+    async ({
+      projectId,
+      utterances,
+      style,
+      perSpeakerStyles,
+      trackId,
+      anchor,
+      maxWordsPerCaption,
+      replace,
+    }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         const project = await loadProject(id);
@@ -1333,6 +1348,12 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
             trackId,
             transform: captionTransform,
             maxWordsPerCaption: chunkSize,
+            // Gap-fill by default, matching REST /captions/plan. Agents extend
+            // a timeline and re-run this far more often than the editor's
+            // button is pressed, and wholesale re-captioning silently stacked a
+            // second full set on top of the first (24 -> 76 items, 27 pairs
+            // overlapping) rather than erroring.
+            onlyGaps: replace !== true,
           });
         } catch (err) {
           // Preserve the historical "CODE: message" contract for tool callers.
