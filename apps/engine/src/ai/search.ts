@@ -4,16 +4,36 @@ import { embedVisionText, visionFramesUsable } from "./vision.js";
 import { embedQuery } from "./embeddings.js";
 
 /**
- * Semantic project-asset search (Wave 3b). Blends two signals:
+ * Semantic asset search (Wave 3b). Blends two signals:
  *   - visual:     CLIP text embedding of the query vs each stored frame embedding.
  *   - transcript: MiniLM query embedding vs each stored utterance embedding.
  * Results are merged and ranked by score. If no embeddings exist (analysis not
  * run / failed), falls back to substring matching over filename + tags so the
  * tool always returns something useful.
+ *
+ * `semanticSearch` itself is project-agnostic — it just scores whatever
+ * `AssetMeta[]` it's handed. Library-wide search (mcp/tools-library.ts)
+ * reuses this exact function over the concatenation of every owned project's
+ * assets rather than forking the ranking logic: the score scales are the same
+ * (same embedding spaces), so one merge+sort still ranks sensibly across
+ * projects. That's also why `SearchResult.projectId` matters here even though
+ * a single-project caller never needs to look at it — asset ids repeat across
+ * projects, so it's the only thing that keeps two different clips with the
+ * same id (e.g. "video_1" in two projects) from being conflated once results
+ * are pooled.
  */
 
 export interface SearchResult {
   assetId: string;
+  /**
+   * Owning project id. Always populated (from AssetMeta.projectId) — cheap for
+   * the single-project callers (searchProjectAssets, the AssetPanel search
+   * box) since it's just an extra echoed field, and load-bearing for
+   * library-wide search: asset ids are only unique WITHIN a project, so
+   * without this a result from another project could collide with — or be
+   * mistaken for — one in the project the caller is looking at.
+   */
+  projectId: string;
   filename: string;
   kind: string;
   score: number;
@@ -67,6 +87,7 @@ export async function semanticSearch(
       if (best >= visualFloor) {
         results.push({
           assetId: a.id,
+          projectId: a.projectId,
           filename: a.filename,
           kind: a.kind,
           score: round(best),
@@ -100,6 +121,7 @@ export async function semanticSearch(
       if (best >= TRANSCRIPT_FLOOR && bestU) {
         results.push({
           assetId: a.id,
+          projectId: a.projectId,
           filename: a.filename,
           kind: a.kind,
           score: round(best),
@@ -144,6 +166,7 @@ function substringSearch(
     if (hit) {
       out.push({
         assetId: a.id,
+        projectId: a.projectId,
         filename: a.filename,
         kind: a.kind,
         score: 1,

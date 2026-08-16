@@ -14,6 +14,7 @@ import { isCloud } from "./auth/context.js";
 import { assertDataKeyForCloud } from "./auth/crypto.js";
 import { attachWebSocketServer } from "./ws.js";
 import { projectsRoute } from "./routes/projects.js";
+import { libraryRoute } from "./routes/library.js";
 import { exportsRoute } from "./routes/exports.js";
 import { assetsRoute } from "./media/assets.js";
 import { mediaRoute } from "./media/static.js";
@@ -32,7 +33,8 @@ import { genRoute } from "./routes/gen.js";
 import { activityRoute } from "./routes/activity.js";
 import { draftRoute } from "./routes/draft.js";
 import { uiStateRoute } from "./routes/ui-state.js";
-import { loadOptionalToolModules } from "./mcp/tools.js";
+import { loadOptionalToolModules, registerExtraTools } from "./mcp/tools.js";
+import { registerLibraryTools } from "./mcp/tools-library.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
 import { resumeAnalysisJobs } from "./ai/analyze.js";
@@ -160,6 +162,7 @@ app.route("/api", genRoute); // Wave 19 (G1): generative timeline + provenance/r
 app.route("/api", activityRoute); // what the engine is doing right now (queues, renders, analysis)
 app.route("/api/projects", draftRoute); // reference storyboard → shot-matched rough-draft planner
 app.route("/api", uiStateRoute); // ephemeral editor selection/playhead — never persisted, never on WS
+app.route("/api/library", libraryRoute); // library-wide semantic search across every owned project
 
 /**
  * Bind the port, retrying briefly while the previous process still holds it.
@@ -224,6 +227,10 @@ async function main(): Promise<void> {
   await ensureOwnerColumns();
   // Wire optional tool modules (e.g. Agent F's checkpoint tools) if present.
   await loadOptionalToolModules();
+  // Library-wide semantic search (searchLibrary) — registered directly rather
+  // than added to loadOptionalToolModules's dynamic-import list so this item
+  // never has to touch mcp/tools.ts (owned by other concurrent agents).
+  registerExtraTools((register) => registerLibraryTools(register));
 
   const server = await listenWithRetry();
 
