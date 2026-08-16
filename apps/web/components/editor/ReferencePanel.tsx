@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Upload, Loader2, Film, Trash2, Sparkles, RefreshCw, Scissors } from "lucide-react";
+import { Upload, Loader2, Film, Trash2, Sparkles, RefreshCw, Scissors, Clapperboard } from "lucide-react";
 import { toast } from "sonner";
 import { engine, EngineError, type EngineAsset } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
@@ -173,6 +173,10 @@ function ReferenceCard({
   const [loading, setLoading] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [matchingPacing, setMatchingPacing] = React.useState(false);
+  // Two-stage local progress: the server call is one round trip, but "plan"
+  // (storyboard + scoring) and "apply" (runOps against the timeline) are
+  // distinct enough waits that a single spinner would read as hung.
+  const [draftStage, setDraftStage] = React.useState<"planning" | "applying" | null>(null);
 
   const loadReport = async () => {
     if (!projectId || report != null) {
@@ -197,6 +201,47 @@ function ReferenceCard({
   const analysisState = asset.analysis?.state;
   const busy = analysisState === "queued" || analysisState === "running";
   const unanalysed = !busy && (asset.tags?.length ?? 0) === 0;
+
+  // No scene-cut data means buildStoryboard has nothing to derive shots from —
+  // check it client-side so the control disables with a stated reason instead
+  // of firing and taking a 422 (NO_REFERENCE_RHYTHM) round trip.
+  const noSceneCuts = !asset.sceneCuts || asset.sceneCuts.length === 0;
+
+  // The selection half of reference-driven editing: cut the user's OWN footage
+  // into a rough draft matching this reference's shot count/order/durations —
+  // the only path from an empty timeline to a populated one without
+  // hand-placing every clip first. Ops go through runOps so the whole draft
+  // lands as one undo, same as Captions/Brand/Match pacing.
+  const buildDraft = async () => {
+    if (!projectId) return;
+    setDraftStage("planning");
+    try {
+      const { ops, shotCount } = await engine.planDraft(projectId, { assetId: asset.id });
+      setDraftStage("applying");
+      await runOps(ops);
+      toast.success(`Built a ${shotCount}-shot draft from ${asset.filename}.`);
+    } catch (e) {
+      // Each failure mode gets its own readable message, same pattern as
+      // matchPacing below.
+      if (e instanceof EngineError) {
+        if (e.code === "NO_REFERENCE") {
+          toast.error("No analyzed reference video — mark one and run analysis first.");
+        } else if (e.code === "NO_REFERENCE_RHYTHM") {
+          toast.error("This reference has no scene-cut data yet — run analysis on it first.");
+        } else if (e.code === "NO_FOOTAGE") {
+          toast.error("No analyzed footage on this project to cut the draft from.");
+        } else if (e.code === "NOTHING_TO_PLACE") {
+          toast.error("No footage span could be matched to any reference shot.");
+        } else {
+          toast.error(e.message || "Could not build draft");
+        }
+      } else {
+        toast.error("Could not build draft");
+      }
+    } finally {
+      setDraftStage(null);
+    }
+  };
 
   const reanalyze = async () => {
     if (!projectId) return;
@@ -301,6 +346,27 @@ function ReferenceCard({
             </div>
           )}
         </div>
+        <button
+          onClick={() => void buildDraft()}
+          disabled={draftStage !== null || noSceneCuts}
+          className="flex shrink-0 items-center gap-1 rounded-control border border-line-0 px-1.5 py-1 text-[11px] text-ink-1 hover:border-line-1 disabled:opacity-50"
+          title={
+            noSceneCuts
+              ? "This reference has no scene-cut data yet — run analysis on it first."
+              : "Cut your own footage into a rough draft matching this reference's shots"
+          }
+        >
+          {draftStage ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Clapperboard className="h-3 w-3" />
+          )}
+          {draftStage === "planning"
+            ? "Storyboarding…"
+            : draftStage === "applying"
+              ? "Placing clips…"
+              : "Build draft"}
+        </button>
         <button
           onClick={() => void matchPacing()}
           disabled={matchingPacing}

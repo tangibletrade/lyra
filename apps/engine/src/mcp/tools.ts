@@ -55,6 +55,7 @@ import {
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
 import { planPacing, PacingError } from "../ai/pacing-ops.js";
+import { buildReferenceDraft, DraftBuildRequestError } from "../routes/draft.js";
 import { enqueueRemoveBackground } from "../ai/remove-bg.js";
 import {
   jsonContent,
@@ -2484,6 +2485,39 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
             `${plan.targetShotLength}s median shot length — ${plan.secondsRemoved}s removed.`,
           affectedItemIds: plan.changes.map((ch) => ch.itemId),
         }));
+      }),
+  );
+
+  server.registerTool(
+    "buildReferenceDraft",
+    {
+      description:
+        "One call, whole rough draft: place shot-matched footage to reproduce the reference video's shot count/order/durations (ai/reference-draft.ts), then chain pacing (matchReferencePacing), captions, and colour grade on top — each applied through the normal mutation path, so every stage lands as its own undo step and the editor updates live. On an empty timeline this is the difference between 'planned' and 'built'. Each stage after placement is best-effort: a stage whose precondition doesn't hold (no transcript, nothing to tighten, already within grade tolerance) is reported skipped with its reason, and stages already applied are NOT undone. Re-running on an already-populated timeline no-ops the placement stage (reports 'skipped') unless replace:true, which clears the previously-placed clips first — it never doubles them. Requires an analysed reference (setReferenceVideo + scene detection) and at least one non-reference video/image asset — errors NO_REFERENCE / NO_FOOTAGE / NOTHING_TO_PLACE name the specific reason placement couldn't run.",
+      inputSchema: {
+        ...projectIdParam,
+        assetId: z
+          .string()
+          .optional()
+          .describe("Reference asset id to match, defaults to the project's reference video."),
+        trackId: z.string().optional().describe("Target track for the placed clips."),
+        replace: z
+          .boolean()
+          .optional()
+          .describe("Rebuild the placed clips even if the timeline already has some (default false = no-op)."),
+      },
+    },
+    async ({ projectId, assetId, trackId, replace }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        try {
+          const result = await buildReferenceDraft(id, { assetId, trackId, replace });
+          return jsonContent(result);
+        } catch (err) {
+          if (err instanceof DraftBuildRequestError) {
+            throw new Error(`${err.code}: ${err.message}`);
+          }
+          throw err;
+        }
       }),
   );
 

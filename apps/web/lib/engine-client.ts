@@ -61,6 +61,10 @@ export interface EngineAsset {
   beats?: { bpm: number; offset: number; beats: number[]; onsets: number[] };
   /** Wave 5: marks a style/inspiration reference (hidden from Footage tab). */
   isReference?: boolean;
+  /** Scene-cut timestamps (source-time seconds) — required for pacing/draft planning. */
+  sceneCuts?: number[];
+  /** Per-shot analysis records, when the shots-stage backfill has run on this asset. */
+  shots?: unknown[];
   /** Wave 5: derived transparent PNG URL after background removal. */
   backgroundRemoved?: { url: string };
   /** Wave 15-P1: cleaned-up ("Fix audio") variant URL, when present. */
@@ -997,6 +1001,45 @@ export const engine = {
       secondsRemoved: number;
       referenceFilename: string;
     }>(`/api/projects/${encodeURIComponent(id)}/pacing/plan`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  /**
+   * Plan a shot-matched rough draft from the user's own footage: pick spans
+   * that reproduce the reference's shot count, order, and per-shot durations,
+   * and return them as `addItem` ops (not applied) — same contract as
+   * `planCaptions`/`planPacing`, so the editor posts them through a single
+   * `postOpsBatch`/`runOps` call for one undo step.
+   *
+   * Deliberately calls `/draft/plan`, not the newer `/draft/build` (which
+   * applies place+pacing+captions+grade server-side): `/draft/build` runs
+   * each stage through its own `applyOps` call, so it lands as multiple undo
+   * snapshots, not one — see services/apply-ops.ts's per-call
+   * `pushUndoSnapshot`. `/draft/plan` stays the only path that satisfies the
+   * single-undo contract this wrapper shares with its neighbours.
+   *
+   * Throws EngineError with code NO_REFERENCE (no analyzed reference set),
+   * NO_REFERENCE_RHYTHM (reference has no scene-cut data), or
+   * NOTHING_TO_PLACE (no footage span could be assigned to any reference
+   * shot) — surface each as its own message rather than a generic failure.
+   */
+  planDraft: (id: string, opts?: { assetId?: string; trackId?: string }) =>
+    req<{
+      ops: Array<{ op: string; args: Record<string, unknown> }>;
+      referenceRhythm: { medianShotLength: number; p25: number; p75: number; cutsPerMinute: number };
+      shotCount: number;
+      assignments: Array<{
+        shotIndex: number;
+        targetLength: number;
+        assetId: string;
+        filename: string;
+        trimStart: number;
+        trimEnd: number;
+        score: number;
+      }>;
+      referenceFilename: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/draft/plan`, {
       method: "POST",
       body: JSON.stringify(opts ?? {}),
     }),
