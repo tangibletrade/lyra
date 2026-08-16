@@ -68,6 +68,15 @@ $Models = @(
   # just where it is and how big. 4.6MB.
   @{ repo = 'PaddlePaddle/PP-OCRv5_mobile_det_onnx'; files = @(
       'inference.onnx', 'inference.yml'
+    ) },
+  # Smart-mask segmentation (ai/sam2.ts). Split encoder/decoder SAM2 export
+  # (SamExporter convention), run directly on onnxruntime-node like PP-OCR
+  # above — point/box prompt only, no text-prompt tower in this export.
+  # Smallest published SAM2 ONNX checkpoint (~148MB total); confirmed by
+  # actually loading and running both graphs (see SAM2-SPEC.md).
+  @{ repo = 'onnx-community/sam2-hiera-tiny'; files = @(
+      'preprocessor_config.json',
+      'onnx/vision_encoder.onnx', 'onnx/prompt_encoder_mask_decoder.onnx'
     ) }
 )
 
