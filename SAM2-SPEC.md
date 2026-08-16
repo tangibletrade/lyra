@@ -1,0 +1,89 @@
+# SAM2 smart masks — spec
+
+The last large capability gap against Vyra: *"describe what to mask ('the person
+on the left') and it detects and tracks it across up to 30 seconds of video."*
+We have shape masks and whole-frame background removal; nothing that finds a
+subject or follows it.
+
+Written from a read of the existing code, not from scratch — three things
+already in the tree make this much smaller than it looks.
+
+## Why this is not a new subsystem
+
+**1. We already run a raw ONNX model outside transformers.js.**
+`ai/text-regions.ts` loads PP-OCRv5's detection head directly via
+`await import("onnxruntime-node")`, feeds it a preprocessed tensor, and
+post-processes the raw output into boxes. SAM2 is the same shape of problem:
+a pair of ONNX graphs (image encoder + mask decoder, split by SamExporter),
+a fixed 1024×1024 input, and a 256×256 mask output to post-process. Follow that
+file's structure and there is no new runtime, no new dependency, and it stays
+consistent with the "local models, no API keys" position.
+
+**2. The mask schema already has the shape we need.**
+`MaskShape` is `["rect", "ellipse", "path"]` and `Mask` already carries
+`points`. A SAM2 result does not need a new mask kind — it needs the 256×256
+probability map traced to a polygon contour and written as a `path` mask. That
+means it inherits feather, inversion, and the existing `clip-path` rendering in
+`render-item.tsx` for free.
+
+**3. Masks are already keyframed.**
+`maskStyle()` calls `interpolateKeyframes(mask.keyframes, "mask.feather", …)`,
+so the keyframe plumbing reaches masks today. Tracking a subject across frames
+is therefore "write keyframes on the mask's points", not "invent animated
+masks". Confirm whether `mask.points` specifically is an interpolable property
+before building on this — if only scalars interpolate today, extending the
+interpolator to point arrays is the one genuinely new piece.
+
+## Shape of the work
+
+1. **`ai/sam2.ts`** — lazy-load encoder + decoder ONNX (mirroring
+   `getWhisper()`/`getVisionEncoder()` lazy singletons in `ai/pipelines.ts`, and
+   `text-regions.ts` for the raw-ort call convention). Input: a frame + a prompt
+   (point, box, or text). Output: a 256×256 mask.
+
+2. **Mask → contour.** Marching squares over the probability map at a threshold,
+   then simplify (Douglas–Peucker) to a point count a `path` mask can carry
+   without bloating the document. This is the step most likely to look right in
+   a unit test and wrong on screen — verify by rendering a frame, not by
+   counting points.
+
+3. **Tracking.** SAM2's video mode propagates a mask across frames. Sample at an
+   interval rather than every frame (a 30s clip at 30fps is 900 frames; even at
+   SAM2's quoted ~44fps on a GPU, we are on CPU here) and write keyframes
+   between samples. Be explicit in the tool description about the sampled
+   interval — a mask that visibly lags a fast-moving subject is worse than one
+   the user placed by hand.
+
+4. **`smartMask` MCP tool + Inspector action.** Text prompt → mask on the
+   selected item. Note the registration wart recorded in the markers commit:
+   optional MCP modules register via inline blocks in `mcp/tools.ts`, so a new
+   `tools-masks.ts` needs an edit there.
+
+## Model choice
+
+SamExporter produces split encoder/decoder ONNX graphs; `onnx-community` also
+publishes SAM2 variants. Prefer the smallest checkpoint that tracks acceptably —
+this runs CPU-only alongside Whisper, SigLIP2 and PP-OCR, and the box has had
+under 2GB free during development. Add the files to `scripts/fetch-models.ps1`
+in the same style as the other repos, listing optional filenames tolerantly
+(the loop reports and skips missing ones).
+
+## What to verify, and how
+
+Not "the tool returns a mask" — that will pass while the mask is garbage. The
+check is a rendered frame: run `smartMask` on a clip with an obvious subject,
+render at a timestamp, and look at whether the masked region actually follows
+the subject. Every mask defect found so far in this codebase (caption placement,
+grade fogging, letterboxing) was invisible to its metrics and obvious in a
+frame.
+
+## Deliberately out of scope
+
+Real-time/interactive masking in the browser. WebGPU SAM2 implementations exist
+and are impressive, but our masks are produced server-side and rendered by
+Remotion; a browser-side model would be a second inference path to keep in sync
+with the one that actually renders.
+
+Sources: [SamExporter](https://github.com/vietanhdev/samexporter) ·
+[SAM2 video docs](https://huggingface.co/docs/transformers/v4.56.0/model_doc/sam2_video) ·
+[webgpu-sam2](https://github.com/lucasgelfond/webgpu-sam2)
