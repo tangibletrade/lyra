@@ -1,6 +1,9 @@
+import { resolve } from "node:path";
 import type { Project, Item } from "@lyra/timeline";
 import type { AssetMeta } from "../db/repo.js";
 import { fixAudioForAsset } from "../media/audio-fix.js";
+import { runFfmpeg } from "../media/ffmpeg.js";
+import { MEDIA_DIR } from "../paths.js";
 import type { OpSpec } from "../services/apply-ops.js";
 
 /**
@@ -11,18 +14,94 @@ import type { OpSpec } from "../services/apply-ops.js";
  * This does not invent a music bed (no music-asset source exists in the
  * repo) — it makes the audio the draft already placed consistent:
  *
- *   For every placed `video` item whose asset actually carries audio, ensure
- *   a cleaned `fixed.m4a` variant exists (media/audio-fix.ts's
- *   highpass+afftdn+loudnorm chain, −16 LUFS) and flip the item to
- *   `useFixedAudio` so playback/export uses it (repo.ts:158-168,
- *   render/input-props.ts:73-75). Assets that already have a fixed variant
- *   (e.g. a prior manual "Fix audio" run) are reused, not re-rendered.
+ *   1. For every placed `video` item whose asset actually carries audio,
+ *      ensure a cleaned `fixed.m4a` variant exists (media/audio-fix.ts's
+ *      highpass+afftdn+loudnorm chain, −16 LUFS) and flip the item to
+ *      `useFixedAudio` so playback/export uses it (repo.ts:158-168,
+ *      render/input-props.ts:73-75). Assets that already have a fixed
+ *      variant (e.g. a prior manual "Fix audio" run) are reused, not
+ *      re-rendered.
+ *
+ *   2. LEVEL EACH PLACED SPAN, not just each source asset. audio-fix.ts's
+ *      loudnorm runs once over the *whole original file* per asset — but a
+ *      draft plays only the trimmed [trimStart, trimEnd) span of that file,
+ *      and that span's own local loudness can sit several dB away from the
+ *      file's overall −16 LUFS average (measured on a real build: up to a
+ *      6.4 dB jump right at a cut, despite every clip reporting "cleaned").
+ *      So after the fixed track is in place, we measure the EXACT on-
+ *      timeline span with ffmpeg's loudnorm single-pass "measure" mode
+ *      (print_format=json, no second pass — the standard two-pass-loudnorm
+ *      analysis step) and write an `editItemProperties` volume patch that
+ *      corrects that span back to the same −16 LUFS target already baked
+ *      into the fixed file. This is a PER-CLIP correction only: it flattens
+ *      clip-to-clip jumps at cuts, it does not attempt to change the
+ *      programme's overall loudness (that is a mixing decision belonging to
+ *      audio-fix.ts's target, not something to fight from the timeline with
+ *      a blanket gain — doing both badly is worse than doing neither).
+ *      Corrections are clamped (±8 dB, item.volume in [0.35, 1.8]) so a
+ *      bad/near-silent measurement on a very short span can't produce a
+ *      wild or clipping gain; unmeasurable spans are left alone.
  *
  * Per-item, never per-build: a single corrupt/odd source file failing ffmpeg
  * must not sink the whole draft, so failures here are swallowed and counted,
  * not thrown — the caller (buildReferenceDraft) reports this stage
- * "skipped" only when NOTHING could be fixed/flagged, "applied" otherwise.
+ * "skipped" only when NOTHING could be fixed/flagged/leveled, "applied"
+ * otherwise.
  */
+
+/** Same integrated-loudness target as media/audio-fix.ts's AUDIO_FIX_FILTER. */
+const TARGET_LUFS = -16;
+const TARGET_TP = -1.5;
+const TARGET_LRA = 11;
+/** Ignore/clamp corrections outside this range — a few dB is a real jump; */
+/** double digits usually means the measurement window was too short/quiet. */
+const MAX_CORRECTION_DB = 8;
+const MIN_VOLUME = 0.35;
+const MAX_VOLUME = 1.8; // schema max is 2; leave a small margin.
+
+function mediaUrlToPath(url: string): string | null {
+  const prefix = "/media/";
+  if (!url.startsWith(prefix)) return null;
+  return resolve(MEDIA_DIR, url.slice(prefix.length));
+}
+
+/**
+ * Measure the exact [start, end) span of `path` via loudnorm's single-pass
+ * JSON "measure" output (the analysis half of two-pass loudnorm) and return
+ * the dB gain needed to bring that span to TARGET_LUFS. Returns undefined if
+ * the span can't be measured (too short/silent/corrupt) rather than guessing.
+ */
+async function measureSpanGainDb(path: string, start: number, end: number): Promise<number | undefined> {
+  const duration = end - start;
+  if (!(duration > 0.1)) return undefined; // too short to trust a loudness read
+  try {
+    const { stderr } = await runFfmpeg([
+      "-hide_banner",
+      "-ss",
+      String(Math.max(0, start)),
+      "-t",
+      String(duration),
+      "-i",
+      path,
+      "-af",
+      `loudnorm=I=${TARGET_LUFS}:TP=${TARGET_TP}:LRA=${TARGET_LRA}:print_format=json`,
+      "-f",
+      "null",
+      "-",
+    ]);
+    const jsonMatch = /\{[\s\S]*\}/.exec(stderr);
+    if (!jsonMatch) return undefined;
+    const stats = JSON.parse(jsonMatch[0]) as { input_i?: string };
+    const inputI = Number(stats.input_i);
+    // loudnorm reports -70 (its floor) for effectively silent input — nothing
+    // meaningful to correct, and "boosting silence to -16 LUFS" would just
+    // amplify noise/hiss.
+    if (!Number.isFinite(inputI) || inputI <= -60) return undefined;
+    return TARGET_LUFS - inputI;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface AudioFixStageResult {
   status: "applied" | "skipped";
@@ -49,6 +128,7 @@ export async function planAudioFixOps(
   let flaggedCount = 0;
   let failedCount = 0;
   let noAudioCount = 0;
+  let leveledCount = 0;
 
   for (const item of videoItems) {
     const asset = item.assetId ? assetById.get(item.assetId) : undefined;
@@ -82,6 +162,35 @@ export async function planAudioFixOps(
       });
       flaggedCount++;
     }
+
+    // Per-span leveling (see the module doc): the fixed file is normalized as
+    // a whole, but only this item's trimmed slice of it actually plays, and
+    // that slice's own loudness can drift from the file average. Measure the
+    // exact played window and correct it back to the same target the file
+    // was normalized to, via item.volume — never touching the fixed file.
+    if (fixedUrl) {
+      const fixedPath = mediaUrlToPath(fixedUrl);
+      if (fixedPath) {
+        const gainDb = await measureSpanGainDb(fixedPath, item.trimStart, item.trimEnd);
+        if (gainDb !== undefined) {
+          const clampedDb = Math.max(-MAX_CORRECTION_DB, Math.min(MAX_CORRECTION_DB, gainDb));
+          const targetVolume = Math.max(
+            MIN_VOLUME,
+            Math.min(MAX_VOLUME, Math.pow(10, clampedDb / 20)),
+          );
+          const currentVolume = item.volume ?? 1;
+          // Skip near-no-op corrections (< ~0.3 dB) so a stable draft doesn't
+          // keep emitting churn ops on repeated builds.
+          if (Math.abs(20 * Math.log10(targetVolume / currentVolume)) > 0.3) {
+            ops.push({
+              op: "editItemProperties",
+              args: { itemId: item.id, patch: { volume: Math.round(targetVolume * 1000) / 1000 } },
+            });
+            leveledCount++;
+          }
+        }
+      }
+    }
   }
 
   if (ops.length === 0) {
@@ -105,9 +214,10 @@ export async function planAudioFixOps(
   }
 
   const failedNote = failedCount > 0 ? `; ${failedCount} clip(s) failed and were left untouched` : "";
+  const levelNote = leveledCount > 0 ? ` Leveled ${leveledCount} clip(s) to match at cuts.` : "";
   return {
     status: "applied",
-    message: `Cleaned + normalized audio for ${fixedCount} clip(s) and switched ${flaggedCount} to the fixed track${failedNote}.`,
+    message: `Cleaned + normalized audio for ${fixedCount} clip(s) and switched ${flaggedCount} to the fixed track${failedNote}.${levelNote}`,
     ops,
   };
 }
