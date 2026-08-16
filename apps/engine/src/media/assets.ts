@@ -28,6 +28,7 @@ import {
 import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import { planPacing, PacingError } from "../ai/pacing-ops.js";
 import { planGradeMatch, GradeError } from "../ai/grade-ops.js";
+import { planAudioFixOps } from "../ai/audio-ops.js";
 import { planBrandApply } from "../ai/brand-apply-ops.js";
 import { brandKitForProject } from "../brand/apply.js";
 import type { Transcript } from "../ai/whisper.js";
@@ -266,6 +267,42 @@ assetsRoute.post("/:id/assets/:assetId/fix-audio", async (c) => {
   }
 });
 
+/* --------------------------- audio leveling ------------------------------ */
+
+/**
+ * Re-run per-span audio leveling (ai/audio-ops.ts) over the CURRENT timeline
+ * and return the ops (clean/fix + useFixedAudio + per-item volume patches),
+ * same "return ops, don't apply them" contract as /captions/plan,
+ * /pacing/plan and /grade/plan — the caller posts them through /ops/batch so
+ * leveling lands as one undo.
+ *
+ * This used to only run once, as a stage inside `draft/build` — so a clip
+ * appended to the timeline after the draft was built played at whatever
+ * level its own source recorded (measured on a real export: act one at
+ * -14.44 LUFS, act two at -21.63 LUFS after a post-draft addition, a 7dB
+ * cliff at the join). Exposing the same planner as its own route makes
+ * leveling re-runnable any time the timeline changes — same idea as
+ * /captions/plan's onlyGaps default: pressing it again should extend
+ * coverage to what's new, not redo work that already measured correctly.
+ * planAudioFixOps only emits an op when a clip's fixed/useFixedAudio state or
+ * measured span volume actually needs to change (see its "near-no-op" and
+ * "already uses fixed audio" skips), so re-running this over an unchanged
+ * timeline returns no ops rather than reapplying identical corrections.
+ */
+assetsRoute.post("/:id/audio/level/plan", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const body = await c.req
+    .json<{ masterLoudness?: boolean }>()
+    .catch(() => ({}) as Record<string, never>);
+  const assets = await listAssets(projectId);
+  const result = await planAudioFixOps(projectId, project.project, assets, {
+    masterLoudness: body.masterLoudness,
+  });
+  return c.json(result);
+});
+
 /* ------------------------------- captions -------------------------------- */
 
 /**
@@ -277,6 +314,21 @@ assetsRoute.post("/:id/assets/:assetId/fix-audio", async (c) => {
  * Returns ops instead of applying them so the editor can post them through
  * `/ops/batch`, which puts captions in the normal undo history and updates the
  * client's project state the same way every other edit does.
+ *
+ * IDEMPOTENCY (this is the button behind the editor's "Captions" action, so it
+ * WILL be pressed more than once on the same project — after a clip is added,
+ * after a retry, or just because the user clicked it twice): this route used
+ * to rebuild captions for the entire timeline unconditionally, so a second
+ * call stacked a full second set on top of the first with no notion of what
+ * already existed (observed on a real project: 24 -> 76 captions, 27
+ * overlapping pairs). Gap-filling is now the DEFAULT — a call with no
+ * `replace`/`onlyGaps` flags only captions stretches that have no caption
+ * yet, which is safe to press repeatedly and never touches a caption the user
+ * hand-edited. Pass `replace:true` to explicitly discard every existing
+ * caption and rebuild from scratch (the destructive option — never the
+ * default, because it silently eats hand edits); pass `onlyGaps:false`
+ * (without `replace`) only if a caller genuinely wants the old
+ * stack-everything behaviour.
  */
 assetsRoute.post("/:id/captions/plan", async (c) => {
   const projectId = c.req.param("id");
@@ -286,7 +338,9 @@ assetsRoute.post("/:id/captions/plan", async (c) => {
     style?: string | Record<string, unknown>;
     trackId?: string;
     maxWordsPerCaption?: number;
-    /** Delete the project's existing caption items before adding the new ones. */
+    /** Delete the project's existing caption items before adding the new ones.
+     *  Destructive — discards hand-edited captions. Takes precedence over
+     *  `onlyGaps`. Not the default; see the route doc above. */
     replace?: boolean;
     /** "reference" forces the reference palette over an attached brand kit. */
     styleFrom?: "auto" | "reference" | "brand";
@@ -295,13 +349,21 @@ assetsRoute.post("/:id/captions/plan", async (c) => {
      * untouched — the complement of `replace`. This is what services a clip
      * added or extended after the first pass, or one whose transcription only
      * succeeded on a retry, without rebuilding the whole timeline.
+     *
+     * DEFAULT: true whenever `replace` is not set — see the route doc above.
+     * Pass `onlyGaps:false` explicitly to force the legacy stack-everything
+     * behaviour instead.
      */
     onlyGaps?: boolean;
   }>().catch(() => ({}) as Record<string, never>);
 
   // `replace` clears every caption first, so gap-filtering afterwards would
   // have nothing to filter against. Treat replace as the stronger intent.
-  const onlyGaps = body.onlyGaps === true && body.replace !== true;
+  // Otherwise default to gap-filling (onlyGaps !== false) so a re-run — the
+  // common case, not the exception — is idempotent by default rather than by
+  // opt-in. See the route doc above for why the old "additive unless asked"
+  // default was the bug.
+  const onlyGaps = body.replace === true ? false : body.onlyGaps !== false;
 
   // Captions are additive, so running this twice stacks duplicates on top of
   // each other. Report what is already there so the caller can decide, and
