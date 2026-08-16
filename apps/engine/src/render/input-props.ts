@@ -8,11 +8,36 @@ import { PORT } from "../paths.js";
 /**
  * Builds the `{project, assets}` inputProps the "Timeline" composition expects.
  *
- * AssetRef.src must be an absolute file-URL-or-http URL. For export we prefer
- * ORIGINAL files (CONTRACT: export uses originalUrl) served by the engine
+ * AssetRef.src must be an absolute file-URL-or-http URL, served by the engine
  * itself over http://localhost:<PORT>/media/... — the engine is up during the
- * render, and OffthreadVideo/Img in headless Chrome fetch these over HTTP with
- * Range support (already implemented in media/static.ts).
+ * render, and OffthreadVideo/Img in headless Chrome fetch these over HTTP.
+ *
+ * CONTRACT: export uses `originalUrl` — full source resolution, as the README
+ * promises. `preferProxy` opts a single render down to the 720p proxy for
+ * draft speed; it is never the default.
+ *
+ * Why that needs saying: the export-reliability investigation found a real
+ * problem here and proposed swapping to the proxy wholesale. That does fix the
+ * symptom, but it silently caps every export at 720p against a 1080x1920
+ * canvas. The timeout backstop in queue.ts addresses the same failure without
+ * touching output quality, so the proxy stays opt-in.
+ *
+ * The underlying constraint is worth knowing when changing any of this:
+ * OffthreadVideo cannot read local files directly — Remotion's own asset
+ * downloader (@remotion/renderer's OffthreadVideoServer) only ever fetches
+ * http(s) URLs, and for the FIRST frame it needs from a given src it must
+ * download that src's ENTIRE body over HTTP into a temp file before it can
+ * extract anything — a one-time-per-src cost, but a synchronous one, sitting
+ * on the critical path of a delayRender() with (absent an override, see
+ * queue.ts/still.ts) a 30s default timeout. A large original .mov downloaded
+ * over loopback on a memory-constrained box under concurrent render workers
+ * can blow past that and kill the whole export (observed: video_15/original
+ * .mov timing out at exactly ~28s into the default 30s window).
+ *
+ * A proxy is generated for every video at ingest (media/process.ts, ffmpeg
+ * scale=-2:min(720,ih)), so `preferProxy` has something to reach for when a
+ * caller genuinely wants a fast draft. Images and audio have no proxy and are
+ * unaffected either way — they never hit OffthreadVideo's frame-extraction path.
  */
 
 export interface AssetRef {
@@ -55,15 +80,37 @@ export interface CanvasOverrides {
    * project's DB rows (originals), keyed by `assetId`.
    */
   docOverride?: Project;
+  /**
+   * Render video from the 720p proxy instead of the original ("draft quality").
+   *
+   * Off by default, deliberately. Rendering from the proxy does shrink
+   * Remotion's one-time full-file download dramatically — which is why the
+   * investigation reached for it — but it also caps every video stream at 720p,
+   * and the canvas here is 1080x1920, so the picture would be upscaled and
+   * softer. That is a silent downgrade of the one output the user actually
+   * keeps, to work around a timeout that the 120s backstop in queue.ts already
+   * covers. Quality loss should be something a user chooses, not something they
+   * discover.
+   */
+  preferProxy?: boolean;
 }
 
 /** Build the {assetId → AssetRef} map for a project from its DB asset rows. */
-async function buildAssetMap(projectId: string): Promise<Record<string, AssetRef>> {
+async function buildAssetMap(
+  projectId: string,
+  preferProxy = false,
+): Promise<Record<string, AssetRef>> {
   const assetRows = await listAssets(projectId);
   const assets: Record<string, AssetRef> = {};
   for (const a of assetRows) {
-    // Export prefers the ORIGINAL file per CONTRACT.
-    const src = absoluteMediaUrl(a.originalUrl);
+    // Originals by default (full source resolution, as README promises); the
+    // smaller proxy only when the caller explicitly asked for draft quality.
+    // Images/audio have no proxy and always use the original.
+    const src = absoluteMediaUrl(
+      preferProxy && a.kind === "video" && a.proxyUrl
+        ? a.proxyUrl
+        : a.originalUrl,
+    );
     assets[a.id] = {
       src,
       width: a.width,
@@ -91,7 +138,7 @@ export async function buildInputProps(
   // 15-P2 export matrix: an in-memory reframed doc is rendered verbatim. Its
   // canvas/keyframes are already the target; the stored project is untouched.
   if (overrides.docOverride) {
-    const assets = await buildAssetMap(projectId);
+    const assets = await buildAssetMap(projectId, overrides.preferProxy);
     return { project: overrides.docOverride, assets };
   }
 
@@ -105,6 +152,6 @@ export async function buildInputProps(
     fps: overrides.fps ?? row.project.fps,
   };
 
-  const assets = await buildAssetMap(projectId);
+  const assets = await buildAssetMap(projectId, overrides.preferProxy);
   return { project, assets };
 }

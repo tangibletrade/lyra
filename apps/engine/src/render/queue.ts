@@ -230,6 +230,14 @@ async function runJob(job: QueuedJob): Promise<void> {
       // h264 pass that is about to quantise far harder than this does.
       imageFormat: "jpeg",
       jpegQuality: 90,
+      // BACKSTOP, not the fix: the real fix is input-props.ts serving the
+      // smaller generated proxy for video so OffthreadVideo's one-time
+      // full-file download rarely gets close to a timeout at all. This raises
+      // Remotion's delayRender default (30s) so an unusually large asset (or
+      // a proxy-less original, or a slow moment for the box) still has real
+      // headroom instead of dying right at the edge like the observed
+      // video_15/original.mov failure did.
+      timeoutInMilliseconds: 120_000,
       onProgress: ({ progress }) => {
         const now = Date.now();
         if (now - lastBroadcast < 500 && progress < 1) return;

@@ -25,7 +25,19 @@ const STILL_DIR = resolve(RENDERS_DIR, "stills");
 // hung page load / paint on an already-booted browser so a single bad frame
 // request can never wedge the shared engine process (see chromium.ts).
 const SELECT_COMPOSITION_TIMEOUT_MS = 20_000;
-const RENDER_STILL_TIMEOUT_MS = 30_000;
+
+// BACKSTOP, not the fix: renderStill's internal delayRender (OffthreadVideo's
+// first-frame fetch of a video asset, see input-props.ts's CONTRACT comment)
+// defaults to 30s, and a still can hit the same one-time full-file-download
+// cost a video export can. The real fix is input-props.ts preferring the
+// smaller generated proxy for video assets, which makes that download small
+// and fast; DELAY_RENDER_TIMEOUT_MS just gives an unusually slow/uncached
+// fetch (or a proxy-less original) real room instead of dying right at
+// Remotion's default edge. RENDER_STILL_TIMEOUT_MS wraps the whole call and
+// is kept comfortably above it so the delayRender timeout is the one that can
+// actually fire.
+const DELAY_RENDER_TIMEOUT_MS = 45_000;
+const RENDER_STILL_TIMEOUT_MS = 60_000;
 
 /**
  * Render a single frame of a project at `tSeconds` and return the PNG bytes.
@@ -76,6 +88,7 @@ export async function renderStillFrame(
         inputProps: asProps(inputProps),
         chromiumOptions: CHROMIUM_OPTIONS,
         imageFormat: "png",
+        timeoutInMilliseconds: DELAY_RENDER_TIMEOUT_MS,
       }),
       RENDER_STILL_TIMEOUT_MS,
       "renderStill",
@@ -138,6 +151,7 @@ export async function renderDocStill(
         chromiumOptions: CHROMIUM_OPTIONS,
         imageFormat: "png",
         scale: clampedScale,
+        timeoutInMilliseconds: DELAY_RENDER_TIMEOUT_MS,
       }),
       RENDER_STILL_TIMEOUT_MS,
       "renderStill",
