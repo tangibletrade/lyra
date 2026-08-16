@@ -173,9 +173,25 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
       Math.abs(refProfile.luma - profile.luma) > tolerance &&
       profile.luma > EPS
     ) {
+      /*
+       * Same asymmetry as contrast below, and for the same reason — this lever
+       * had the identical defect.
+       *
+       * A raw luma ratio produced multipliers of 0.17-0.40 across a real draft,
+       * rendering every clip at a fifth to two-fifths of its original
+       * brightness: a near-black frame with the footage barely legible behind
+       * it. The reference here is a dark, moody grade (its palette runs
+       * #010101/#44230a), so ratio-matching reads "be five times darker" from
+       * what is actually the reference's LOOK, not a deficiency in the source.
+       *
+       * Brightening toward a bright reference is recoverable; crushing toward a
+       * dark one throws away detail that no later step can restore. Floor the
+       * darkening near neutral, leave headroom to brighten.
+       */
+      const BRIGHTNESS_FLOOR = 0.85;
       brightnessAmount = clamp(
         refProfile.luma / profile.luma,
-        brightnessRange.min ?? 0,
+        Math.max(brightnessRange.min ?? 0, BRIGHTNESS_FLOOR),
         brightnessRange.max ?? 3,
       );
       amounts.brightness = brightnessAmount;
@@ -212,10 +228,27 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
       Math.abs(refProfile.saturation - profile.saturation) > tolerance &&
       profile.saturation > EPS
     ) {
+      /*
+       * The third instance of the same defect: all three scalar levers matched
+       * a raw ratio bounded only by the effect's manual-control range.
+       *
+       * Saturation is the one that fails UPWARD. Real drafts produced 2.3x —
+       * 230% saturation — which renders as orange skin and cyan fringing on
+       * concrete, because a warm reference measures high chroma and the ratio
+       * reads that as an instruction to triple the source's colour rather than
+       * to shift its hue. The hue shift is what the temperature lever below is
+       * for; saturation should only ever be a nudge.
+       *
+       * Bounded both ways here, unlike brightness and contrast: over-saturating
+       * and desaturating are both visible damage, so neither direction gets the
+       * headroom that brightening does.
+       */
+      const SATURATION_MIN = 0.8;
+      const SATURATION_MAX = 1.35;
       saturationAmount = clamp(
         refProfile.saturation / profile.saturation,
-        saturationRange.min ?? 0,
-        saturationRange.max ?? 3,
+        Math.max(saturationRange.min ?? 0, SATURATION_MIN),
+        Math.min(saturationRange.max ?? 3, SATURATION_MAX),
       );
       amounts.saturation = saturationAmount;
     }
