@@ -61,6 +61,13 @@ $Models = @(
     ) },
   @{ repo = 'briaai/RMBG-1.4'; files = @(
       'config.json', 'preprocessor_config.json', 'onnx/model.onnx'
+    ) },
+  # Caption geometry (ai/text-regions.ts). PP-OCRv5's DB text DETECTION head,
+  # run directly on onnxruntime-node rather than through transformers.js, which
+  # has no text detector. Detection only - we never read what the text says,
+  # just where it is and how big. 4.6MB.
+  @{ repo = 'PaddlePaddle/PP-OCRv5_mobile_det_onnx'; files = @(
+      'inference.onnx', 'inference.yml'
     ) }
 )
 

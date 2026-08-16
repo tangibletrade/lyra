@@ -154,7 +154,12 @@ export async function buildCaptionOps(
   if (effectiveStyle === undefined) {
     const reference = assets.find((a) => a.isReference && a.palette);
     const refStyle =
-      styleFrom === "brand" || !reference ? null : referenceCaptionStyle(reference);
+      styleFrom === "brand" || !reference
+        ? null
+        : referenceCaptionStyle(
+            reference,
+            (project as { height?: number }).height,
+          );
     if (refStyle) {
       effectiveStyle = refStyle as unknown as Record<string, unknown>;
       styleSource = `reference:${reference!.filename}`;

@@ -11,6 +11,7 @@ import { analyzeFrames, visionModelOf } from "./vision.js";
 import { activeVisionModelId } from "./pipelines.js";
 import { extractPalette } from "./palette.js";
 import { measureMotion, rhythmFromCuts, paceLabel } from "./rhythm.js";
+import { detectTextLayout } from "./text-regions.js";
 import { embedTexts } from "./embeddings.js";
 import { analyzeBeatsFile } from "./beats.js";
 import { diarizeTranscript } from "./diarize.js";
@@ -396,6 +397,38 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     await push(asset).catch(() => {});
   } else {
     asset.analysis.motion = "skipped";
+  }
+
+  /* --------------------------- caption geometry --------------------------- */
+  // Reference assets only: this measures how someone ELSE captioned their video
+  // so the look can be matched. Running it over the user's own footage would
+  // cost a detection pass per clip to produce something nothing reads.
+  const wantsTextLayout = asset.kind === "video" && asset.isReference === true;
+  if (wantsTextLayout && stageComplete(asset, "textLayout", asset.textLayout != null)) {
+    log(`caption geometry already done for ${assetId} — skipping`);
+  } else if (wantsTextLayout) {
+    asset.analysis.textLayout = "pending";
+    const t0 = Date.now();
+    try {
+      const layout = await detectTextLayout(input);
+      if (layout) {
+        asset.textLayout = layout;
+        asset.analysis.textLayout = "done";
+        log(
+          `caption geometry for ${assetId}: ${layout.zone}, ${layout.align}, ` +
+            `height ${(layout.heightFraction * 100).toFixed(1)}% of frame, ${layout.movement} ` +
+            `(text in ${layout.framesWithText}/${layout.framesAnalyzed} frames, confidence ${layout.confidence}) ` +
+            `in ${((Date.now() - t0) / 1000).toFixed(1)}s`,
+        );
+      } else {
+        asset.analysis.textLayout = "skipped";
+        log(`caption geometry for ${assetId}: no burned-in captions found`);
+      }
+    } catch (err) {
+      asset.analysis.textLayout = "failed";
+      log(`caption geometry failed for ${assetId}: ${msg(err)}`);
+    }
+    await push(asset).catch(() => {});
   }
 
   /* ------------------------------- palette -------------------------------- */

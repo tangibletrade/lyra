@@ -113,6 +113,15 @@ export function buildReferenceReport(asset: AssetMeta): ReferenceReport {
   // The palette is not advisory — captions actually adopt these colours (see
   // referenceCaptionStyle + the precedence chain in ai/caption-ops.ts), so the
   // report says so plainly rather than leaving the user to wonder.
+  if (asset.textLayout) {
+    const t = asset.textLayout;
+    lines.push(
+      `Caption geometry (measured from this video's own burned-in captions): ` +
+        `${t.zone}, ${t.align}-aligned, ${(t.heightFraction * 100).toFixed(1)}% of frame height, ` +
+        `${t.movement} — text present in ${t.framesWithText}/${t.framesAnalyzed} sampled frames (confidence ${t.confidence}). ` +
+        `Size and alignment are APPLIED to new captions.`,
+    );
+  }
   if (asset.palette) {
     const p = asset.palette;
     lines.push(
@@ -161,20 +170,36 @@ function round(n: number): number {
  * Returns null when the asset has no palette — callers then fall through to the
  * next style source rather than emitting a half-derived look.
  */
-export function referenceCaptionStyle(asset: AssetMeta): CaptionStyle | null {
+export function referenceCaptionStyle(
+  asset: AssetMeta,
+  /** Project canvas height, so a measured height fraction becomes real px. */
+  canvasHeight?: number,
+): CaptionStyle | null {
   const palette = asset.palette;
   if (!palette) return null;
+  // Geometry measured from the reference's own burned-in captions, when the
+  // detector found any. Size is the headline win: a caption matched only on
+  // colour still looks nothing like the reference if it is twice the size.
+  const layout = asset.textLayout;
+  const measuredSize =
+    layout && canvasHeight
+      ? clamp(Math.round(layout.heightFraction * canvasHeight), 24, 200)
+      : undefined;
   return {
-    // Colour is derived; the typeface is NOT. Identifying a font from
-    // compressed video frames is not something we can do honestly, so this
-    // keeps the default face and only claims what was actually measured.
+    // Colour and geometry are derived; the typeface is NOT. Identifying a font
+    // from compressed frames is not something we can do honestly — and it does
+    // not need to be, since the brand pass supplies the typeface.
     fontFamily: "Inter",
-    fontSize: 72,
+    fontSize: measuredSize ?? 72,
     fill: palette.text,
     activeFill: palette.accent,
     stroke: { color: palette.background, width: 4 },
-    align: "center",
-    maxWords: 3,
+    align: (layout?.align as CaptionStyle["align"]) ?? "center",
+    maxWords: layout?.suggestedMaxWords ?? 3,
     uppercase: true,
   };
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, n));
 }

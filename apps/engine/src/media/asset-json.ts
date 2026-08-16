@@ -33,6 +33,8 @@ export interface AssetJson {
   };
   /** Mean per-frame scene score (0–1) — how much the picture moves. */
   motion?: number;
+  /** Measured caption geometry (reference assets only). */
+  textLayout?: unknown;
   /** Wave 12B: beat grid + onsets for audio/music assets. */
   beats?: { bpm: number; offset: number; beats: number[]; onsets: number[] };
   language?: string;
@@ -108,6 +110,7 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     sceneCuts: a.sceneCuts,
     palette: a.palette,
     motion: a.motion,
+    textLayout: a.textLayout,
     beats: a.beats,
     language: a.language,
     speakerNames: a.speakerNames,

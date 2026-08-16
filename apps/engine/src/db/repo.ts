@@ -107,6 +107,24 @@ export interface AssetMeta {
    * reference asset it is what "match this reference's pacing" works from.
    */
   motion?: number;
+  /**
+   * Caption geometry measured from burned-in text (ai/text-regions.ts, PP-OCR
+   * detection). On a reference asset this is what makes its caption SIZE,
+   * POSITION and behaviour matchable — the properties the palette cannot carry.
+   */
+  textLayout?: {
+    box: { x: number; y: number; w: number; h: number };
+    zone: string;
+    heightFraction: number;
+    presenceRate: number;
+    stability: number;
+    movement: string;
+    suggestedMaxWords: number;
+    align: string;
+    confidence: number;
+    framesAnalyzed: number;
+    framesWithText: number;
+  };
   /** Wave 3b: per-utterance MiniLM text embeddings for semantic search. */
   textEmbeddings?: Array<{
     start: number;
