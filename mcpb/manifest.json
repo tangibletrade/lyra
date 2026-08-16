@@ -1,0 +1,45 @@
+{
+  "manifest_version": "0.2",
+  "name": "lyra",
+  "display_name": "Lyra",
+  "version": "0.1.0",
+  "description": "Drive the Lyra video editor from Claude: understand footage, assemble edits, caption, generate, and export.",
+  "long_description": "Lyra is a self-hosted AI video editor. This bundle connects Claude to a Lyra install over stdio, exposing the full editing tool surface — semantic search over your own footage, timeline assembly, captions, beat sync, masks and keyframes, generative clips, and NLE/platform export. Edits appear live in any open Lyra browser tab. Start with getAgentOverview, then listSkills for the procedure that fits the job.",
+  "author": {
+    "name": "Lyra"
+  },
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.mjs"],
+      "env": {
+        "LYRA_DIR": "${user_config.lyra_dir}",
+        "LYRA_DATA_DIR": "${user_config.data_dir}"
+      }
+    }
+  },
+  "user_config": {
+    "lyra_dir": {
+      "type": "directory",
+      "title": "Lyra directory",
+      "description": "The checked-out Lyra repository (the folder containing apps/ and package.json). The bundle launches the engine's MCP server from here.",
+      "required": true
+    },
+    "data_dir": {
+      "type": "directory",
+      "title": "Data directory (optional)",
+      "description": "Override where Lyra reads projects, media, and models. Leave empty to use the default data/ folder inside the Lyra directory — which is what you want if you also use Lyra in the browser.",
+      "required": false
+    }
+  },
+  "compatibility": {
+    "runtimes": {
+      "node": ">=20"
+    }
+  },
+  "keywords": ["video", "editing", "timeline", "captions", "media"],
+  "license": "MIT"
+}
