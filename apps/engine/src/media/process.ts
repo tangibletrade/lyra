@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { resolve } from "node:path";
-import { runFfmpeg, probe } from "./ffmpeg.js";
+import { runFfmpeg, probe, FFPROBE_PATH } from "./ffmpeg.js";
 import { mediaQueue } from "./queue.js";
 import { getAsset, updateAsset, type AssetMeta } from "../db/repo.js";
 import { toAssetJson } from "./asset-json.js";
@@ -21,6 +22,107 @@ function assetDir(projectId: string, assetId: string): string {
 
 function mediaUrl(projectId: string, assetId: string, file: string): string {
   return `/media/${projectId}/${assetId}/${file}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Capture metadata: recordedAt / GPS / device, read from format_tags         */
+/* -------------------------------------------------------------------------- */
+
+interface CaptureMetadata {
+  recordedAt?: string;
+  location?: { lat: number; lon: number; altitude?: number; accuracy?: number };
+  device?: { make?: string; model?: string };
+}
+
+/**
+ * Parse an ISO 6709 compact geographic-position string, e.g.
+ * `+40.7330-074.0075+007.938/` (lat, lon, optional altitude). The sign
+ * characters ARE the field separators — do not assume fixed field widths.
+ */
+export function parseIso6709(
+  value: string,
+): { lat: number; lon: number; altitude?: number } | null {
+  const m = /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)?/.exec(
+    value.trim(),
+  );
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lon = Number(m[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const altitude = m[3] != null ? Number(m[3]) : undefined;
+  return {
+    lat,
+    lon,
+    altitude: altitude != null && Number.isFinite(altitude) ? altitude : undefined,
+  };
+}
+
+/**
+ * Read `format.tags` via a dedicated ffprobe call and extract whatever
+ * capture metadata is present. Everything here is OPTIONAL — most footage
+ * (screen recordings, WhatsApp-reprocessed clips, stock media) carries none of
+ * it, and that is expected, not an error. Any failure (missing binary, bad
+ * JSON, non-media file) is swallowed: capture metadata must never fail ingest.
+ *
+ * `creation_time` from ffprobe is UTC (trailing `Z`); we normalize through
+ * `Date` and re-emit via `toISOString()` so the stored value is unambiguous
+ * regardless of how the source string was formatted.
+ */
+export async function probeCaptureMetadata(
+  filePath: string,
+): Promise<CaptureMetadata> {
+  const meta: CaptureMetadata = {};
+  try {
+    const stdout = await new Promise<string>((resolvePromise, reject) => {
+      execFile(
+        FFPROBE_PATH,
+        ["-v", "quiet", "-print_format", "json", "-show_format", filePath],
+        { maxBuffer: 8 * 1024 * 1024 },
+        (err, out) => {
+          if (err) {
+            reject(err);
+            return;
+          }
+          resolvePromise(out.toString());
+        },
+      );
+    });
+    const data = JSON.parse(stdout);
+    const rawTags: Record<string, unknown> = data?.format?.tags ?? {};
+    const tags: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawTags)) tags[k.toLowerCase()] = String(v);
+
+    const creationTime = tags["creation_time"];
+    if (creationTime) {
+      const d = new Date(creationTime);
+      if (!Number.isNaN(d.getTime())) meta.recordedAt = d.toISOString();
+    }
+
+    const iso6709 = tags["com.apple.quicktime.location.iso6709"];
+    if (iso6709) {
+      const parsed = parseIso6709(iso6709);
+      if (parsed) {
+        meta.location = { lat: parsed.lat, lon: parsed.lon };
+        if (parsed.altitude != null) meta.location.altitude = parsed.altitude;
+        const accuracyRaw = tags["com.apple.quicktime.location.accuracy.horizontal"];
+        if (accuracyRaw != null) {
+          const accuracy = Number(accuracyRaw);
+          if (Number.isFinite(accuracy)) meta.location.accuracy = accuracy;
+        }
+      }
+    }
+
+    const make = tags["com.apple.quicktime.make"];
+    const model = tags["com.apple.quicktime.model"];
+    if (make || model) {
+      meta.device = {};
+      if (make) meta.device.make = make;
+      if (model) meta.device.model = model;
+    }
+  } catch {
+    /* best-effort — see doc comment above */
+  }
+  return meta;
 }
 
 /** Enqueue processing for an asset given the absolute path to its original. */
@@ -53,6 +155,13 @@ async function processAsset(
     asset.height = info.height;
     asset.fps = info.fps;
     asset.hasAudio = info.hasAudio;
+
+    // Best-effort: capture time / GPS / device, read from format_tags. Never
+    // throws — see probeCaptureMetadata's doc comment.
+    const capture = await probeCaptureMetadata(originalPath);
+    if (capture.recordedAt) asset.recordedAt = capture.recordedAt;
+    if (capture.location) asset.location = capture.location;
+    if (capture.device) asset.device = capture.device;
 
     const dir = assetDir(projectId, assetId);
 

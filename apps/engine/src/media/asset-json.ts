@@ -80,6 +80,12 @@ export interface AssetJson {
     kind: "image" | "video";
     createdAt: number;
   };
+  /** Capture time from format_tags.creation_time, normalized UTC ISO-8601. */
+  recordedAt?: string;
+  /** GPS position parsed from QuickTime location tags, when present. */
+  location?: { lat: number; lon: number; altitude?: number; accuracy?: number };
+  /** Capture device (make/model), when present. */
+  device?: { make?: string; model?: string };
   error?: string;
   createdAt: number;
 }
@@ -126,6 +132,9 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     audioFixStats: a.audioFixStats,
     stock: a.stock,
     generation: a.generation,
+    recordedAt: a.recordedAt,
+    location: a.location,
+    device: a.device,
     error: a.error,
     createdAt: a.createdAt,
   };

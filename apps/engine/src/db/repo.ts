@@ -203,6 +203,21 @@ export interface AssetMeta {
     kind: "image" | "video";
     createdAt: number;
   };
+  /**
+   * Capture time read from the source file's `format_tags.creation_time`
+   * (ffprobe), normalized to UTC ISO-8601. Optional — absent when the source
+   * lacks the tag (WhatsApp-reprocessed clips, screen recordings, stock
+   * media, etc.); that is normal, not an error.
+   */
+  recordedAt?: string;
+  /**
+   * GPS position parsed from the QuickTime `com.apple.quicktime.location.*`
+   * tags (ISO 6709 compact format), when the source carries them — chiefly
+   * iPhone-originated clips. Optional.
+   */
+  location?: { lat: number; lon: number; altitude?: number; accuracy?: number };
+  /** Capture device, from `com.apple.quicktime.make`/`model`. Optional. */
+  device?: { make?: string; model?: string };
   error?: string;
   createdAt: number;
 }
