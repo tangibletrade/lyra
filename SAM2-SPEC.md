@@ -110,10 +110,40 @@ Two details that remove the obvious escapes:
   caller also pays an upsample per frame.
 
 So real propagation is not viable CPU-only here. The route back is a GPU
-execution provider, not a better state machine. Until then the honest
-improvements are to the seeding heuristic: seed the next frame from the previous
-contour's **bounding box** rather than its centroid, and add a periodic
-full-frame re-detection so a lost subject can be reacquired.
+execution provider, not a better state machine.
+
+### The seeding fallback was tried, measured, and NOT shipped
+
+The obvious consolation — better seeding — was built and then reverted, because
+rendered frames said it did not help. Recording why, so it is not rebuilt
+identically.
+
+Built: box seeding from the previous contour's bounding box dilated 15%,
+plausibility rejection (area ratio > 3.5x, centroid displacement > 0.35 of the
+frame diagonal, bbox IoU < 0.05), and reacquisition resetting to the user's
+original seed after 3 consecutive rejections.
+
+Measured on the same handheld walking clip the original failure was found on:
+the mask was correct at only 2 of 8 valid timestamps. The mid-window lock-on was
+unchanged.
+
+Three findings that should shape any retry:
+
+1. **The tight box is the problem, not the box idea.** Feeding `smartMask` the
+   exact seed the code computes (previous bbox + 15%) reproduces the bad sliver;
+   feeding it the original generous box on the *same frame* works. Dilation is
+   the lever, and 15% is far too tight.
+2. **Geometric guards cannot catch this.** On the first bad sample the numbers
+   were area ratio 0.57, displacement 0.12, IoU 0.40 — every signal comfortably
+   inside its threshold while the mask was visibly wrong. A wrong mask can be
+   perfectly plausible in bbox space.
+3. **Accepting one bad sample poisons the baseline.** The wrong region becomes
+   what the next frame is compared against, so a correct return to the real
+   subject then looks like the implausible jump and gets rejected. Any guard
+   comparing only against the previous accepted sample has this trap.
+
+Reacquisition did fire correctly (3 skips, seed reset) and still failed, because
+by then the subject had moved and the original box no longer covered it.
 
 ## Deliberately out of scope
 
