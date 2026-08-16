@@ -11,12 +11,13 @@ import { pickFrameTimestamps } from "./scenes.js";
  * editing, alongside pacing (pacing-ops.ts) and caption colour (palette.ts +
  * reference.ts). Those only ever touched captions; the footage itself stayed
  * whatever the camera produced. This measures a cheap grade profile (mean
- * luma / RMS contrast / mean saturation) from the reference and from each
- * placed clip's own source media, and nudges the clips that are actually off
- * toward the reference using the brightness/contrast/saturation effects the
- * registry already ships — no new rendering path, no stored analysis field,
- * the reference's profile is measured on demand from its media file exactly
- * like `extractPalette` is.
+ * luma / RMS contrast / mean saturation / mean warmth) from the reference and
+ * from each placed clip's own source media, and nudges the clips that are
+ * actually off toward the reference using the brightness/contrast/saturation
+ * effects the registry already ships, plus lumetri-color-lite's temperature
+ * for the warm/cool cast those three exposure-only levers can't touch — no
+ * new rendering path, no stored analysis field, the reference's profile is
+ * measured on demand from its media file exactly like `extractPalette` is.
  *
  * Returns ops rather than applying them, exactly like pacing/captions, so the
  * editor posts them through /ops/batch and the whole grade lands as one undo.
@@ -37,6 +38,21 @@ const EPS = 0.02;
  * timeline report NOTHING_TO_GRADE instead of chasing rounding noise forever.
  */
 const DEFAULT_TOLERANCE = 0.05;
+/**
+ * Warmth (mean (r−b)/255) lives on its own scale from luma/contrast/
+ * saturation — real footage rarely drifts more than a few hundredths from
+ * neutral, so it needs a tighter tolerance than the generic 0.05 or every
+ * clip would "pass" without ever getting a temperature nudge.
+ */
+const WARMTH_TOLERANCE = 0.02;
+/**
+ * Scales a warmth delta onto lumetri-color-lite's temperature range
+ * (-100..100). Warmth deltas between real clips and a real reference are
+ * typically small (well under 0.3); this factor gets a strong, genuine cast
+ * mismatch close to the ends of the range without every faint delta
+ * saturating it.
+ */
+const WARMTH_TO_TEMPERATURE = 300;
 
 export interface GradePlanInput {
   project: Project;
@@ -52,9 +68,9 @@ export interface GradeClipChange {
   assetId: string;
   filename: string;
   before: GradeProfile;
-  after: { luma: number; contrast: number; saturation: number };
+  after: { luma: number; contrast: number; saturation: number; warmth: number };
   /** Only the metrics that were actually outside tolerance carry an amount. */
-  amounts: { brightness?: number; contrast?: number; saturation?: number };
+  amounts: { brightness?: number; contrast?: number; saturation?: number; temperature?: number };
 }
 
 export interface GradePlan {
@@ -125,9 +141,11 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
   const brightnessDef = getEffectDef("brightness")!;
   const contrastDef = getEffectDef("contrast")!;
   const saturationDef = getEffectDef("saturation")!;
+  const lumetriDef = getEffectDef("lumetri-color-lite")!;
   const brightnessRange = brightnessDef.params[0]!;
   const contrastRange = contrastDef.params[0]!;
   const saturationRange = saturationDef.params[0]!;
+  const temperatureRange = lumetriDef.params.find((p) => p.key === "temperature")!;
 
   const ops: Array<{ op: string; args: Record<string, unknown> }> = [];
   const changes: GradeClipChange[] = [];
@@ -149,6 +167,7 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
     let brightnessAmount: number | undefined;
     let contrastAmount: number | undefined;
     let saturationAmount: number | undefined;
+    let temperatureAmount: number | undefined;
 
     if (
       Math.abs(refProfile.luma - profile.luma) > tolerance &&
@@ -183,22 +202,47 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
       );
       amounts.saturation = saturationAmount;
     }
+    // Warmth is a signed delta ((r−b)/255), not a ratio — unlike the three
+    // metrics above it can straddle zero, so dividing would blow up or flip
+    // sign near-neutral clips. A cooler-than-reference clip (positive delta)
+    // needs a positive temperature push; a warmer one needs negative.
+    const warmthDelta = refProfile.warmth - profile.warmth;
+    if (Math.abs(warmthDelta) > WARMTH_TOLERANCE) {
+      temperatureAmount = clamp(
+        warmthDelta * WARMTH_TO_TEMPERATURE,
+        temperatureRange.min ?? -100,
+        temperatureRange.max ?? 100,
+      );
+      amounts.temperature = temperatureAmount;
+    }
 
-    if (brightnessAmount == null && contrastAmount == null && saturationAmount == null) {
+    if (
+      brightnessAmount == null &&
+      contrastAmount == null &&
+      saturationAmount == null &&
+      temperatureAmount == null
+    ) {
       withinTolerance++;
       continue;
     }
 
     const add: Array<{ name: string; params: Record<string, number> }> = [];
     const update: Array<{ id: string; params: Record<string, number> }> = [];
-    const pushEffect = (name: string, amount: number) => {
+    // `update`'s params merge onto the effect's existing params (see
+    // writeEffects in ops.ts), so a multi-param effect like lumetri-color-lite
+    // only has its named key touched — its other params (exposure, tint, …)
+    // survive untouched.
+    const pushEffect = (name: string, paramKey: string, amount: number) => {
       const existing = item.effects.find((e) => e.name === name);
-      if (existing) update.push({ id: existing.id, params: { amount } });
-      else add.push({ name, params: { amount } });
+      if (existing) update.push({ id: existing.id, params: { [paramKey]: amount } });
+      else add.push({ name, params: { [paramKey]: amount } });
     };
-    if (brightnessAmount != null) pushEffect("brightness", brightnessAmount);
-    if (contrastAmount != null) pushEffect("contrast", contrastAmount);
-    if (saturationAmount != null) pushEffect("saturation", saturationAmount);
+    if (brightnessAmount != null) pushEffect("brightness", "amount", brightnessAmount);
+    if (contrastAmount != null) pushEffect("contrast", "amount", contrastAmount);
+    if (saturationAmount != null) pushEffect("saturation", "amount", saturationAmount);
+    if (temperatureAmount != null) {
+      pushEffect("lumetri-color-lite", "temperature", temperatureAmount);
+    }
 
     ops.push({
       op: "writeEffects",
@@ -218,6 +262,9 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
         luma: round4(profile.luma * (brightnessAmount ?? 1)),
         contrast: round4(profile.contrast * (contrastAmount ?? 1)),
         saturation: round4(profile.saturation * (saturationAmount ?? 1)),
+        // Temperature is an additive push on a signed delta, not a ratio —
+        // add it back onto the pre-grade warmth the same way the effect does.
+        warmth: round4(profile.warmth + (temperatureAmount ?? 0) / WARMTH_TO_TEMPERATURE),
       },
       amounts,
     });
@@ -226,7 +273,7 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
   if (changes.length === 0) {
     throw new GradeError(
       "NOTHING_TO_GRADE",
-      `Every placed clip is already within ${tolerance} of the reference's colour profile.`,
+      `Every placed clip is already within tolerance on brightness, contrast, saturation and warmth (temperature) — nothing to grade.`,
     );
   }
 
