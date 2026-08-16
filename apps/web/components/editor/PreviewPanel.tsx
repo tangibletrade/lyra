@@ -16,7 +16,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { TimelineComposition } from "@lyra/compositions";
-import { projectDuration, type Item, type Project, type Track } from "@lyra/timeline";
+import {
+  interpolateKeyframes,
+  projectDuration,
+  type Item,
+  type Project,
+  type Track,
+} from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
 import { buildAssetMap } from "@/lib/assets";
 import { findItemById } from "./timeline-actions";
@@ -216,7 +222,19 @@ export function PreviewPanel() {
   // When the store playhead is set externally (timeline seek), move the player.
   React.useEffect(() => {
     const p = playerRef.current;
-    if (!p || p.isPlaying()) return;
+    if (!p) return;
+    /*
+     * This used to bail out whenever the player was playing, to stop it
+     * fighting its own frameupdate→setPlayhead→seek loop. But that also threw
+     * away every seek the USER made during playback: clicking the timeline
+     * updated the store, nothing seeked, and the next frameupdate overwrote the
+     * playhead back — so the click silently did nothing.
+     *
+     * Only the echo needs ignoring, not all of playback. `playhead` is only
+     * ever set from frameupdate with the exact value recorded below, so a value
+     * that differs came from somewhere else and is a real seek.
+     */
+    if (Math.abs(playhead - lastPlayerPlayhead.current) < 1e-6) return;
     const targetFrame = Math.round(playhead * fps);
     const cur = p.getCurrentFrame();
     if (Math.abs(cur - targetFrame) > 0.5) {
@@ -610,14 +628,49 @@ function SelectionGizmo({
   const selection = useEditorStore((s) => s.selection);
   const patchLocal = useEditorStore((s) => s.patchLocal);
   const assets = useEditorStore((s) => s.assets);
+  // Subscribed, not read once: the box has to follow an animated transform as
+  // the playhead moves, otherwise it lags behind what is actually on screen.
+  const playhead = useEditorStore((s) => s.playhead);
   const debounced = useDebouncedOp();
 
   const item =
     selection.length === 1 ? findItemById(project, selection[0]!) : undefined;
   const hasTransform = !!item && "transform" in item;
-  const transform = hasTransform
+  const baseTransform = hasTransform
     ? (item as unknown as { transform: { x: number; y: number; scale: number; rotation: number } }).transform
     : undefined;
+
+  /*
+   * Resolve the transform the way render-item.tsx actually renders it:
+   * keyframes evaluated at item-local time, falling back to the static value.
+   *
+   * Reading the static transform alone put the box wherever the clip STARTED
+   * rather than where it is now, for anything animated — most visibly after an
+   * auto-reframe, which writes a pan keyframe track. The handles then sat on
+   * the past position and dragging appeared to move the wrong thing.
+   */
+  const localTime = item ? playhead - item.start : 0;
+  const kf = (property: string, fallback: number): number => {
+    if (!item) return fallback;
+    return interpolateKeyframes(item.keyframes, property, localTime) ?? fallback;
+  };
+  const transform = baseTransform
+    ? {
+        x: kf("transform.x", baseTransform.x),
+        y: kf("transform.y", baseTransform.y),
+        scale: kf("transform.scale", baseTransform.scale),
+        rotation: kf("transform.rotation", baseTransform.rotation),
+      }
+    : undefined;
+
+  /** Properties driven by keyframes — dragging these edits the static base,
+   *  which the animation then overrides, so the handles say so. */
+  const animatedProps = new Set(
+    (item?.keyframes ?? [])
+      .map((k) => k.property)
+      .filter((p) => p.startsWith("transform.")),
+  );
+  const isAnimated = animatedProps.size > 0;
 
   // The gizmo box below is the item's *content box* (full canvas, transformed)
   // — but a video/image is drawn `object-fit: contain` inside it (see
@@ -790,7 +843,14 @@ function SelectionGizmo({
   return (
     <div
       ref={boxRef}
-      className="absolute border-2 border-accent/80"
+      className={`absolute border-2 ${
+        isAnimated ? "border-dashed border-ai/90" : "border-accent/80"
+      }`}
+      title={
+        isAnimated
+          ? "This clip's transform is animated by keyframes. The box tracks the current frame; dragging edits the base value, which the animation overrides."
+          : undefined
+      }
       style={{
         left: contentLeft,
         top: contentTop,
