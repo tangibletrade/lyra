@@ -45,21 +45,33 @@ export function registerGenTools(
 
   register(
     "listGenProviders",
-    "List the generative-media providers and which are configured. `pollinations` (free image, no key) is the default and always available. `openai-image` and `replicate` are BYOK. Call before generateMedia to pick a provider.",
+    "List the generative-media providers and which are configured, with the setup step for any that aren't. `pollinations` (free image, no key) is the default and always available. `openai-image` and `replicate` are bring-your-own-key. Call before generateMedia to pick a provider. Note: generation is the ONLY part of Lyra that needs a key — editing, transcription, search, beat sync, and export never do, so an unconfigured provider is a setup step for one feature, not a limit on the editor.",
     {},
     async () =>
       guard(async () => {
         const providers = await Promise.all(
-          GEN_PROVIDERS.filter((p) => p.id !== "test-noise").map(async (p) => ({
-            id: p.id,
-            label: p.label,
-            kinds: p.kinds,
-            requiresKey: p.requiresKey,
-            note: p.note,
-            configured: p.requiresKey ? Boolean(await resolveProviderKey(p.id)) : true,
-          })),
+          GEN_PROVIDERS.filter((p) => p.id !== "test-noise").map(async (p) => {
+            const configured = p.requiresKey
+              ? Boolean(await resolveProviderKey(p.id))
+              : true;
+            return {
+              id: p.id,
+              label: p.label,
+              kinds: p.kinds,
+              requiresKey: p.requiresKey,
+              note: p.note,
+              configured,
+              hint: configured
+                ? undefined
+                : `Not configured — add this provider's API key in Settings → AI keys.`,
+            };
+          }),
         );
-        return jsonContent({ providers, default: "pollinations" });
+        return jsonContent({
+          providers,
+          default: "pollinations",
+          editingRequiresNoKey: true,
+        });
       }),
   );
 

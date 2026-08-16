@@ -2,6 +2,7 @@ import { getAsset } from "../db/repo.js";
 import type { GenerationRecipe, GenKind } from "./types.js";
 import { defaultProviderFor, getProvider } from "./providers/index.js";
 import { enqueueGeneration } from "./queue.js";
+import { assertGenerationAllowed } from "./entitlements.js";
 import type { GenJob } from "./jobs.js";
 
 /**
@@ -63,6 +64,9 @@ export async function generate(input: GenerateInput): Promise<GenJob> {
     throw new Error("INVALID_ARGS: prompt is required");
   }
   const recipe = buildRecipe(input);
+  // Check entitlement BEFORE a job row exists: an unconfigured provider should
+  // cost the user one clear message, not a queued job that fails later.
+  await assertGenerationAllowed(recipe.provider);
   return enqueueGeneration({
     projectId: input.projectId,
     recipe,
@@ -107,6 +111,7 @@ export async function regenerate(input: {
     seed: nextSeed,
     createdAt: Date.now(),
   };
+  await assertGenerationAllowed(merged.provider);
   return enqueueGeneration({
     projectId: input.projectId,
     recipe: merged,
@@ -131,6 +136,9 @@ export async function variations(input: {
       `NO_RECIPE: asset ${input.assetId} was not generated — nothing to vary.`,
     );
   }
+  // Once, not per-variation: N identical failures is noise, and a partial run
+  // would leave the user paying for some variations and not others.
+  await assertGenerationAllowed(recipe.provider);
   const n = Math.max(1, Math.min(8, Math.round(input.n)));
   const jobs: GenJob[] = [];
   for (let i = 0; i < n; i++) {
