@@ -98,10 +98,34 @@ export async function probeCaptureMetadata(
       if (!Number.isNaN(d.getTime())) meta.recordedAt = d.toISOString();
     }
 
-    const iso6709 = tags["com.apple.quicktime.location.iso6709"];
+    /*
+     * Apple writes GPS under its own namespace; Android writes the SAME ISO6709
+     * string under a bare `location` (sometimes `location-eng`) key. Reading
+     * only the Apple tag silently loses every Android clip's position — five
+     * clips in the test footage carry `com.android.version` and a generic
+     * `location`, and one of them sits 0.7km from a query point yet never
+     * appeared in a 5km radius search. A false negative, with nothing to
+     * indicate the data had simply never been read.
+     */
+    const iso6709 =
+      tags["com.apple.quicktime.location.iso6709"] ??
+      tags["location"] ??
+      tags["location-eng"];
     if (iso6709) {
       const parsed = parseIso6709(iso6709);
-      if (parsed) {
+      /*
+       * Reject null island. Android writes +00.0000+000.0000/ as its "no GPS
+       * fix" sentinel, which is a real coordinate off the coast of Africa — so
+       * an unguarded parse turns "location unknown" into a confident position
+       * that would surface in radius searches near 0,0 and skew any future
+       * clustering. Genuine footage shot within ~100m of that point is a cost
+       * worth paying.
+       */
+      const isNullIsland =
+        parsed != null &&
+        Math.abs(parsed.lat) < 0.001 &&
+        Math.abs(parsed.lon) < 0.001;
+      if (parsed && !isNullIsland) {
         meta.location = { lat: parsed.lat, lon: parsed.lon };
         if (parsed.altitude != null) meta.location.altitude = parsed.altitude;
         const accuracyRaw = tags["com.apple.quicktime.location.accuracy.horizontal"];
