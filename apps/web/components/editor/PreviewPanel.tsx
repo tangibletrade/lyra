@@ -425,7 +425,10 @@ export function PreviewPanel() {
   // selection gizmo needs to map project-space transform.x/y/scale to screen
   // px, whether we're in the plain fit view or letterboxed inside a platform
   // frame (both paths call this same function).
-  const player = (w: number, h: number) => (
+  // `withGizmo` is false in platform mode: there the phone screen clips its
+  // children, so the gizmo is rendered by PlatformPreview's renderOverlay
+  // instead — same rect, outside the clip.
+  const player = (w: number, h: number, withGizmo = true) => (
     <div
       className="relative shrink-0 ring-1 ring-line-0"
       style={{ width: Math.max(1, w), height: Math.max(1, h) }}
@@ -444,7 +447,7 @@ export function PreviewPanel() {
         doubleClickToFullscreen
         overflowVisible
       />
-      <SelectionGizmo project={project} dispW={w} dispH={h} />
+      {withGizmo && <SelectionGizmo project={project} dispW={w} dispH={h} />}
     </div>
   );
 
@@ -453,7 +456,7 @@ export function PreviewPanel() {
   // is the canvas fitted into that video rect (kept aspect-correct here).
   const platformChild = (vw: number, vh: number) => {
     const fit = Math.min(vw / project.width, vh / project.height);
-    return player(project.width * fit, project.height * fit);
+    return player(project.width * fit, project.height * fit, false);
   };
 
   return (
@@ -494,6 +497,21 @@ export function PreviewPanel() {
               showSafeZones={showSafeZones}
               avail={{ w: availW, h: availH }}
               renderChild={platformChild}
+              renderOverlay={(vw, vh) => {
+                // Same fit as platformChild, centred in the video rect — so the
+                // gizmo lands exactly on the video it is describing.
+                const fit = Math.min(vw / project.width, vh / project.height);
+                const w = project.width * fit;
+                const h = project.height * fit;
+                return (
+                  <div
+                    className="absolute"
+                    style={{ left: (vw - w) / 2, top: (vh - h) / 2, width: w, height: h }}
+                  >
+                    <SelectionGizmo project={project} dispW={w} dispH={h} />
+                  </div>
+                );
+              }}
             />
           </div>
         ) : (
@@ -578,7 +596,13 @@ export function PreviewPanel() {
             }}
             className="h-7 rounded-control border border-line-1 bg-bg-2 px-1.5 text-[11px] text-ink-1 outline-none disabled:opacity-40"
             title="Preview zoom"
-            disabled={platformActive}
+            // Not disabled in platform mode any more. The platform surface sizes
+            // itself from the available box, so canvas zoom genuinely does not
+            // apply there — but "Fit clip" is a selection-framing control, and
+            // framing for Reels is the main reason to be in platform mode at
+            // all. Disabling the whole control to express "one option is inert"
+            // took the useful one away with it.
+            disabled={platformActive && zoomMode !== "clip" && zoomMode !== "fit"}
           >
             <option value="fit">Fit frame</option>
             <option value="clip">Fit clip</option>

@@ -40,6 +40,17 @@ interface PlatformPreviewProps {
    * so the child is given the exact dimensions to letterbox into.
    */
   renderChild: (vw: number, vh: number) => React.ReactNode;
+  /**
+   * Rendered OUTSIDE the screen's `overflow-hidden`, aligned to the same video
+   * rect. Editing affordances belong here rather than in `renderChild`.
+   *
+   * The screen clips on purpose — phone chrome has to mask the video at the
+   * rounded corners. But the selection box deliberately extends past the video
+   * when a clip is scaled up, which is exactly the state you are in while
+   * reframing, so putting it inside the clip erases the handles precisely when
+   * they are needed. Same rect, different layer.
+   */
+  renderOverlay?: (vw: number, vh: number) => React.ReactNode;
 }
 
 export function PlatformPreview({
@@ -49,6 +60,7 @@ export function PlatformPreview({
   showSafeZones,
   avail,
   renderChild,
+  renderOverlay,
 }: PlatformPreviewProps): React.ReactElement | null {
   const def = platform === "none" ? null : PLATFORMS[platform];
 
@@ -128,6 +140,19 @@ export function PlatformPreview({
               even under safe-zone mode for feed/landscape context. */}
           {def.frame !== "phone" && <PlatformChrome platform={platform} w={vw} h={vh} />}
         </div>
+
+        {/* Editing overlay, on the same rect as the screen but OUTSIDE its
+            clip, so a selection box that extends past the video stays visible
+            and grabbable. Offset by framePad because the phone frame pads the
+            screen in from this positioned ancestor's edge. */}
+        {renderOverlay && (
+          <div
+            className="absolute"
+            style={{ left: framePad, top: framePad, width: vw, height: vh }}
+          >
+            {renderOverlay(vw, vh)}
+          </div>
+        )}
       </div>
 
       {/* collision warning chips */}
