@@ -1,15 +1,11 @@
-import {
-  ensureBrowser,
-  selectComposition,
-  renderStill,
-} from "@remotion/renderer";
+import { selectComposition, renderStill } from "@remotion/renderer";
 import { projectDuration } from "@lyra/timeline";
 import { resolve } from "node:path";
 import { readFile, unlink, mkdir } from "node:fs/promises";
 import { nanoid } from "nanoid";
 import { RENDERS_DIR } from "../paths.js";
 import { getServeUrl } from "./bundle.js";
-import { CHROMIUM_OPTIONS } from "./chromium.js";
+import { CHROMIUM_OPTIONS, ensureBrowserBounded, withTimeout } from "./chromium.js";
 import {
   buildInputProps,
   type RenderInputProps,
@@ -23,6 +19,13 @@ function asProps(p: RenderInputProps): Record<string, unknown> {
 }
 
 const STILL_DIR = resolve(RENDERS_DIR, "stills");
+
+// Bounds for the two in-browser steps of a still render. Chromium boot itself
+// is bounded separately inside ensureBrowserBounded(); these guard against a
+// hung page load / paint on an already-booted browser so a single bad frame
+// request can never wedge the shared engine process (see chromium.ts).
+const SELECT_COMPOSITION_TIMEOUT_MS = 20_000;
+const RENDER_STILL_TIMEOUT_MS = 30_000;
 
 /**
  * Render a single frame of a project at `tSeconds` and return the PNG bytes.
@@ -38,15 +41,19 @@ export async function renderStillFrame(
     throw new Error(`project not found: ${projectId}`);
   }
 
-  await ensureBrowser();
+  await ensureBrowserBounded();
   const serveUrl = await getServeUrl();
 
-  const composition = await selectComposition({
-    serveUrl,
-    id: "Timeline",
-    inputProps: asProps(inputProps),
-    chromiumOptions: CHROMIUM_OPTIONS,
-  });
+  const composition = await withTimeout(
+    selectComposition({
+      serveUrl,
+      id: "Timeline",
+      inputProps: asProps(inputProps),
+      chromiumOptions: CHROMIUM_OPTIONS,
+    }),
+    SELECT_COMPOSITION_TIMEOUT_MS,
+    "selectComposition",
+  );
 
   const fps = inputProps.project.fps;
   const durationSec = Math.max(0, projectDuration(inputProps.project));
@@ -60,15 +67,19 @@ export async function renderStillFrame(
   const outPath = resolve(STILL_DIR, `still_${nanoid(8)}.png`);
 
   try {
-    await renderStill({
-      composition,
-      serveUrl,
-      frame,
-      output: outPath,
-      inputProps: asProps(inputProps),
-      chromiumOptions: CHROMIUM_OPTIONS,
-      imageFormat: "png",
-    });
+    await withTimeout(
+      renderStill({
+        composition,
+        serveUrl,
+        frame,
+        output: outPath,
+        inputProps: asProps(inputProps),
+        chromiumOptions: CHROMIUM_OPTIONS,
+        imageFormat: "png",
+      }),
+      RENDER_STILL_TIMEOUT_MS,
+      "renderStill",
+    );
     return await readFile(outPath);
   } finally {
     await unlink(outPath).catch(() => {});
@@ -91,17 +102,21 @@ export async function renderDocStill(
   frame = 0,
   scale = 1,
 ): Promise<Buffer> {
-  await ensureBrowser();
+  await ensureBrowserBounded();
   const serveUrl = await getServeUrl();
 
   const inputProps: RenderInputProps = { project: doc, assets };
 
-  const composition = await selectComposition({
-    serveUrl,
-    id: "Timeline",
-    inputProps: asProps(inputProps),
-    chromiumOptions: CHROMIUM_OPTIONS,
-  });
+  const composition = await withTimeout(
+    selectComposition({
+      serveUrl,
+      id: "Timeline",
+      inputProps: asProps(inputProps),
+      chromiumOptions: CHROMIUM_OPTIONS,
+    }),
+    SELECT_COMPOSITION_TIMEOUT_MS,
+    "selectComposition",
+  );
 
   const clampedFrame = Math.min(
     composition.durationInFrames - 1,
@@ -113,16 +128,20 @@ export async function renderDocStill(
   const outPath = resolve(STILL_DIR, `thumb_${nanoid(8)}.png`);
 
   try {
-    await renderStill({
-      composition,
-      serveUrl,
-      frame: clampedFrame,
-      output: outPath,
-      inputProps: asProps(inputProps),
-      chromiumOptions: CHROMIUM_OPTIONS,
-      imageFormat: "png",
-      scale: clampedScale,
-    });
+    await withTimeout(
+      renderStill({
+        composition,
+        serveUrl,
+        frame: clampedFrame,
+        output: outPath,
+        inputProps: asProps(inputProps),
+        chromiumOptions: CHROMIUM_OPTIONS,
+        imageFormat: "png",
+        scale: clampedScale,
+      }),
+      RENDER_STILL_TIMEOUT_MS,
+      "renderStill",
+    );
     return await readFile(outPath);
   } finally {
     await unlink(outPath).catch(() => {});
