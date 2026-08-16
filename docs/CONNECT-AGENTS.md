@@ -123,9 +123,13 @@ automatically.
 or the client is pointed at a different data directory than the browser (check
 `LYRA_DATA_DIR`). MCP writes broadcast over WebSocket to the project's tab only.
 
-**Search returns `mode: "substring"`** — the semantic index is not available for
-those assets: analysis has not finished, or the embeddings predate the current
-vision model and need re-indexing. See the vision-model notes in `AI-SPEC.md`.
+**Search returns `mode: "substring"`, or visual hits are weak** — the semantic
+index is not usable for those assets: analysis has not finished, or the
+embeddings predate the current vision model. `visionIndexStatus()` tells you
+which; `reindexVision({allProjects: true})` queues the fix (it re-embeds frames
+only — it does not re-transcribe). The REST equivalents are
+`GET /api/projects/:id/assets/vision-index` and
+`POST /api/projects/:id/assets/reindex-vision`.
 
 **Generation returns NOT_CONFIGURED** — expected without an API key. Editing is
 free and always works; generation calls a paid third-party provider. Add a key

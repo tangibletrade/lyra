@@ -294,6 +294,24 @@ export async function loadOptionalToolModules(): Promise<void> {
     // tools-checkpoints.ts not present — fine.
   }
 
+  // Vision-index inspection + bulk re-index (visionIndexStatus, reindexVision).
+  // Same flat register signature. Absent module → no-op.
+  try {
+    const mod = (await import("./tools-vision.js")) as {
+      registerVisionTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerVisionTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerVisionTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-vision.ts not present — fine.
+  }
+
   // The agent skill layer (listSkills, loadSkill). Same flat register
   // signature. Absent module → no-op.
   try {

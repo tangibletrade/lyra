@@ -201,6 +201,10 @@ as a failure of the request. Editing is always free; only generation needs a key
   embeddings came from the current vision model. If search returns
   \`mode:"substring"\`, the semantic index is unavailable — say so rather than
   presenting keyword hits as semantic results.
+- Weak or missing visual hits on footage you know exists: run
+  \`visionIndexStatus()\`. A non-zero \`stale\` count means those assets were
+  indexed by a superseded model and are being skipped; \`reindexVision({allProjects:true})\`
+  queues the fix. Diagnose before concluding the footage isn't there.
 - B-roll should cover a specific sentence and get out. Cover the whole clip and
   you have replaced the video rather than illustrated it.`,
   },

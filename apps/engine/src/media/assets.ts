@@ -20,6 +20,11 @@ import { fixAudioForAsset } from "./audio-fix.js";
 import { analyzeBeatsFile } from "../ai/beats.js";
 import { diarizeTranscript } from "../ai/diarize.js";
 import { enqueueAnalysis } from "../ai/analyze.js";
+import {
+  visionIndexState,
+  visionIndexReport,
+  reindexStaleVision,
+} from "../ai/reindex.js";
 import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import { planPacing, PacingError } from "../ai/pacing-ops.js";
 import type { Transcript } from "../ai/whisper.js";
@@ -449,6 +454,10 @@ assetsRoute.post("/:id/assets/:assetId/analyze", async (c) => {
  * path — it is not audio-bearing, so a transcript-only sweep would skip it
  * forever. `?force=1` re-runs everything regardless.
  *
+ * Also picks up assets whose frame embeddings came from a superseded vision
+ * model — they look analyzed but are unusable for visual search. See
+ * `/assets/reindex-vision` below for that case on its own.
+ *
  * Assets stuck in `status: "error"` are skipped: they never probed, so there is
  * nothing to analyze. Use the reprocess route above to revive those first.
  */
@@ -471,7 +480,11 @@ assetsRoute.post("/:id/assets/analyze-missing", async (c) => {
     const needsPalette = wantsVision && a.palette == null;
     // Motion is its own stage too (pacing depends on it).
     const needsMotion = a.kind === "video" && a.motion == null;
-    return needsSpeech || needsVision || needsPalette || needsMotion;
+    // Frame embeddings from a superseded vision model are not "missing" — the
+    // asset has tags and looks analyzed — but they are unusable for search, and
+    // nothing else would ever bring this asset back through the pipeline.
+    const needsReindex = visionIndexState(a) === "stale";
+    return needsSpeech || needsVision || needsPalette || needsMotion || needsReindex;
   });
   // Report what this call actually started — assets already queued or running
   // are skipped, so echoing every target would overstate the work.
@@ -494,6 +507,35 @@ assetsRoute.post("/:id/assets/analyze-missing", async (c) => {
     alreadyQueued: alreadyQueued.length,
     pending: aiQueue.pending,
   });
+});
+
+/**
+ * Re-index assets whose frame embeddings came from a superseded vision model.
+ *
+ * Distinct from analyze-missing: these assets are not missing anything, their
+ * embeddings are simply in a different space than the one queries are embedded
+ * in, so visual search skips them. Nothing else would ever bring them back
+ * through the pipeline, which is why this needs its own trigger rather than
+ * waiting for a re-upload.
+ *
+ * GET reports the index state without changing anything; POST queues the work.
+ * Both are owner-scoped via getProject/listAssets.
+ */
+assetsRoute.get("/:id/assets/vision-index", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  return c.json(await visionIndexReport(projectId));
+});
+
+assetsRoute.post("/:id/assets/reindex-vision", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const res = await reindexStaleVision(projectId, {
+    includeUnindexed: c.req.query("includeUnindexed") === "1",
+  });
+  return c.json({ ...res, count: res.queued.length, pending: aiQueue.pending });
 });
 
 /* ---------------------- beat analysis (backfill) ------------------------- */
