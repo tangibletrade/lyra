@@ -1,3 +1,4 @@
+import { it } from "vitest";
 /**
  * Verification for caption render modes + emphasis detection.
  *
@@ -116,4 +117,9 @@ export function run(): { passed: number; name: string }[] {
   return results;
 }
 
-run();
+it("caption render modes", () => {
+  // run() throws with the first failing check's message; each returned
+  // entry is one named check, so a green run reports how many actually ran.
+  const results = run();
+  if (results.length === 0) throw new Error("no checks ran");
+});

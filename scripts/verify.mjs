@@ -24,6 +24,7 @@ const gates = [
   ["tsc: engine", ["npx", "tsc", "--noEmit", "-p", "apps/engine"]],
   ["tsc: web", ["npx", "tsc", "--noEmit", "-p", "apps/web"]],
   ["timeline tests", ["npm", "test", "-w", "@lyra/timeline"]],
+  ["compositions tests", ["npm", "test", "-w", "@lyra/compositions"]],
 ];
 // The web build gets its own output dir: it otherwise shares `.next` with a
 // running dev server, which holds `.next/trace` open and makes the build die

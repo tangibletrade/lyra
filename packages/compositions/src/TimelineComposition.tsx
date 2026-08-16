@@ -84,6 +84,44 @@ import {
  * width rather than reappearing after it (unchanged from the original
  * fix's tradeoff).
  */
+/**
+ * The frame window a timeline item occupies, as Remotion's `<Sequence>` wants
+ * it: `from` inclusive, `from + durationInFrames` exclusive.
+ *
+ * Both edges are rounded from ABSOLUTE times so that the exclusive end of one
+ * item and the `from` of the next are literally the same expression whenever
+ * they abut on the timeline — they cannot disagree. Rounding the *length*
+ * instead (`round((end - start) * fps)`) rounds the offset and the span
+ * independently, and both roundings can go up at once — start 2725.5 -> 2726
+ * with span 1.9 -> 2 gives an exclusive end of 2728, overrunning a neighbour
+ * that starts at frame 2727 by one frame. At 30fps that is a 33ms flash of two
+ * stacked captions, which is exactly what shipped in the 2min reel at frames
+ * 2726 and 3178.
+ *
+ * `extendSeconds` is the crossfade OUT extension, which is *meant* to overlap
+ * the next item and so is added after the adjacency-safe span is computed.
+ *
+ * There is deliberately NO `Math.max(1, ...)` floor here. A span shorter than
+ * half a frame (33ms at 30fps) rounds to zero frames, and flooring it to one
+ * borrows that frame from the neighbour — the same "resurrect the loser for
+ * exactly one frame" bug captionEndOverrides exists to prevent, one layer
+ * down. Callers skip items whose window is empty; an item that occupies no
+ * frames renders nothing.
+ */
+export function sequenceWindow(
+  startSeconds: number,
+  endSeconds: number,
+  extendSeconds: number,
+  fps: number,
+): { from: number; durationInFrames: number } {
+  const from = Math.round(startSeconds * fps);
+  const to = Math.round(endSeconds * fps);
+  return {
+    from,
+    durationInFrames: to - from + Math.round(extendSeconds * fps),
+  };
+}
+
 export function captionEndOverrides(items: readonly Item[]): {
   overrides: Map<string, number>;
   hidden: Set<string>;
@@ -183,17 +221,20 @@ export const TimelineComposition: React.FC<{
               item.type === "caption"
                 ? (capState.overrides.get(item.id) ?? item.end)
                 : item.end;
-            const from = Math.round(item.start * fps);
             // Original on-timeline length (excludes crossfade extension) — the
             // transition renderer measures its OUT dissolve against this.
             const contentDurationSeconds = effectiveEnd - item.start;
             // Wave 16-Q1: a crossfade OUT extends the Sequence window so the
             // outgoing clip lingers over the incoming one (true cross-dissolve).
-            const extend = outExtendSeconds(item);
-            const durationInFrames = Math.max(
-              1,
-              Math.round((contentDurationSeconds + extend) * fps),
+            const { from, durationInFrames } = sequenceWindow(
+              item.start,
+              effectiveEnd,
+              outExtendSeconds(item),
+              fps,
             );
+            // Occupies no whole frame — see sequenceWindow. Rendering it would
+            // have to steal a frame from its neighbour.
+            if (durationInFrames <= 0) return null;
             return (
               <Sequence
                 key={item.id}

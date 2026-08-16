@@ -1,3 +1,4 @@
+import { it } from "vitest";
 /**
  * Verification for captionEndOverrides (DEFECT 1: captions fuse in the
  * render). See the doc comment on captionEndOverrides in
@@ -5,13 +6,13 @@
  * exact reported case plus the pre-existing offset-overlap case it must not
  * regress.
  *
- * @lyra/compositions has no vitest/jest setup (see dynamic-mg.test.ts) — this
- * is a plain assertion script with an exported `run()`, meant to be executed
- * under node (e.g. via tsx) rather than a test runner, matching
- * caption-render-modes.test.ts.
+ * The checks live in an exported `run()` (matching caption-render-modes.ts)
+ * and are driven by a one-line vitest wrapper at the bottom, so `npm test -w
+ * @lyra/compositions` — and therefore scripts/verify.mjs — actually executes
+ * them. Before this, nothing in the repo ran either file.
  */
 import type { CaptionItem, Item } from "@lyra/timeline";
-import { captionEndOverrides } from "../TimelineComposition.js";
+import { captionEndOverrides, sequenceWindow } from "../TimelineComposition.js";
 
 function assert(cond: unknown, message: string): void {
   if (!cond) throw new Error(`FAIL: ${message}`);
@@ -203,6 +204,83 @@ export function run(): { passed: number; name: string }[] {
     },
   );
 
+  // --- Frame-domain adjacency (the residual the 2min reel exposed) --------
+  // The seconds-domain checks above all passed while the EXPORT still showed
+  // two captions sharing frames 2726 and 3178. Cause was the renderer's own
+  // frame math, not the overlap resolution: `from` and the *length* were
+  // rounded independently. These checks drive the real sequenceWindow().
+  check("abutting items never share a frame (exhaustive sweep)", () => {
+    const fps = 30;
+    // Sweep sub-frame starts across a full frame in 1ms steps; each pair abuts
+    // exactly (a.end === b.start), which is how captions come off the planner.
+    for (let ms = 0; ms < 1000; ms++) {
+      const start = 90 + ms / 1000;
+      for (const spanMs of [33, 40, 66, 100, 133, 200, 500]) {
+        const mid = start + spanMs / 1000;
+        const end = mid + spanMs / 1000;
+        const a = sequenceWindow(start, mid, 0, fps);
+        const b = sequenceWindow(mid, end, 0, fps);
+        // Empty windows are skipped by the renderer, so they cannot collide.
+        assert(
+          a.from + Math.max(0, a.durationInFrames) <= b.from,
+          `abutting pair overlaps: a=[${a.from},${a.from + a.durationInFrames}) ` +
+            `b starts ${b.from} (start=${start}, span=${spanMs}ms)`,
+        );
+      }
+    }
+  });
+
+  check("the two exact frames the reel export fused (2726, 3178) are clean", () => {
+    const fps = 30;
+    // Reconstructed from the shipped timeline: caption_33/34 and caption_41/42
+    // were RAW-adjacent (non-colliding) yet each fused for one frame.
+    for (const [s, m, e] of [
+      [90.82, 90.86, 91.4],
+      [105.9, 105.94, 106.5],
+    ] as const) {
+      const a = sequenceWindow(s, m, 0, fps);
+      const b = sequenceWindow(m, e, 0, fps);
+      assert(
+        a.from + a.durationInFrames <= b.from,
+        `pair (${s},${m},${e}) still overlaps at frame ${b.from}`,
+      );
+      // And no gap either — a dropped frame would read as a caption flicker.
+      assert(
+        a.from + a.durationInFrames === b.from,
+        `pair (${s},${m},${e}) leaves a gap before frame ${b.from}`,
+      );
+    }
+  });
+
+  check("a crossfade extension still overlaps deliberately", () => {
+    const fps = 30;
+    const a = sequenceWindow(10, 12, 0.5, fps);
+    const b = sequenceWindow(12, 14, 0, fps);
+    assert(
+      a.from + a.durationInFrames === b.from + 15,
+      `expected the 0.5s OUT extension to reach 15 frames past ${b.from}, ` +
+        `got ${a.from + a.durationInFrames}`,
+    );
+  });
+
+  // A sub-frame item must resolve to an EMPTY window, not a floored 1-frame
+  // one: flooring is what let a 33ms caption steal its neighbour's frame
+  // (start=90.05, span=33ms produced a=[2702,2703) against b.from=2702).
+  // The renderer skips empty windows.
+  check("a sub-frame item resolves to an empty window, not a stolen frame", () => {
+    assert(
+      sequenceWindow(5.0, 5.001, 0, 30).durationInFrames <= 0,
+      "a 1ms item must not claim a frame",
+    );
+    const a = sequenceWindow(90.05, 90.083, 0, 30);
+    const b = sequenceWindow(90.083, 90.116, 0, 30);
+    assert(a.durationInFrames <= 0, "the 33ms repro span must be empty");
+    assert(
+      a.from + Math.max(0, a.durationInFrames) <= b.from,
+      "the 33ms repro must not overlap its neighbour",
+    );
+  });
+
   if (results.some((r) => r.passed === 0)) {
     for (const r of results) {
       if (!r.passed) console.error(r.name);
@@ -212,4 +290,9 @@ export function run(): { passed: number; name: string }[] {
   return results;
 }
 
-run();
+it("caption overlap resolution and frame windows", () => {
+  // run() throws with the first failing check's message; each returned
+  // entry is one named check, so a green run reports how many actually ran.
+  const results = run();
+  if (results.length === 0) throw new Error("no checks ran");
+});
