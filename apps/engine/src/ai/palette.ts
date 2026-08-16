@@ -25,6 +25,23 @@ export interface Palette {
   accent: string;
 }
 
+/**
+ * A reference's overall "look" reduced to four scalars — the picture-grading
+ * counterpart to `Palette`'s caption roles. Measured from the same rgb24
+ * samples so a caller can compare a reference and a placed clip cheaply
+ * without decoding twice (see ai/grade-ops.ts).
+ */
+export interface GradeProfile {
+  /** Mean relative luminance across sampled pixels, 0 (black) – 1 (white). */
+  luma: number;
+  /** RMS contrast: stddev of per-pixel luma — tonal spread, not just range. */
+  contrast: number;
+  /** Mean chroma ((max−min channel)/255) — how colourful the shot is. */
+  saturation: number;
+  /** Warm/cool balance: mean (r−b)/255. Positive = warm, negative = cool. */
+  warmth: number;
+}
+
 /** Frames are decoded this wide; colour is all we want, so tiny is plenty. */
 const SAMPLE_WIDTH = 64;
 /** Bits per channel kept when bucketing (5 → 32 levels → 32768 buckets). */
@@ -153,6 +170,61 @@ export async function extractPalette(
     text: hex(text),
     accent: hex(accent),
   };
+}
+
+/**
+ * Build a grade profile from frames sampled at `timestamps` — the same
+ * decode path `extractPalette` uses, just reduced to scalars instead of
+ * bucketed into a swatch list. Returns null when no frame could be decoded,
+ * mirroring `extractPalette`'s "skip, don't invent" contract.
+ */
+export async function extractGradeProfile(
+  input: string,
+  timestamps: number[],
+): Promise<GradeProfile | null> {
+  let n = 0;
+  let lumaSum = 0;
+  let lumaSqSum = 0;
+  let chromaSum = 0;
+  let warmthSum = 0;
+
+  for (const t of timestamps) {
+    const buf = await sampleFrame(input, t);
+    if (!buf) continue;
+    const px = Math.floor(buf.byteLength / 3);
+    for (let i = 0; i < px; i++) {
+      const rgb: [number, number, number] = [
+        buf[i * 3]!,
+        buf[i * 3 + 1]!,
+        buf[i * 3 + 2]!,
+      ];
+      const l = luma(rgb);
+      lumaSum += l;
+      lumaSqSum += l * l;
+      chromaSum += chroma(rgb);
+      warmthSum += (rgb[0] - rgb[2]) / 255;
+      n++;
+    }
+  }
+  if (n === 0) return null;
+
+  const meanLuma = lumaSum / n;
+  // RMS contrast — the stddev of the luma distribution, not max−min. A shot
+  // with a couple of blown highlights over otherwise flat mid-tones should
+  // read as LOW contrast, which only the spread of the whole distribution
+  // captures; max−min would call that shot high-contrast on one hot pixel.
+  const variance = Math.max(0, lumaSqSum / n - meanLuma * meanLuma);
+
+  return {
+    luma: round4(meanLuma),
+    contrast: round4(Math.sqrt(variance)),
+    saturation: round4(chromaSum / n),
+    warmth: round4(warmthSum / n),
+  };
+}
+
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
 }
 
 /* --------------------------------- colour --------------------------------- */

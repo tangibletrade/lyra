@@ -27,6 +27,7 @@ import {
 } from "../ai/reindex.js";
 import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import { planPacing, PacingError } from "../ai/pacing-ops.js";
+import { planGradeMatch, GradeError } from "../ai/grade-ops.js";
 import { planBrandApply } from "../ai/brand-apply-ops.js";
 import { brandKitForProject } from "../brand/apply.js";
 import type { Transcript } from "../ai/whisper.js";
@@ -435,6 +436,51 @@ assetsRoute.post("/:id/pacing/plan", async (c) => {
     return c.json({ ...plan, referenceFilename: reference.filename });
   } catch (err) {
     if (err instanceof PacingError) {
+      return c.json({ error: { code: err.code, message: err.message } }, 422);
+    }
+    throw err;
+  }
+});
+
+/* --------------------------------- grade ---------------------------------- */
+
+/**
+ * Plan a colour-grade match toward the reference video's look. Sibling to
+ * /pacing/plan: same reference-lookup contract, same "return ops, don't apply
+ * them" contract, so the whole grade lands as one undo through /ops/batch.
+ */
+assetsRoute.post("/:id/grade/plan", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const assets = await listAssets(projectId);
+  const body = await c.req
+    .json<{ assetId?: string; tolerance?: number }>()
+    .catch(() => ({}) as Record<string, never>);
+  const reference = body.assetId
+    ? assets.find((a) => a.id === body.assetId)
+    : assets.find((a) => a.isReference);
+  if (!reference) {
+    return c.json(
+      {
+        error: {
+          code: "NO_REFERENCE",
+          message: "No reference video on this project — mark one first.",
+        },
+      },
+      422,
+    );
+  }
+  try {
+    const plan = await planGradeMatch({
+      project: project.project,
+      assets,
+      reference,
+      tolerance: body.tolerance,
+    });
+    return c.json({ ...plan, referenceFilename: reference.filename });
+  } catch (err) {
+    if (err instanceof GradeError) {
       return c.json({ error: { code: err.code, message: err.message } }, 422);
     }
     throw err;
