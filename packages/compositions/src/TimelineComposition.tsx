@@ -17,40 +17,106 @@ import {
 } from "./lyra-context.js";
 
 /**
- * Truncate each caption item's effective end to the start of the next
- * caption (by start time) it overlaps, within one track. Confirmed by a real
- * encode (frame extraction from an exported MP4): the draft-build transcript
- * segmentation legitimately produces nested/overlapping caption spans (e.g. a
- * long outer span like "Morning." running 10.25s-21.17s with several
- * shorter, more specific spans starting inside it), and CaptionItemView has
- * no concept of sibling items to offset or hide itself around — every
- * caption is an independently bottom-anchored absolute-fill block, so two
- * simultaneously "on" captions just paint their text on top of each other
- * (observed in the export as mashed-together text like "WALLMRESTAURANT.").
+ * Guarantee that within one track, at most one caption is ever mounted at
+ * any instant. Confirmed by a real encode (frame extraction from an exported
+ * MP4): the draft-build transcript segmentation legitimately produces
+ * nested/overlapping caption spans (e.g. a long outer span like "Morning."
+ * running 10.25s-21.17s with several shorter, more specific spans starting
+ * inside it), and CaptionItemView has no concept of sibling items to offset
+ * or hide itself around — every caption is an independently bottom-anchored
+ * absolute-fill block, so two simultaneously "on" captions just paint their
+ * text on top of each other (observed in the export as mashed-together text
+ * like "WALLMRESTAURANT.").
  *
- * Clipping the earlier item's visible end to the next item's start (rather
- * than trying to offset/stack overlapping text) is the safe fix: it only
- * shortens how long the earlier caption's Sequence stays mounted, it never
- * changes item.start/item.end in the project doc, and a single left-to-right
- * pass after sorting by start is sufficient even for an item that overlaps
- * two or more later items — clipping to the immediately-next start can only
- * ever produce an end <= every later item's start, since later items are
- * sorted to start no earlier than that.
+ * DEFECT 1 (this function's real test case): a single clean captions/plan
+ * run produced
+ *   caption_26  80.88-82.74  "I wish someone built an"
+ *   caption_30  82.00-82.20  "I'm not even looking for"
+ *   caption_31  82.00-82.20  "that."
+ * — caption_30 and caption_31 share an IDENTICAL [start, end). An earlier
+ * version of this function only clipped an item's *end* down to the next
+ * item's start, one adjacent pair at a time. That handled offset overlaps
+ * (like the nested "Morning." example) but broke on identical ranges: given
+ * two items with the same start, clipping the first to
+ * `max(item.start, next.start)` produces `item.start` itself — a
+ * zero-length span — which the renderer below still mounted for one frame
+ * (`durationInFrames = Math.max(1, ...)`), so at the exact frame where
+ * caption_30 and caption_31 both start, both were on screen at once,
+ * rendering as "I'M NOT THAT.looking".
+ *
+ * Fixed here, at the renderer layer rather than the planner: captions/plan
+ * is one producer of captions among others (DEFECT 2's re-run behaviour,
+ * and a user placing/editing captions by hand), so "never emit colliding
+ * captions" can't be enforced only at the point of creation — any caption
+ * source, or any hand edit that drags two caption blocks into the same
+ * range, must resolve the same way. The renderer is the single choke point
+ * every caption passes through before becoming pixels, so it's the layer
+ * that can make the "at most one visible at any instant" guarantee
+ * absolute rather than best-effort. (The planner should still avoid
+ * generating collisions in the first place — that's a separate, planner-
+ * side quality fix, not a substitute for this invariant.)
+ *
+ * Algorithm: sort by start (stable — equal starts keep the track's item
+ * order) and sweep left to right, tracking only the single currently-active
+ * "winner". Whenever the next caption's start falls before the active
+ * winner's end, the two overlap and the *later-starting* one wins outright:
+ * - if the winner still has positive duration before the overlap begins, its
+ *   end is clipped down to the challenger's start (this is the pre-existing,
+ *   correct behaviour for offset overlaps like nested "Morning.");
+ * - if clipping would leave zero or negative duration (the identical-range
+ *   case, or any run of 3+ captions all starting no later than the current
+ *   winner's end), the winner is hidden outright instead of being reduced to
+ *   a still-mounted, zero-length Sequence.
+ * The challenger then becomes the new active winner, so a caption spanning
+ * two or more later captions (caption_26 above) gets clipped again by
+ * whichever of them turns out to still be active when its own overlap is
+ * checked — the sweep naturally cascades instead of only ever comparing
+ * strictly-adjacent pairs.
+ *
+ * Tie-break rationale ("most recent start wins"): the later-starting
+ * caption is the more specific/nested one in every real case seen so far
+ * (a short span starting partway through a longer one, or a fresh caption
+ * beginning exactly when a stale one should have ended) — it's the one a
+ * viewer is meant to be reading *now*. Preferring it over "longest wins" or
+ * z-order means a caption never disappears the instant a new one begins,
+ * which is what a viewer expects; the tradeoff is that a long caption that
+ * legitimately spans a short interruption loses that whole interruption's
+ * width rather than reappearing after it (unchanged from the original
+ * fix's tradeoff).
  */
-function captionEndOverrides(items: readonly Item[]): Map<string, number> {
+export function captionEndOverrides(items: readonly Item[]): {
+  overrides: Map<string, number>;
+  hidden: Set<string>;
+} {
   const overrides = new Map<string, number>();
+  const hidden = new Set<string>();
   const captions = items
     .filter((it) => it.type === "caption")
     .slice()
     .sort((a, b) => a.start - b.start);
-  for (let i = 0; i < captions.length - 1; i++) {
-    const cur = captions[i]!;
-    const next = captions[i + 1]!;
-    if (cur.end > next.start) {
-      overrides.set(cur.id, Math.max(cur.start, next.start));
+
+  let activeId: string | null = null;
+  let activeStart = 0;
+  let activeEnd = -Infinity;
+
+  for (const cur of captions) {
+    if (activeId !== null && cur.start < activeEnd) {
+      const clippedEnd = Math.max(activeStart, cur.start);
+      if (clippedEnd <= activeStart) {
+        hidden.add(activeId);
+      } else {
+        overrides.set(activeId, clippedEnd);
+      }
     }
+    // `cur` becomes the new tail of the timeline regardless of whether it
+    // just won an overlap — a caption that wins against its predecessor can
+    // still be clipped or hidden by the one that comes after it.
+    activeId = cur.id;
+    activeStart = cur.start;
+    activeEnd = cur.end;
   }
-  return overrides;
+
+  return { overrides, hidden };
 }
 
 /**
@@ -96,10 +162,18 @@ export const TimelineComposition: React.FC<{
           // Track-level hide: skip the whole track (items absent from render).
           const t = track as typeof track & { hidden?: boolean; muted?: boolean };
           if (t.hidden) return null;
-          // See captionEndOverrides doc above: clips overlapping caption
-          // spans down to where the next one starts, per track.
-          const capOverrides = captionEndOverrides(track.items);
+          // See captionEndOverrides doc above: guarantees at most one
+          // caption is mounted at any instant within this track, either by
+          // clipping an overlapping caption's end back to where the next one
+          // starts, or — when clipping would leave zero/negative duration
+          // (e.g. two captions sharing an identical range) — hiding it
+          // outright rather than let it render for the renderer's 1-frame
+          // duration floor.
+          const capState = captionEndOverrides(track.items);
           return track.items.map((rawItem) => {
+            if (rawItem.type === "caption" && capState.hidden.has(rawItem.id)) {
+              return null;
+            }
             // Track-level mute: force audible items to volume 0 for this track.
             const item =
               t.muted && (rawItem.type === "video" || rawItem.type === "audio")
@@ -107,7 +181,7 @@ export const TimelineComposition: React.FC<{
                 : rawItem;
             const effectiveEnd =
               item.type === "caption"
-                ? (capOverrides.get(item.id) ?? item.end)
+                ? (capState.overrides.get(item.id) ?? item.end)
                 : item.end;
             const from = Math.round(item.start * fps);
             // Original on-timeline length (excludes crossfade extension) — the
