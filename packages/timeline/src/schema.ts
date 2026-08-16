@@ -342,6 +342,32 @@ export const CaptionStyle = z.object({
   /** Words shown at once (karaoke windowing); 0 = all. */
   maxWords: z.number().int().nonnegative().default(0),
   uppercase: z.boolean().default(false),
+  /**
+   * Per-word variation ("big word chaos" look: each word its own size, colour,
+   * tilt and height rather than one uniform block). Optional and additive —
+   * captions without it render exactly as before.
+   *
+   * Every value is derived from `seed` + the word's index, NEVER from a live
+   * random source. The renderer re-runs on every frame, so `Math.random()` here
+   * would re-roll each word ~30×/sec (strobing) and make the export differ from
+   * the preview. Same seed + same index => same look, forever.
+   */
+  variation: z
+    .object({
+      /** Colours cycled per word. Empty => use `fill`. */
+      palette: z.array(z.string()).default([]),
+      /** Font families cycled per word. Empty => use `fontFamily`. */
+      fontFamilies: z.array(z.string()).default([]),
+      /** Size spread as a fraction of fontSize (0.4 => 0.6×–1.4×). */
+      sizeJitter: z.number().min(0).max(1).default(0),
+      /** Max tilt in degrees, applied ±. */
+      rotateJitter: z.number().min(0).max(45).default(0),
+      /** Vertical drift as a fraction of frame height, applied ±. */
+      positionJitter: z.number().min(0).max(0.5).default(0),
+      /** Changing this re-rolls the whole look deterministically. */
+      seed: z.number().int().default(1),
+    })
+    .optional(),
 });
 export type CaptionStyle = z.infer<typeof CaptionStyle>;
 

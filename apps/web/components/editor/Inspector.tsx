@@ -1,7 +1,10 @@
 "use client";
 import * as React from "react";
-import type { Item, Mask, Project } from "@lyra/timeline";
+import type { CaptionStyle, Item, Mask, Project } from "@lyra/timeline";
 import { EFFECT_REGISTRY, listEffects, CAPTION_TEMPLATES } from "@lyra/timeline";
+
+/** Faces loaded for video text (see packages/compositions/src/fonts.ts). */
+const CAPTION_FONTS = ["Anton", "Baloo 2", "Nunito", "Inter"];
 import {
   Plus,
   Trash2,
@@ -12,6 +15,7 @@ import {
   Scissors,
   Loader2,
   ChevronRight,
+  ChevronsUpDown,
   Film,
   Music,
   Image as ImageIcon,
@@ -221,7 +225,11 @@ export function Inspector({ width = 288 }: { width?: number | string }) {
   return (
     <aside
       ref={asideRef}
-      className="lyra-scroll surface-panel relative z-10 flex shrink-0 flex-col overflow-y-auto border-l border-line-1 bg-bg-2 pb-3"
+      // h-full + min-h-0: a flex child needs a definite height before
+      // overflow-y-auto will scroll instead of growing to fit its content.
+      // Without them the panel silently expands past the viewport and the
+      // lower sections become unreachable.
+      className="lyra-scroll surface-panel relative z-10 flex h-full min-h-0 shrink-0 flex-col overflow-y-auto border-l border-line-1 bg-bg-2 pb-3"
       style={{ width }}
     >
       {/* Sticky selection header: type icon + label + timecode range (item 6). */}
@@ -236,6 +244,14 @@ export function Inspector({ width = 288 }: { width?: number | string }) {
           <span className="text-ink-2">→</span>
           <Timecode seconds={item.end} fps={project.fps} />
         </span>
+        <button
+          onClick={expandAllSections}
+          title="Expand all sections"
+          aria-label="Expand all sections"
+          className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-bg-3 hover:text-ink-0"
+        >
+          <ChevronsUpDown className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       <RecipeSection item={item} />
@@ -370,6 +386,127 @@ export function Inspector({ width = 288 }: { width?: number | string }) {
               }
             />
           </div>
+
+          {/* Font, background and outline are all in the schema but had no
+              control here — so a template's black backing plate or heavy
+              outline could not be removed from the UI at all. */}
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] text-ink-2">Font</span>
+            <select
+              value={item.style.fontFamily}
+              onChange={(e) =>
+                updateProp({
+                  style: { ...item.style, fontFamily: e.target.value },
+                })
+              }
+              className="h-8 w-full rounded-control border border-line-1 bg-bg-2 px-2 text-xs text-ink-0 outline-none"
+            >
+              {CAPTION_FONTS.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+              {!CAPTION_FONTS.includes(item.style.fontFamily) && (
+                <option value={item.style.fontFamily}>
+                  {item.style.fontFamily}
+                </option>
+              )}
+            </select>
+          </label>
+
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-[11px] text-ink-1">
+              <input
+                type="checkbox"
+                checked={item.style.background != null}
+                onChange={(e) =>
+                  updateProp({
+                    style: {
+                      ...item.style,
+                      // undefined (not "") is what the schema treats as "no
+                      // backing plate" — an empty string would render as a
+                      // transparent-but-present box and still add padding.
+                      background: e.target.checked
+                        ? "rgba(0,0,0,0.55)"
+                        : undefined,
+                    },
+                  })
+                }
+                className="accent-accent"
+              />
+              Background
+            </label>
+            {item.style.background != null && (
+              <div className="min-w-0 flex-1">
+                <ColorInput
+                  value={
+                    /^#[0-9a-fA-F]{6}$/.test(item.style.background)
+                      ? item.style.background
+                      : "#000000"
+                  }
+                  onChange={(v) =>
+                    updateProp({ style: { ...item.style, background: v } })
+                  }
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-[11px] text-ink-1">
+              <input
+                type="checkbox"
+                checked={item.style.stroke != null}
+                onChange={(e) =>
+                  updateProp({
+                    style: {
+                      ...item.style,
+                      stroke: e.target.checked
+                        ? { color: "#000000", width: 4 }
+                        : undefined,
+                    },
+                  })
+                }
+                className="accent-accent"
+              />
+              Outline
+            </label>
+            {item.style.stroke && (
+              <>
+                <div className="w-16">
+                  <ScrubNumber
+                    label="W"
+                    value={item.style.stroke.width}
+                    step={1}
+                    min={0}
+                    precision={0}
+                    onChange={(v) =>
+                      updateProp({
+                        style: {
+                          ...item.style,
+                          stroke: { ...item.style.stroke!, width: v },
+                        },
+                      })
+                    }
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <ColorInput
+                    value={item.style.stroke.color}
+                    onChange={(v) =>
+                      updateProp({
+                        style: {
+                          ...item.style,
+                          stroke: { ...item.style.stroke!, color: v },
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
           <PositionPreset item={item} project={project} />
           <label className="flex items-center gap-2 text-[11px] text-ink-1">
             <input
@@ -1316,18 +1453,40 @@ function CaptionQuickPicks({
     applyTemplate(base ? { ...base, ...patch } : patch);
   };
 
+  // Which template the current style matches, so the active one reads as
+  // selected instead of you having to remember what you last clicked.
+  const activeName = CAPTION_TEMPLATES.find(
+    (t) =>
+      t.style.fill === item.style.fill &&
+      t.style.activeFill === item.style.activeFill &&
+      t.style.fontSize === item.style.fontSize &&
+      t.style.maxWords === item.style.maxWords,
+  )?.name;
+
   return (
     <div>
       <div className="mb-1 text-[11px] text-ink-2">Quick styles</div>
-      <div className="grid grid-cols-2 gap-1">
+      {/* Each swatch renders the real style (font, fill, highlight, outline,
+          background, caps) on sample words. A name alone — "Subtle Lower" —
+          tells you nothing about what you'll get, so picking one meant
+          applying it and checking the canvas, every time. */}
+      <div className="grid grid-cols-2 gap-1.5">
         {CAPTION_TEMPLATES.map((t) => (
           <button
             key={t.name}
             onClick={() => applyTemplate(t.style as unknown as Record<string, unknown>)}
             title={t.description}
-            className="truncate rounded-control border border-line-1 px-1.5 py-1 text-[11px] text-ink-1 hover:border-accent hover:text-ink-0"
+            aria-pressed={activeName === t.name}
+            className={`flex h-[52px] flex-col items-center justify-center gap-1 overflow-hidden rounded-control border px-1 transition-colors ${
+              activeName === t.name
+                ? "border-accent bg-accent-dim/25"
+                : "border-line-1 hover:border-accent"
+            }`}
           >
-            {t.label}
+            <CaptionSwatch style={t.style} />
+            <span className="w-full truncate text-center text-[9.5px] leading-none text-ink-2">
+              {t.label}
+            </span>
           </button>
         ))}
         <button
@@ -1336,6 +1495,44 @@ function CaptionQuickPicks({
         >
           Match project style
         </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Miniature of a caption style: two sample words, the second styled as the
+ * "spoken" one so the highlight colour is visible. Sizes are scaled down to
+ * fit the swatch rather than using the style's real fontSize (which is sized
+ * for a 1080-wide canvas and would overflow).
+ */
+function CaptionSwatch({ style: s }: { style: CaptionStyle }) {
+  const word = (text: string, active: boolean) => (
+    <span
+      style={{
+        color: active ? s.activeFill : s.fill,
+        fontFamily: s.fontFamily,
+        fontWeight: active ? 800 : 600,
+        WebkitTextStrokeWidth: s.stroke ? Math.min(s.stroke.width, 2) : undefined,
+        WebkitTextStrokeColor: s.stroke?.color,
+        paintOrder: "stroke fill" as unknown as React.CSSProperties["paintOrder"],
+      }}
+    >
+      {s.uppercase ? text.toUpperCase() : text}
+    </span>
+  );
+  return (
+    <div className="flex h-6 w-full items-center justify-center overflow-hidden rounded-[3px] bg-black/70">
+      <div
+        className="flex items-baseline gap-[3px] whitespace-nowrap text-[11px] leading-none"
+        style={{
+          background: s.background ?? undefined,
+          padding: s.background ? "2px 4px" : 0,
+          borderRadius: s.background ? 2 : 0,
+        }}
+      >
+        {word("your", false)}
+        {word("words", true)}
       </div>
     </div>
   );
@@ -2163,6 +2360,23 @@ function saveSectionState(title: string, open: boolean) {
   }
 }
 
+/**
+ * Collapse state persists forever, so a section closed once stays closed in
+ * every later session — across every item type. That silently hides whole
+ * features (outline, mask, effects, reframe) with no hint they exist, and
+ * nothing in the UI put them back. This resets every section to open.
+ */
+export const EXPAND_SECTIONS_EVENT = "lyra:expand-sections";
+
+function expandAllSections() {
+  try {
+    window.localStorage.removeItem(SECTIONS_KEY);
+  } catch {
+    /* ignore */
+  }
+  window.dispatchEvent(new CustomEvent(EXPAND_SECTIONS_EVENT));
+}
+
 function Section({
   title,
   children,
@@ -2187,6 +2401,13 @@ function Section({
     window.addEventListener("lyra:focus-effects", onFocus);
     return () => window.removeEventListener("lyra:focus-effects", onFocus);
   }, [marker]);
+
+  // "Expand all" — reopen regardless of remembered state.
+  React.useEffect(() => {
+    const onExpand = () => setOpen(true);
+    window.addEventListener(EXPAND_SECTIONS_EVENT, onExpand);
+    return () => window.removeEventListener(EXPAND_SECTIONS_EVENT, onExpand);
+  }, []);
 
   const toggle = () => {
     setOpen((v) => {

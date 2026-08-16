@@ -73,6 +73,52 @@ export const CAPTION_TEMPLATES: CaptionTemplate[] = [
     }),
   },
   {
+    name: "world-typography",
+    label: "World Typography",
+    description:
+      "Giant lowercase words over the footage, each its own size, colour and tilt — the kinetic-type look. 1–2 words per beat so each one owns the frame.",
+    style: style({
+      // Anton is the de-facto locked display face for this content (the plan
+      // names Baloo 2 / Nunito Black, but every shipped brief and thumbnail
+      // uses Anton as the nearest available via fonts()).
+      fontFamily: "Anton",
+      fontSize: 190,
+      fill: "#FFFDF7",
+      activeFill: "#FFFDF7",
+      align: "center",
+      maxWords: 2,
+      uppercase: false,
+      variation: {
+        // Reference doctrine is ONE colour pop per composition, not a rainbow:
+        // mostly cream, with the brand accents surfacing on some words.
+        palette: ["#FFFDF7", "#FFFDF7", "#FE9A00", "#13482E"],
+        fontFamilies: [],
+        sizeJitter: 0.32,
+        rotateJitter: 5,
+        positionJitter: 0.13,
+        seed: 7,
+      },
+    }),
+  },
+  {
+    name: "pop-word",
+    label: "Pop Word",
+    description:
+      "House default for street/skit content: extra-bold white with a heavy black outline, one word popping on the spoken word, parked lower-middle clear of faces.",
+    style: style({
+      fontFamily: "Anton",
+      // 110px at 1080×1920, per the locked series rules.
+      fontSize: 110,
+      fill: "#FFFFFF",
+      // Founder keyword pops amber; guest captions override to #2E8B57.
+      activeFill: "#FE9A00",
+      stroke: { color: "#000000", width: 8 },
+      align: "center",
+      maxWords: 1,
+      uppercase: true,
+    }),
+  },
+  {
     name: "subtle-lower",
     label: "Subtle Lower",
     description:

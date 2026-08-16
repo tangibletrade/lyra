@@ -11,7 +11,8 @@ export interface ReferenceReport {
   assetId: string;
   filename: string;
   duration?: number;
-  shotCount: number;
+  /** Undefined when scene analysis has not produced data for this asset. */
+  shotCount?: number;
   avgShotLength?: number;
   pace: "very fast" | "fast" | "moderate" | "slow" | "unknown";
   tags: string[];
@@ -20,12 +21,23 @@ export interface ReferenceReport {
 }
 
 export function buildReferenceReport(asset: AssetMeta): ReferenceReport {
-  const cuts = asset.sceneCuts ?? [];
   const dur = asset.duration;
+
+  /*
+   * `sceneCuts` missing means scene analysis never ran (or failed) — NOT that
+   * the video is one continuous take. Defaulting it to [] conflated the two
+   * and reported "1 shot … slow pace" for every unanalyzed reference, which is
+   * fabricated data: confidently wrong style guidance derived purely from an
+   * absence. An empty array with analysis actually having run is a real
+   * finding (a genuine single-take clip), so only `undefined` is unknown.
+   */
+  const cuts = Array.isArray(asset.sceneCuts) ? asset.sceneCuts : undefined;
   // Shots = cuts + 1 (a cut splits one shot into two).
-  const shotCount = cuts.length + 1;
+  const shotCount = cuts ? cuts.length + 1 : undefined;
   let avgShotLength: number | undefined;
-  if (dur && dur > 0) avgShotLength = round(dur / shotCount);
+  if (shotCount != null && dur && dur > 0) {
+    avgShotLength = round(dur / shotCount);
+  }
 
   let pace: ReferenceReport["pace"] = "unknown";
   if (avgShotLength != null) {
@@ -47,12 +59,27 @@ export function buildReferenceReport(asset: AssetMeta): ReferenceReport {
   const lines: string[] = [];
   lines.push(`# Reference: ${asset.filename}`);
   if (dur != null) lines.push(`Duration: ${round(dur)}s`);
-  lines.push(
-    `Shot rhythm: ${shotCount} shot(s)` +
-      (avgShotLength != null
-        ? `, avg ${avgShotLength}s each — ${pace} pace`
-        : ""),
-  );
+  if (shotCount == null) {
+    // `analysis.scenes` distinguishes never-ran from actually-failed, which
+    // tells you whether to wait or to go re-run it.
+    const state = asset.analysis?.scenes;
+    const why =
+      state === "failed"
+        ? "scene detection failed"
+        : state === "pending"
+          ? "scene detection still running"
+          : "scene analysis has not run";
+    lines.push(
+      `Shot rhythm: unknown (${why} for this asset — do NOT infer pacing)`,
+    );
+  } else {
+    lines.push(
+      `Shot rhythm: ${shotCount} shot(s)` +
+        (avgShotLength != null
+          ? `, avg ${avgShotLength}s each — ${pace} pace`
+          : ""),
+    );
+  }
   if (tags.length) {
     lines.push(`Visual style / subjects: ${tags.join(", ")}`);
   } else {

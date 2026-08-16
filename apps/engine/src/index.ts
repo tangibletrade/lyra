@@ -45,19 +45,53 @@ function ensureDataDirs(): void {
   mkdirSync(RENDERS_DIR, { recursive: true });
 }
 
-// Safety net: a client aborting an in-flight request (most commonly video
-// scrubbing cancelling a Range request mid-stream) can race Node's internal
-// fs-stream-to-web-stream adapter into throwing outside any request-scoped
-// try/catch (see media/static.ts). That's a single request's teardown, not a
-// process-level fault — log it and keep serving rather than taking every
-// connected client down over one cancelled request.
+/**
+ * Safety net for ONE specific hazard: a client aborting an in-flight request
+ * (most commonly video scrubbing cancelling a Range request mid-stream) can
+ * race Node's fs-stream-to-web-stream adapter into throwing outside any
+ * request-scoped try/catch (see media/static.ts). That is a single request's
+ * teardown, not a process-level fault, so we log it and keep serving.
+ *
+ * It must stay narrow. A blanket "continue on anything" handler swallows
+ * genuinely fatal faults too — notably EADDRINUSE when tsx watch restarts
+ * before the old process released :3333. The process then lives on having
+ * never bound a port or started the render queue: /health answers from the
+ * stale process while exports sit in "queuing" forever. Anything not on this
+ * list must still crash, so the supervisor can restart it cleanly.
+ */
+const CONTINUABLE = new Set([
+  "ERR_INVALID_STATE", // web-stream controller already closed
+  "ERR_STREAM_PREMATURE_CLOSE",
+  "ERR_STREAM_DESTROYED",
+  "ECONNRESET",
+  "EPIPE",
+]);
+
+function isContinuable(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  return typeof code === "string" && CONTINUABLE.has(code);
+}
+
 process.on("uncaughtException", (err) => {
+  if (isContinuable(err)) {
+    // eslint-disable-next-line no-console
+    console.error("[lyra-engine] request teardown error (continuing):", err);
+    return;
+  }
   // eslint-disable-next-line no-console
-  console.error("[lyra-engine] uncaughtException (continuing):", err);
+  console.error("[lyra-engine] fatal uncaughtException:", err);
+  process.exit(1);
 });
+
 process.on("unhandledRejection", (err) => {
+  if (isContinuable(err)) {
+    // eslint-disable-next-line no-console
+    console.error("[lyra-engine] request teardown rejection (continuing):", err);
+    return;
+  }
   // eslint-disable-next-line no-console
-  console.error("[lyra-engine] unhandledRejection (continuing):", err);
+  console.error("[lyra-engine] fatal unhandledRejection:", err);
+  process.exit(1);
 });
 
 export const app = new Hono();
@@ -119,6 +153,55 @@ app.route("/api", farmRoute); // Wave 18: Clip Farm (mine → assemble → board
 app.route("/api", brandRoute); // M1: Brand Kit ingest + CRUD
 app.route("/api", genRoute); // Wave 19 (G1): generative timeline + provenance/re-roll
 
+/**
+ * Bind the port, retrying briefly while the previous process still holds it.
+ *
+ * `tsx watch` starts the replacement process as soon as it signals the old one
+ * to stop, but on Windows the listening socket is not released synchronously —
+ * so on nearly every save the new engine hit EADDRINUSE on its first attempt.
+ * Whichever way that was handled, the result was a broken dev loop: exiting
+ * left tsx with no server (requests hang), and swallowing it left a process
+ * that never bound a port yet kept answering health checks from stale state.
+ * Both surfaced to the user as "the app is stuck" — the export queue, the
+ * project list, and the AI copilot all failed this way.
+ *
+ * A short retry is the honest fix: the port frees within a few hundred ms, so
+ * wait for it rather than treating a transient handoff as fatal. Anything
+ * beyond the window is a genuine conflict (another engine already running) and
+ * still fails loudly.
+ */
+async function listenWithRetry(): Promise<Server> {
+  const MAX_ATTEMPTS = 25;
+  const DELAY_MS = 250;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      return await new Promise<Server>((resolvePromise, reject) => {
+        const s = serve({ fetch: app.fetch, port: PORT }, (info) => {
+          // eslint-disable-next-line no-console
+          console.log(`[lyra-engine] listening on http://localhost:${info.port}`);
+          console.log(`[lyra-engine] data dir: ${DATA_DIR}`);
+          resolvePromise(s as unknown as Server);
+        }) as unknown as Server;
+        // Without this listener the EADDRINUSE lands on uncaughtException.
+        s.once("error", reject);
+      });
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code !== "EADDRINUSE" || attempt === MAX_ATTEMPTS) throw err;
+      if (attempt === 1) {
+        // eslint-disable-next-line no-console
+        console.log(
+          `[lyra-engine] port ${PORT} still held by the previous process — waiting…`,
+        );
+      }
+      await new Promise((r) => setTimeout(r, DELAY_MS));
+    }
+  }
+  // Unreachable: the final attempt either returns or throws above.
+  throw new Error(`[lyra-engine] could not bind port ${PORT}`);
+}
+
 async function main(): Promise<void> {
   // Wave H2: in cloud mode a real DATA_KEY is required — every per-user secret
   // is encrypted at rest with it. Fail fast with a clear message before we bind
@@ -134,11 +217,7 @@ async function main(): Promise<void> {
   // Wire optional tool modules (e.g. Agent F's checkpoint tools) if present.
   await loadOptionalToolModules();
 
-  const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
-    // eslint-disable-next-line no-console
-    console.log(`[lyra-engine] listening on http://localhost:${info.port}`);
-    console.log(`[lyra-engine] data dir: ${DATA_DIR}`);
-  }) as unknown as Server;
+  const server = await listenWithRetry();
 
   // Attach the WebSocket server to the same HTTP server (upgrade path /ws).
   attachWebSocketServer(server);

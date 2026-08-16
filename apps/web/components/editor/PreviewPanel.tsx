@@ -53,7 +53,20 @@ export function PreviewPanel() {
   const scopesOpen = useEditorStore((s) => s.scopesOpen);
   const setScopesOpen = useEditorStore((s) => s.setScopesOpen);
 
-  const playerRef = React.useRef<PlayerRef>(null);
+  const playerRef = React.useRef<PlayerRef | null>(null);
+  // Tracks the same instance as playerRef, but as state so the sync effect
+  // below can depend on "the player actually exists" rather than assuming
+  // playerRef.current is already attached the moment that effect first runs.
+  // A plain ref mutation doesn't retrigger effects, so if the ref attached a
+  // tick later than expected, the old code would silently never attach the
+  // frameupdate listener at all — the picture plays (Remotion drives that
+  // internally) but the timecode/playhead line never move, matching exactly
+  // what "timer's frozen but video's fine" looks like.
+  const [playerEl, setPlayerEl] = React.useState<PlayerRef | null>(null);
+  const setPlayerRefs = React.useCallback((el: PlayerRef | null) => {
+    playerRef.current = el;
+    setPlayerEl(el);
+  }, []);
   const [playing, setPlaying] = React.useState(false);
   const lastSync = React.useRef(0);
 
@@ -87,9 +100,12 @@ export function PreviewPanel() {
     [project, assetMap],
   );
 
-  // Sync playhead frame → store at ~10Hz.
+  // Sync playhead frame → store at ~10Hz. Depends on `playerEl` (state, set
+  // by setPlayerRefs) rather than reading playerRef.current directly, so this
+  // re-attaches whenever the actual player instance changes instead of
+  // assuming it's already there the first time this effect runs.
   React.useEffect(() => {
-    const p = playerRef.current;
+    const p = playerEl;
     if (!p) return;
     const onFrame = (e: { detail: { frame: number } }) => {
       const now = Date.now();
@@ -107,7 +123,7 @@ export function PreviewPanel() {
       p.removeEventListener("play", onPlay);
       p.removeEventListener("pause", onPause);
     };
-  }, [fps, setPlayhead]);
+  }, [playerEl, fps, setPlayhead]);
 
   // Space bar toggles play/pause (dispatched by the keyboard hook).
   React.useEffect(() => {
@@ -354,7 +370,7 @@ export function PreviewPanel() {
       style={{ width: Math.max(1, w), height: Math.max(1, h) }}
     >
       <Player
-        ref={playerRef}
+        ref={setPlayerRefs}
         component={TimelineComposition as React.FC<Record<string, unknown>>}
         inputProps={inputProps as unknown as Record<string, unknown>}
         durationInFrames={durationInFrames}
@@ -547,6 +563,7 @@ function SelectionGizmo({
 }) {
   const selection = useEditorStore((s) => s.selection);
   const patchLocal = useEditorStore((s) => s.patchLocal);
+  const assets = useEditorStore((s) => s.assets);
   const debounced = useDebouncedOp();
 
   const item =
@@ -555,6 +572,18 @@ function SelectionGizmo({
   const transform = hasTransform
     ? (item as unknown as { transform: { x: number; y: number; scale: number; rotation: number } }).transform
     : undefined;
+
+  // The gizmo box below is the item's *content box* (full canvas, transformed)
+  // — but a video/image is drawn `object-fit: contain` inside it (see
+  // VideoItemView), so unless the source's native aspect exactly matches the
+  // canvas, there's letterbox space inside the box that isn't obvious from
+  // the box alone. Draw the actual source-content rect as an inner guide so
+  // it's clear what's really filling the frame vs. dead space — this is what
+  // makes corner-scaling predictable when reframing a different-aspect source.
+  const assetId = (item as unknown as { assetId?: string } | undefined)?.assetId;
+  const asset = assetId ? assets.find((a) => a.id === assetId) : undefined;
+  const nativeAspect =
+    asset?.width && asset?.height ? asset.width / asset.height : undefined;
 
   const drag = React.useRef<{
     kind: "move" | "scale";
@@ -659,6 +688,24 @@ function SelectionGizmo({
     [boxW, boxH, "nwse-resize"],
   ];
 
+  // object-fit: contain within the box (see comment above): fit the source's
+  // native aspect as large as possible inside boxW×boxH, centered.
+  let innerW = boxW;
+  let innerH = boxH;
+  if (nativeAspect) {
+    const boxAspect = boxW / boxH;
+    if (nativeAspect > boxAspect) {
+      innerW = boxW;
+      innerH = boxW / nativeAspect;
+    } else {
+      innerH = boxH;
+      innerW = boxH * nativeAspect;
+    }
+  }
+  const innerLeft = (boxW - innerW) / 2;
+  const innerTop = (boxH - innerH) / 2;
+  const hasLetterbox = nativeAspect != null && (innerW < boxW - 0.5 || innerH < boxH - 0.5);
+
   return (
     <div
       ref={boxRef}
@@ -672,11 +719,30 @@ function SelectionGizmo({
         touchAction: "none",
         cursor: "grab",
         boxShadow: "0 0 0 1px rgba(0,0,0,.4)",
+        // @remotion/player puts an internal layer at z-index: 9999 (its click/
+        // scrub overlay). Without an explicit z-index above that, this box
+        // paints *underneath* it despite being a later DOM sibling — so every
+        // drag gesture was actually being swallowed by the player, not us.
+        // That's the root cause of "the box doesn't move."
+        zIndex: 10000,
       }}
       onPointerDown={onBodyPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
     >
+      {/* Inner guide: the source's actual visible content, vs. the outer box
+          which is the full transformed canvas rect. Only shown when we know
+          the source's native size and it doesn't already fill the box. */}
+      {hasLetterbox && (
+        <div
+          className="pointer-events-none absolute border border-dashed border-white/60"
+          style={{ left: innerLeft, top: innerTop, width: innerW, height: innerH }}
+        >
+          <span className="absolute -top-5 left-0 rounded bg-bg-0/80 px-1 py-0.5 font-mono text-[10px] leading-none text-white/80">
+            {asset && simplifyRatio(asset.width!, asset.height!)}
+          </span>
+        </div>
+      )}
       {corners.map(([cx, cy, cursor], i) => (
         <div
           key={i}
@@ -696,6 +762,13 @@ function SelectionGizmo({
       ))}
     </div>
   );
+}
+
+/** e.g. simplifyRatio(1920, 1080) -> "16:9" */
+function simplifyRatio(w: number, h: number): string {
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  const g = gcd(Math.round(w), Math.round(h)) || 1;
+  return `${Math.round(w / g)}:${Math.round(h / g)}`;
 }
 
 /** Broadcast-monitor corner ticks framing the pure-black stage. */

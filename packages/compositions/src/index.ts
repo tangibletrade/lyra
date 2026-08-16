@@ -8,6 +8,7 @@ import type { Project } from "@lyra/timeline";
 import { projectDuration } from "@lyra/timeline";
 
 export { TimelineComposition } from "./TimelineComposition.js";
+export { VIDEO_FONTS } from "./fonts.js";
 export { RenderItem } from "./render-item.js";
 export { RemotionRoot } from "./Root.js";
 export { MOTION_PRESETS } from "./items/motion-presets.js";

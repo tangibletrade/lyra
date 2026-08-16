@@ -12,7 +12,10 @@ import { cn } from "@/lib/utils";
  */
 
 const DISMISS_PX = 96;
+const EXPAND_PX = 48;
 const FLICK_VELOCITY = 0.6; // px per ms
+/** Height the sheet grows to when dragged up (leaves the top bar reachable). */
+const EXPANDED_PCT = 92;
 
 export function MobileSheet({
   open,
@@ -29,6 +32,11 @@ export function MobileSheet({
   heightPct?: number;
 }) {
   const [dragY, setDragY] = React.useState(0);
+  // Dragging the handle UP grows the sheet instead of doing nothing. A dense
+  // panel like the Inspector does not fit in the default height, so without
+  // this the only way to reach its lower controls was scrolling a cramped
+  // window. Persisted per sheet so it stays where you put it.
+  const [expanded, setExpanded] = React.useState(false);
   const drag = React.useRef<{ y0: number; t0: number } | null>(null);
   const panelRef = React.useRef<HTMLDivElement>(null);
 
@@ -59,8 +67,11 @@ export function MobileSheet({
 
   const onPointerMove = (e: React.PointerEvent) => {
     if (!drag.current) return;
-    // Downward only — dragging up shouldn't stretch the sheet.
-    setDragY(Math.max(0, e.clientY - drag.current.y0));
+    const dy = e.clientY - drag.current.y0;
+    // Track downward drags 1:1 (that gesture dismisses). Upward drags are
+    // damped — they resolve to the expanded height on release, so following
+    // the finger the whole way would overshoot the sheet's own max.
+    setDragY(dy >= 0 ? dy : Math.max(-40, dy / 3));
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
@@ -74,8 +85,16 @@ export function MobileSheet({
     if (!d) return;
     const dy = e.clientY - d.y0;
     const dt = Math.max(1, e.timeStamp - d.t0);
-    if (dy > DISMISS_PX || dy / dt > FLICK_VELOCITY) onClose();
-    else setDragY(0);
+    const velocity = dy / dt;
+    setDragY(0);
+    if (dy > DISMISS_PX || velocity > FLICK_VELOCITY) {
+      // Collapse an expanded sheet first, so one downward drag doesn't jump
+      // all the way from full height to closed.
+      if (expanded) setExpanded(false);
+      else onClose();
+      return;
+    }
+    if (dy < -EXPAND_PX || velocity < -FLICK_VELOCITY) setExpanded(true);
   };
 
   return (
@@ -96,10 +115,12 @@ export function MobileSheet({
           "rounded-t-modal border-t border-line-1 bg-bg-2 shadow-raise",
         )}
         style={{
-          height: `${heightPct}dvh`,
+          height: `${expanded ? EXPANDED_PCT : heightPct}dvh`,
           transform: dragY ? `translateY(${dragY}px)` : undefined,
           // No transition while the finger drives it, or it lags behind.
-          transition: drag.current ? undefined : "transform 200ms cubic-bezier(.2,.8,.2,1)",
+          transition: drag.current
+            ? undefined
+            : "transform 200ms cubic-bezier(.2,.8,.2,1), height 200ms cubic-bezier(.2,.8,.2,1)",
         }}
       >
         {/* Grab handle + title bar — the whole strip is the drag target. */}
@@ -110,8 +131,9 @@ export function MobileSheet({
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           className="flex shrink-0 cursor-grab flex-col items-center gap-1 border-b border-line-1 px-3 pb-2 pt-2 active:cursor-grabbing"
+          title={expanded ? "Drag down to shrink" : "Drag up to expand"}
         >
-          <div className="h-1 w-9 rounded-full bg-line-0" />
+          <div className="h-1 w-9 rounded-full bg-ink-2/60" />
           <div className="flex w-full items-center justify-between">
             <span className="text-[13px] font-medium text-ink-1">{title}</span>
             <button

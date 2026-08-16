@@ -3,6 +3,9 @@ import { AbsoluteFill, Sequence } from "remotion";
 import type { Item, Project } from "@lyra/timeline";
 import type { AssetRef } from "./types.js";
 import { RenderItem } from "./render-item.js";
+// Side-effect import: registers the video fonts (Anton/Baloo 2/Nunito) on both
+// the browser-Player path and the bundled-renderer path. See fonts.ts.
+import "./fonts.js";
 import { ItemContent } from "./items/index.js";
 import { AudioItemView } from "./items/AudioItemView.js";
 import { outExtendSeconds } from "./transitions.js";
