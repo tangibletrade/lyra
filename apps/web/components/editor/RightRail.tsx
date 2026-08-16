@@ -14,6 +14,7 @@ import {
   Check,
   Activity,
   Loader2,
+  Palette,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore } from "@/state/editor-store";
@@ -64,6 +65,7 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
   const setScopesOpen = useEditorStore((s) => s.setScopesOpen);
   const [resizeOpen, setResizeOpen] = React.useState(false);
   const [captioning, setCaptioning] = React.useState(false);
+  const [branding, setBranding] = React.useState(false);
   // Live analysis progress, straight off the asset:update broadcasts — the rail
   // shows how many clips are still queued/transcribing so the user can tell the
   // work is in flight instead of re-clicking to find out.
@@ -162,6 +164,33 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
     }
   };
 
+  /**
+   * Second pass of the reference-then-brand workflow: recolour + re-typeface
+   * what is already on the timeline to the brand kit, without disturbing the
+   * reference-derived size/position/timing.
+   */
+  const applyBrand = async () => {
+    const { project } = useEditorStore.getState();
+    if (!project) return;
+    setBranding(true);
+    try {
+      const { ops, captionsRestyled, textRestyled, mapping, brandName } =
+        await engine.planBrandApply(project.id);
+      await runOps(ops);
+      const bits = [
+        captionsRestyled > 0 ? `${captionsRestyled} caption${captionsRestyled === 1 ? "" : "s"}` : "",
+        textRestyled > 0 ? `${textRestyled} title${textRestyled === 1 ? "" : "s"}` : "",
+      ].filter(Boolean);
+      toast.success(
+        `Applied ${brandName} to ${bits.join(" and ")} — ${mapping.font.split(",")[0]}, ${mapping.fill} on ${mapping.stroke}.`,
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not apply brand");
+    } finally {
+      setBranding(false);
+    }
+  };
+
   const focusEffects = () => {
     const { selection } = useEditorStore.getState();
     if (selection.length === 0) {
@@ -202,6 +231,12 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
         onClick={quickCaptions}
         busy={captioning}
         badge={analysingCount}
+      />
+      <RailButton
+        icon={<Palette />}
+        label={branding ? "Applying brand…" : "Apply brand colours + fonts"}
+        onClick={applyBrand}
+        busy={branding}
       />
       <RailButton
         icon={<LayoutTemplate />}

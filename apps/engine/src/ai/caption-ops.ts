@@ -138,38 +138,31 @@ export async function buildCaptionOps(
   }
 
   // Resolve the base style once. Precedence when no explicit style is given:
-  //   1. M1 brand kit (attached directly or via persona) — an explicit brand
-  //      identity outranks anything inferred.
-  //   2. Reference video palette — the user marked a clip as the look to match,
-  //      which is a stronger signal than a persona's generic template.
+  //   1. Reference video palette — while captions are being built the user is
+  //      matching the reference; brand comes later as its own pass
+  //      (ai/brand-apply-ops.ts), so the kit must NOT pre-empt it here. A kit
+  //      winning at this point would style captions for a web page (its
+  //      "background" is #ffffff) over footage the reference says is dark.
+  //   2. M1 brand kit (attached directly or via persona) — used when there is
+  //      no reference to match.
   //   3. Wave 17 persona caption template ("mode" steers the look).
+  // `styleFrom: "brand"` forces step 2 for callers that want it.
   let effectiveStyle = style;
   let styleSource = style === undefined ? "default" : "explicit";
   const styleFrom = input.styleFrom ?? "auto";
 
-  // Explicit "use the reference": skip the chain so an attached brand kit does
-  // not silently win. Falls through to the normal chain if there is no usable
-  // reference palette, rather than failing the whole caption run.
-  if (effectiveStyle === undefined && styleFrom === "reference") {
+  if (effectiveStyle === undefined) {
     const reference = assets.find((a) => a.isReference && a.palette);
-    const refStyle = reference ? referenceCaptionStyle(reference) : null;
+    const refStyle =
+      styleFrom === "brand" || !reference ? null : referenceCaptionStyle(reference);
     if (refStyle) {
       effectiveStyle = refStyle as unknown as Record<string, unknown>;
       styleSource = `reference:${reference!.filename}`;
-    }
-  }
-
-  if (effectiveStyle === undefined) {
-    const kit = await brandKitForProject(projectId).catch(() => null);
-    if (kit && styleFrom !== "reference") {
-      effectiveStyle = brandCaptionStyle(kit) as unknown as Record<string, unknown>;
-      styleSource = "brand";
     } else {
-      const reference = assets.find((a) => a.isReference && a.palette);
-      const refStyle = reference ? referenceCaptionStyle(reference) : null;
-      if (refStyle) {
-        effectiveStyle = refStyle as unknown as Record<string, unknown>;
-        styleSource = `reference:${reference!.filename}`;
+      const kit = await brandKitForProject(projectId).catch(() => null);
+      if (kit) {
+        effectiveStyle = brandCaptionStyle(kit) as unknown as Record<string, unknown>;
+        styleSource = "brand";
       } else {
         const personaId = (project as { personaId?: string }).personaId;
         if (personaId) {

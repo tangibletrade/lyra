@@ -27,6 +27,8 @@ import {
 } from "../ai/reindex.js";
 import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import { planPacing, PacingError } from "../ai/pacing-ops.js";
+import { planBrandApply } from "../ai/brand-apply-ops.js";
+import { brandKitForProject } from "../brand/apply.js";
 import type { Transcript } from "../ai/whisper.js";
 import { aiQueue } from "../ai/queue.js";
 import { MEDIA_DIR } from "../paths.js";
@@ -343,6 +345,54 @@ assetsRoute.post("/:id/captions/plan", async (c) => {
     }
     throw err;
   }
+});
+
+/* ----------------------------- brand pass -------------------------------- */
+
+/**
+ * Apply the project's brand kit over an existing edit: recolour captions/titles
+ * to brand colours and set the brand typeface, leaving every reference-derived
+ * choice (size, position, timing, karaoke windowing, stroke width, per-word
+ * variation) untouched.
+ *
+ * This is the second step of the reference-then-brand workflow, which is why it
+ * is an explicit action rather than a style-precedence rule — see
+ * ai/brand-apply-ops.ts. Returns ops so it lands as a single undo.
+ */
+assetsRoute.post("/:id/brand/apply/plan", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const kit = await brandKitForProject(projectId).catch(() => null);
+  if (!kit) {
+    return c.json(
+      {
+        error: {
+          code: "NO_BRAND_KIT",
+          message: "No brand kit attached to this project.",
+        },
+      },
+      422,
+    );
+  }
+  const body = await c.req
+    .json<{ includeText?: boolean }>()
+    .catch(() => ({}) as Record<string, never>);
+  const plan = planBrandApply(project.project, kit, {
+    includeText: body.includeText,
+  });
+  if (plan.ops.length === 0) {
+    return c.json(
+      {
+        error: {
+          code: "NOTHING_TO_RESTYLE",
+          message: "No captions or titles on the timeline to apply the brand to.",
+        },
+      },
+      422,
+    );
+  }
+  return c.json({ ...plan, brandName: kit.name });
 });
 
 /* -------------------------------- pacing --------------------------------- */

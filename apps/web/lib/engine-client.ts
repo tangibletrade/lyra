@@ -924,6 +924,23 @@ export const engine = {
     ),
 
   /**
+   * Apply the project's brand kit over the existing edit: brand colours + brand
+   * typeface on captions/titles, leaving reference-derived size, position,
+   * timing and stroke width alone. Post the ops via runOps for one undo.
+   */
+  planBrandApply: (id: string, opts?: { includeText?: boolean }) =>
+    req<{
+      ops: Array<{ op: string; args: Record<string, unknown> }>;
+      captionsRestyled: number;
+      textRestyled: number;
+      mapping: { fill: string; activeFill: string; stroke: string; font: string };
+      brandName: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/brand/apply/plan`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  /**
    * Build caption items from the placed transcripts and return them as ops
    * (same builder as the `addCaptions` MCP tool). Post them via
    * `postOpsBatch`/`runOps` so captions land in the normal undo history.
