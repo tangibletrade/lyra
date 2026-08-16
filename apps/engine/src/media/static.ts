@@ -41,6 +41,27 @@ function mimeFor(path: string): string {
   return MIME[extname(path).toLowerCase()] ?? "application/octet-stream";
 }
 
+/**
+ * Video scrubbing constantly cancels in-flight Range requests (the browser
+ * fires a new one at the seek target). When that happens, `Readable.toWeb()`'s
+ * internal close handling can race with the client-driven cancellation and
+ * throw `ERR_INVALID_STATE: Controller is already closed` — synchronously,
+ * outside any request-scoped try/catch, which crashes the whole process.
+ *
+ * Destroying the fs stream ourselves as soon as the request is aborted (rather
+ * than waiting for the web-stream adapter to notice) closes that race window,
+ * and swallowing the stream's own "error" event stops an unhandled emission
+ * from being a second way to crash on the same abort.
+ */
+function attachAbortHandling(signal: AbortSignal, stream: NodeJS.ReadableStream & { destroy(): void }): void {
+  stream.on("error", () => {});
+  if (signal.aborted) {
+    stream.destroy();
+    return;
+  }
+  signal.addEventListener("abort", () => stream.destroy(), { once: true });
+}
+
 /** Resolve a request path under `root`, or null if it escapes the root. */
 function safeResolveUnder(root: string, relPath: string): string | null {
   const decoded = decodeURIComponent(relPath);
@@ -121,6 +142,7 @@ mediaRoute.get("/*", async (c) => {
 
       const chunkSize = end - start + 1;
       const nodeStream = createReadStream(filePath, { start, end });
+      attachAbortHandling(c.req.raw.signal, nodeStream);
       const webStream = Readable.toWeb(nodeStream) as ReadableStream;
       return new Response(webStream, {
         status: 206,
@@ -137,6 +159,7 @@ mediaRoute.get("/*", async (c) => {
 
   // Full body.
   const nodeStream = createReadStream(filePath);
+  attachAbortHandling(c.req.raw.signal, nodeStream);
   const webStream = Readable.toWeb(nodeStream) as ReadableStream;
   return new Response(webStream, {
     status: 200,

@@ -85,7 +85,7 @@ const TRANSITION_KINDS = [
 ] as const;
 
 /** Deep-set a dotted path into a cloned object (for optimistic local patch). */
-function setPath<T>(obj: T, path: string, value: unknown): T {
+export function setPath<T>(obj: T, path: string, value: unknown): T {
   const clone = structuredClone(obj);
   const keys = path.split(".");
   let cur = clone as Record<string, unknown>;
@@ -98,7 +98,7 @@ function setPath<T>(obj: T, path: string, value: unknown): T {
   return clone;
 }
 
-function patchLocalItem(
+export function patchLocalItem(
   project: Project,
   itemId: string,
   mutate: (i: Item) => Item,

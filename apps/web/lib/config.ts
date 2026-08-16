@@ -8,11 +8,28 @@
  *   → `/api/x`), so Caddy routes `/api`+`/ws`+`/mcp`+`/media` to the engine and
  *   `/` to the web app under ONE hostname. SameSite=Lax cookies just work.
  *
- * Note the `??` (not `||`): an explicit empty string is preserved as "same
- * origin", only an *unset* var falls back to the dev localhost engine.
+ * - Dev, reached via something other than `localhost` (LAN IP, a Tailscale
+ *   MagicDNS name, ...): same "" same-origin behavior as cloud, on the
+ *   assumption a proxy in front (`tailscale serve`, Caddy) is already doing
+ *   the /api+/ws+/mcp+/media split — see Caddyfile. This is a *runtime* check
+ *   (the page's own hostname), not baked in at build time, so the exact same
+ *   dev server serves both `http://localhost:3000` (talks to :3333 directly)
+ *   and `https://<tailscale-name>` (same-origin) correctly without restarting.
+ *
+ * Note the `??` (not `||`) against the env var: an explicit empty string set
+ * at build time is preserved as "always same origin" (the cloud case), only
+ * a completely *unset* var falls through to the runtime hostname check.
  */
-export const ENGINE_URL =
-  process.env.NEXT_PUBLIC_ENGINE_URL ?? "http://localhost:3333";
+function computeEngineUrl(): string {
+  const envVal = process.env.NEXT_PUBLIC_ENGINE_URL;
+  if (envVal !== undefined) return envVal;
+  if (typeof window !== "undefined") {
+    const { hostname } = window.location;
+    if (hostname !== "localhost" && hostname !== "127.0.0.1") return "";
+  }
+  return "http://localhost:3333";
+}
+export const ENGINE_URL = computeEngineUrl();
 
 /**
  * WebSocket URL for a project room.

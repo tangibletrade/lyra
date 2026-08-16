@@ -793,8 +793,21 @@ export function Timeline({ height = 320 }: { height?: number }) {
       {followClaude && agentFeed.length > 0 && (
         <AgentActivityFeed rows={agentFeed} onSelect={focusAgentFeedRow} />
       )}
-      {/* Toolbar */}
-      <div className="hi-edge flex h-10 shrink-0 items-center gap-1 border-b border-line-0 px-2.5">
+      {/* Toolbar. Scrolls sideways rather than clipping on a narrow viewport —
+          the row is wider than a phone screen (Split/Delete/Duplicate, undo/
+          redo, snap, zoom controls), so without this, trailing buttons like
+          Zoom-in/Zoom-to-fit are silently cut off with no way to reach them.
+          The right-edge fade signals there's more to scroll to. */}
+      <div
+        className="hi-edge relative flex h-10 shrink-0 items-center overflow-x-auto border-b border-line-0"
+        style={{
+          WebkitMaskImage:
+            "linear-gradient(to right, black calc(100% - 20px), transparent 100%)",
+          maskImage:
+            "linear-gradient(to right, black calc(100% - 20px), transparent 100%)",
+        }}
+      >
+      <div className="flex min-w-max items-center gap-1 px-2.5">
         <Tooltip label="Split at playhead" hint="S">
           <Button size="sm" variant="ghost" onClick={() => void actions.splitAtPlayhead()}>
             <Scissors className="h-3.5 w-3.5" /> Split
@@ -876,6 +889,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
             </Button>
           </Tooltip>
         </div>
+      </div>
       </div>
 
       {/* Scroll area: fixed 44px header rail + scrollable lanes */}
@@ -1688,6 +1702,11 @@ function ClipView({
           ? "inset 0 0 0 1.5px var(--ai), 0 0 0 1px var(--ai-soft), 0 2px 10px #a78bfa33"
           : "0 1px 0 var(--hi-edge) inset, 0 1px 2px #0005",
         transition: highlighted ? "box-shadow 220ms cubic-bezier(.2,.8,.2,1)" : undefined,
+        // Drag-to-move is a horizontal gesture on this element; without this the
+        // browser's native touch-scroll of the timeline competes with it, so a
+        // finger-drag on mobile often does nothing (or scrolls instead of moving
+        // the clip).
+        touchAction: "none",
       }}
       onPointerDown={onPointerDownBody}
       onPointerMove={onPointerMove}
@@ -1742,19 +1761,40 @@ function ClipView({
         </div>
       )}
 
-      {/* Trim handles */}
+      {/* Trim handles. The visual bar stays thin (w-1.5, desktop-familiar), but
+          the actual pointer-hit target is padded out to touch-friendly width
+          via the wrapper's `w-6` + centered bar, and touch-action:none stops
+          the timeline's native touch-scroll from stealing the drag. The grip
+          mark (three dots) is always visible, not hover-only — hover doesn't
+          exist on touch, so a hover-only affordance is invisible there. */}
       <div
-        className="lyra-trim-handle absolute left-0 top-0 z-10 h-full w-1.5 cursor-ew-resize bg-black/20 hover:bg-black/40"
+        className="lyra-trim-handle group absolute left-0 top-0 z-10 flex h-full w-6 cursor-ew-resize items-center justify-center"
+        style={{ touchAction: "none" }}
         onPointerDown={onPointerDownEdge("start")}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-      />
+      >
+        <div className="pointer-events-none h-full w-1.5 bg-black/20 group-hover:bg-black/40 group-active:bg-accent/50" />
+        <div className="pointer-events-none absolute flex flex-col gap-[3px]">
+          <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
+          <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
+          <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
+        </div>
+      </div>
       <div
-        className="lyra-trim-handle absolute right-0 top-0 z-10 h-full w-1.5 cursor-ew-resize bg-black/20 hover:bg-black/40"
+        className="lyra-trim-handle group absolute right-0 top-0 z-10 flex h-full w-6 cursor-ew-resize items-center justify-center"
+        style={{ touchAction: "none" }}
         onPointerDown={onPointerDownEdge("end")}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-      />
+      >
+        <div className="pointer-events-none h-full w-1.5 bg-black/20 group-hover:bg-black/40 group-active:bg-accent/50" />
+        <div className="pointer-events-none absolute flex flex-col gap-[3px]">
+          <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
+          <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
+          <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
+        </div>
+      </div>
 
       <div className="relative z-10 flex min-w-0 items-center gap-1 truncate py-1 pl-2.5 pr-2 font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
         {item.type === "caption" && (

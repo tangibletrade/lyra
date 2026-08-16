@@ -45,6 +45,21 @@ function ensureDataDirs(): void {
   mkdirSync(RENDERS_DIR, { recursive: true });
 }
 
+// Safety net: a client aborting an in-flight request (most commonly video
+// scrubbing cancelling a Range request mid-stream) can race Node's internal
+// fs-stream-to-web-stream adapter into throwing outside any request-scoped
+// try/catch (see media/static.ts). That's a single request's teardown, not a
+// process-level fault — log it and keep serving rather than taking every
+// connected client down over one cancelled request.
+process.on("uncaughtException", (err) => {
+  // eslint-disable-next-line no-console
+  console.error("[lyra-engine] uncaughtException (continuing):", err);
+});
+process.on("unhandledRejection", (err) => {
+  // eslint-disable-next-line no-console
+  console.error("[lyra-engine] unhandledRejection (continuing):", err);
+});
+
 export const app = new Hono();
 
 // CORS: allow the web app (localhost:3000) and any localhost:* dev port.

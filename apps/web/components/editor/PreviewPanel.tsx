@@ -16,9 +16,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { TimelineComposition } from "@lyra/compositions";
-import { projectDuration, type Item, type Track } from "@lyra/timeline";
+import { projectDuration, type Item, type Project, type Track } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
 import { buildAssetMap } from "@/lib/assets";
+import { findItemById } from "./timeline-actions";
+import { patchLocalItem, setPath } from "./Inspector";
+import { useDebouncedOp } from "./useDebouncedOp";
 import { Button } from "@/components/ui/button";
 import { Timecode } from "@/components/ui/timecode";
 import { useContextMenu, type MenuItem } from "@/components/ui/context-menu";
@@ -340,6 +343,11 @@ export function PreviewPanel() {
   const platformActive = platform !== "none";
 
   // The Player node, sized to a given box (letterbox handled by the box math).
+  // `w`/`h` are the exact on-screen px this box renders the project's full
+  // canvas at, so `w / project.width` is the display scale — everything the
+  // selection gizmo needs to map project-space transform.x/y/scale to screen
+  // px, whether we're in the plain fit view or letterboxed inside a platform
+  // frame (both paths call this same function).
   const player = (w: number, h: number) => (
     <div
       className="relative shrink-0 ring-1 ring-line-0"
@@ -359,6 +367,7 @@ export function PreviewPanel() {
         doubleClickToFullscreen
         overflowVisible
       />
+      <SelectionGizmo project={project} dispW={w} dispH={h} />
     </div>
   );
 
@@ -507,6 +516,184 @@ export function PreviewPanel() {
         </div>
       </div>
       {menu.node}
+    </div>
+  );
+}
+
+/**
+ * On-canvas move/scale handles for the selected item, overlaid directly on
+ * the Player at whatever px size it's currently rendered at (`dispW`/`dispH`
+ * — the same box regardless of fit/zoom/platform-letterbox, since the caller
+ * always passes the exact screen size of the full project canvas).
+ *
+ * Every item's content box is the full canvas, transformed by
+ * `transform.{x,y,scale,rotation}` around its center (see render-item.tsx) —
+ * so the gizmo box is just that same canvas rect, transformed the same way,
+ * drawn in screen space. Dragging the body moves x/y; dragging a corner
+ * scales uniformly from the center (rotation-invariant, since it's driven by
+ * radial distance from the box's own center, not by axis-aligned deltas).
+ *
+ * v1 scope: move + scale only, selected item only (no rotate handle, no
+ * persistent platform safe-zone guide) — see conversation for why.
+ */
+function SelectionGizmo({
+  project,
+  dispW,
+  dispH,
+}: {
+  project: Project;
+  dispW: number;
+  dispH: number;
+}) {
+  const selection = useEditorStore((s) => s.selection);
+  const patchLocal = useEditorStore((s) => s.patchLocal);
+  const debounced = useDebouncedOp();
+
+  const item =
+    selection.length === 1 ? findItemById(project, selection[0]!) : undefined;
+  const hasTransform = !!item && "transform" in item;
+  const transform = hasTransform
+    ? (item as unknown as { transform: { x: number; y: number; scale: number; rotation: number } }).transform
+    : undefined;
+
+  const drag = React.useRef<{
+    kind: "move" | "scale";
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origScale: number;
+    centerScreenX: number;
+    centerScreenY: number;
+    d0: number;
+  } | null>(null);
+  const boxRef = React.useRef<HTMLDivElement>(null);
+
+  if (!item || !transform || dispW <= 0 || dispH <= 0) return null;
+
+  const scaleFactor = dispW / project.width;
+  const boxW = dispW * transform.scale;
+  const boxH = dispH * transform.scale;
+  const centerX = dispW / 2 + transform.x * scaleFactor;
+  const centerY = dispH / 2 + transform.y * scaleFactor;
+
+  const commit = (patch: Record<string, number>) => {
+    patchLocal(
+      patchLocalItem(project, item.id, (i) => {
+        let next = i;
+        for (const [k, v] of Object.entries(patch)) {
+          next = setPath(next, `transform.${k}`, v);
+        }
+        return next;
+      }),
+    );
+    debounced(`gizmo-${item.id}`, "setTransform", {
+      itemId: item.id,
+      transform: patch,
+    });
+  };
+
+  const onBodyPointerDown = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    drag.current = {
+      kind: "move",
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: transform.x,
+      origY: transform.y,
+      origScale: transform.scale,
+      centerScreenX: 0,
+      centerScreenY: 0,
+      d0: 0,
+    };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const onCornerPointerDown = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    // Read the box's actual on-screen rect fresh, at drag-start — not a value
+    // memoized from the last render, which would go stale if the user scrolled
+    // a zoomed canvas without triggering a React re-render in between.
+    const r = boxRef.current?.getBoundingClientRect();
+    const cx = r ? r.left + r.width / 2 : e.clientX;
+    const cy = r ? r.top + r.height / 2 : e.clientY;
+    const d0 = Math.hypot(e.clientX - cx, e.clientY - cy) || 1;
+    drag.current = {
+      kind: "scale",
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: transform.x,
+      origY: transform.y,
+      origScale: transform.scale,
+      centerScreenX: cx,
+      centerScreenY: cy,
+      d0,
+    };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    if (d.kind === "move") {
+      const dx = (e.clientX - d.startX) / scaleFactor;
+      const dy = (e.clientY - d.startY) / scaleFactor;
+      commit({ x: d.origX + dx, y: d.origY + dy });
+    } else {
+      const d1 = Math.hypot(e.clientX - d.centerScreenX, e.clientY - d.centerScreenY);
+      const next = Math.min(20, Math.max(0.05, d.origScale * (d1 / d.d0)));
+      commit({ scale: next });
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    drag.current = null;
+    (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+  };
+
+  const HANDLE = 14;
+  const corners: Array<[number, number, string]> = [
+    [0, 0, "nwse-resize"],
+    [boxW, 0, "nesw-resize"],
+    [0, boxH, "nesw-resize"],
+    [boxW, boxH, "nwse-resize"],
+  ];
+
+  return (
+    <div
+      ref={boxRef}
+      className="absolute border-2 border-accent/80"
+      style={{
+        left: centerX - boxW / 2,
+        top: centerY - boxH / 2,
+        width: boxW,
+        height: boxH,
+        transform: transform.rotation ? `rotate(${transform.rotation}deg)` : undefined,
+        touchAction: "none",
+        cursor: "grab",
+        boxShadow: "0 0 0 1px rgba(0,0,0,.4)",
+      }}
+      onPointerDown={onBodyPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+    >
+      {corners.map(([cx, cy, cursor], i) => (
+        <div
+          key={i}
+          className="absolute rounded-full border-2 border-accent bg-bg-0"
+          style={{
+            left: cx - HANDLE / 2,
+            top: cy - HANDLE / 2,
+            width: HANDLE,
+            height: HANDLE,
+            cursor,
+            touchAction: "none",
+          }}
+          onPointerDown={onCornerPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+        />
+      ))}
     </div>
   );
 }

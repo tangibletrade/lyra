@@ -24,8 +24,15 @@ import { MobileSheet } from "./MobileSheet";
 
 type Sheet = "footage" | "add" | "inspect" | null;
 
-/** Timeline height on a phone: enough for ~3 tracks without eating the preview. */
-const TIMELINE_H = 208;
+/**
+ * Timeline height on a phone. A vertical (9:16) canvas nearly matches a phone's
+ * own aspect ratio, so an unconstrained preview (flex-1) fills almost the whole
+ * screen and squeezes the timeline — the surface you actually edit on — down to
+ * a sliver. Give the timeline a bigger, deliberate share of the fixed vertical
+ * budget instead; the preview still gets whatever's left and stays correctly
+ * letterboxed, just smaller.
+ */
+const TIMELINE_H = 264;
 
 export function MobileEditor({
   timelineWrapRef,
@@ -53,8 +60,17 @@ export function MobileEditor({
   return (
     <div className="editor-root flex h-[100dvh] w-screen flex-col overflow-hidden bg-bg-0">
       {/* TopBar is dense and desktop-first — let it scroll sideways rather than
-          wrap or squash its controls. */}
-      <div className="lyra-safe-top shrink-0 overflow-x-auto overflow-y-hidden">
+          wrap or squash its controls. The right-edge fade signals there's more
+          to scroll to, so a hard content cutoff doesn't read as broken UI. */}
+      <div
+        className="lyra-safe-top relative shrink-0 overflow-x-auto overflow-y-hidden"
+        style={{
+          WebkitMaskImage:
+            "linear-gradient(to right, black calc(100% - 28px), transparent 100%)",
+          maskImage:
+            "linear-gradient(to right, black calc(100% - 28px), transparent 100%)",
+        }}
+      >
         <div className="min-w-max">
           <TopBar />
         </div>
