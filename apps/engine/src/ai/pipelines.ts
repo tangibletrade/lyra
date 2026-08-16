@@ -8,7 +8,8 @@ import { MODELS_DIR } from "../paths.js";
  *
  * Models (per AI-SPEC):
  *   - Whisper: `onnx-community/whisper-base`  (automatic-speech-recognition)
- *   - CLIP:    `Xenova/clip-vit-base-patch32` (image + text embeddings, zero-shot)
+ *   - Vision:  SigLIP2 base/16-224, falling back to CLIP ViT-B/32
+ *              (image + text embeddings, zero-shot) — see VISION_MODELS
  *   - MiniLM:  `Xenova/all-MiniLM-L6-v2`      (sentence embeddings)
  */
 
@@ -24,7 +25,15 @@ async function loadTransformers(): Promise<any> {
     // Cache models locally; allow remote download on first run.
     mod.env.cacheDir = MODELS_DIR;
     mod.env.allowLocalModels = true;
-    mod.env.allowRemoteModels = true;
+    // Set LYRA_MODELS_OFFLINE=1 once `scripts/fetch-models.ps1` has populated
+    // `data/models`. On networks that reset the huggingface.co TLS handshake
+    // (common enough to matter), a missing file otherwise turns into minutes of
+    // stalled fetch/retry per job — transcription looks "slow" when it is
+    // actually offline. Offline mode makes that a fast, obvious failure.
+    mod.env.allowRemoteModels = process.env.LYRA_MODELS_OFFLINE !== "1";
+    log(
+      `model cache: ${MODELS_DIR} (remote downloads ${mod.env.allowRemoteModels ? "enabled" : "disabled"})`,
+    );
     // ONNX runtime: keep the thread count modest on shared CPU boxes.
     if (mod.env.backends?.onnx?.wasm) {
       // wasm backend only used in-browser; node uses onnxruntime-node. Harmless.
@@ -87,73 +96,186 @@ export function getWhisper(): Promise<any> {
   return whisperPromise;
 }
 
-/* ----------------------------------- CLIP --------------------------------- */
+/* ------------------------- vision-language encoder ------------------------ */
 
 /**
- * CLIP image + text embeddings share one 512-d space. We use the projection
- * model classes directly (NOT the generic feature-extraction pipeline, which on
- * CLIP expects a full image+text input pair). Text: AutoTokenizer +
- * CLIPTextModelWithProjection. Image: AutoProcessor + CLIPVisionModelWithProjection.
+ * The image↔text embedding space behind zero-shot tagging, semantic visual
+ * search, b-roll matching, and reframe saliency. Pluggable because the model
+ * choice IS the retrieval quality — CLIP ViT-B/32 (the original wave-3 pick) is
+ * a 2021 checkpoint and SigLIP2 retrieves markedly better on the same inputs.
+ *
+ * Two families are supported, tried in `LYRA_VISION_MODEL` order:
+ *   - siglip2 (default): `SiglipTextModel` / `SiglipVisionModel`, 768-d. SigLIP
+ *     has no projection heads — `pooler_output` IS the embedding. Its tokenizer
+ *     must pad to `max_length` (64); padding to the longest item in the batch
+ *     shifts the embeddings and quietly degrades retrieval.
+ *   - clip (fallback): `CLIPTextModelWithProjection` /
+ *     `CLIPVisionModelWithProjection`, 512-d, via the projection classes (NOT
+ *     the feature-extraction pipeline, which on CLIP wants an image+text pair).
+ *
+ * Similarity thresholds are per-model: SigLIP's sigmoid-trained space has a
+ * different cosine distribution than CLIP's softmax-trained one, so a floor
+ * tuned for one is meaningless for the other.
  */
 
-const CLIP_MODEL = "Xenova/clip-vit-base-patch32";
+export interface VisionModelSpec {
+  /** Stable id stamped onto stored embeddings. Never reuse across weights. */
+  id: string;
+  repo: string;
+  /** Embedding dimensionality — stored for diagnostics and mismatch checks. */
+  dim: number;
+  family: "siglip" | "clip";
+  /** Zero-shot tag floor (vision.ts) — cosine below this is not a tag. */
+  tagFloor: number;
+  /** Visual-search relevance floor (search.ts). */
+  visualFloor: number;
+  /** Extra tokenizer options; SigLIP requires fixed-length padding. */
+  tokenizerOptions: Record<string, unknown>;
+}
 
-export interface ClipTextEncoder {
+/**
+ * Candidates in preference order. The first that loads wins, so a box that has
+ * only the old CLIP files cached still works — it just logs the downgrade.
+ */
+export const VISION_MODELS: readonly VisionModelSpec[] = [
+  {
+    id: "siglip2-base-p16-224",
+    repo: "onnx-community/siglip2-base-patch16-224-ONNX",
+    dim: 768,
+    family: "siglip",
+    // Measured, not guessed. Over 490 real image↔vocab pairs the SigLIP2
+    // image↔text cosine distribution is min -0.03 / p50 0.035 / p90 0.068 /
+    // p97 0.087 / max 0.134 — an order of magnitude tighter and lower than
+    // CLIP's, so CLIP's 0.22/0.18 floors would reject every tag here. 0.08 sits
+    // at ~p96 (keeps the 3-6 tags per frame that are actually right); 0.07 at
+    // ~p91 for search, which only needs to exclude "nothing matched".
+    // Re-measure if the vocabulary or checkpoint changes.
+    tagFloor: 0.08,
+    visualFloor: 0.07,
+    // `max_length` must be given explicitly: with padding:"max_length" and no
+    // length, transformers.js tries to allocate an array of undefined length
+    // and throws "Invalid array length". 64 is SigLIP's training context.
+    tokenizerOptions: { padding: "max_length", truncation: true, max_length: 64 },
+  },
+  {
+    id: "clip-vit-b32",
+    repo: "Xenova/clip-vit-base-patch32",
+    dim: 512,
+    family: "clip",
+    tagFloor: 0.22,
+    visualFloor: 0.18,
+    tokenizerOptions: { padding: true, truncation: true },
+  },
+];
+
+/** Default id assumed for embeddings stored before models were stamped. */
+export const LEGACY_VISION_MODEL_ID = "clip-vit-b32";
+
+/** Preference order, honouring `LYRA_VISION_MODEL` (id or repo, or "clip"). */
+function visionCandidates(): VisionModelSpec[] {
+  const want = (process.env.LYRA_VISION_MODEL ?? "").trim();
+  if (!want) return [...VISION_MODELS];
+  const pick = VISION_MODELS.filter(
+    (m) => m.id === want || m.repo === want || m.family === want,
+  );
+  // An explicit choice goes first but the others remain as fallbacks.
+  return [...pick, ...VISION_MODELS.filter((m) => !pick.includes(m))];
+}
+
+export interface VisionEncoder {
+  spec: VisionModelSpec;
   tokenizer: any;
-  model: any;
-}
-export interface ClipImageEncoder {
+  textModel: any;
   processor: any;
-  model: any;
+  visionModel: any;
 }
 
-let clipTextPromise: Promise<ClipTextEncoder> | null = null;
-let clipImagePromise: Promise<ClipImageEncoder> | null = null;
+let visionPromise: Promise<VisionEncoder> | null = null;
 
-export function getClipText(): Promise<ClipTextEncoder> {
-  if (!clipTextPromise) {
-    clipTextPromise = (async () => {
-      const t0 = Date.now();
-      log("loading CLIP text encoder (Xenova/clip-vit-base-patch32)…");
+/**
+ * Load the active vision encoder (text + image halves together, so the two can
+ * never end up on different models — a mismatch there is silent nonsense
+ * rather than an error).
+ */
+export function getVisionEncoder(): Promise<VisionEncoder> {
+  if (!visionPromise) {
+    visionPromise = (async () => {
       const mod = await loadTransformers();
-      const tokenizer = await mod.AutoTokenizer.from_pretrained(CLIP_MODEL, {
-        progress_callback: progressLogger("clip-text"),
-      });
-      const model = await mod.CLIPTextModelWithProjection.from_pretrained(
-        CLIP_MODEL,
-        { dtype: "fp32", progress_callback: progressLogger("clip-text") },
-      );
-      log(`CLIP text encoder loaded in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-      return { tokenizer, model };
+      let lastErr: unknown;
+      for (const spec of visionCandidates()) {
+        try {
+          const t0 = Date.now();
+          log(`loading vision encoder (${spec.repo})…`);
+          const TextCls =
+            spec.family === "siglip"
+              ? (mod.SiglipTextModel ?? mod.AutoModel)
+              : (mod.CLIPTextModelWithProjection ?? mod.AutoModel);
+          const VisionCls =
+            spec.family === "siglip"
+              ? (mod.SiglipVisionModel ?? mod.AutoModel)
+              : (mod.CLIPVisionModelWithProjection ?? mod.AutoModel);
+          const [tokenizer, textModel, processor, visionModel] =
+            await Promise.all([
+              mod.AutoTokenizer.from_pretrained(spec.repo, {
+                progress_callback: progressLogger("vision-text"),
+              }),
+              TextCls.from_pretrained(spec.repo, {
+                dtype: "fp32",
+                progress_callback: progressLogger("vision-text"),
+              }),
+              mod.AutoProcessor.from_pretrained(spec.repo, {
+                progress_callback: progressLogger("vision-image"),
+              }),
+              VisionCls.from_pretrained(spec.repo, {
+                dtype: "fp32",
+                progress_callback: progressLogger("vision-image"),
+              }),
+            ]);
+          log(
+            `vision encoder ready: ${spec.id} (${spec.dim}-d) in ${((Date.now() - t0) / 1000).toFixed(1)}s`,
+          );
+          return { spec, tokenizer, textModel, processor, visionModel };
+        } catch (err) {
+          lastErr = err;
+          log(
+            `vision encoder ${spec.id} failed to load: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error("no vision-language model could be loaded");
     })().catch((err) => {
-      clipTextPromise = null;
+      visionPromise = null; // allow retry on a later job
       throw err;
     });
   }
-  return clipTextPromise;
+  return visionPromise;
 }
 
-export function getClipImage(): Promise<ClipImageEncoder> {
-  if (!clipImagePromise) {
-    clipImagePromise = (async () => {
-      const t0 = Date.now();
-      log("loading CLIP image encoder (Xenova/clip-vit-base-patch32)…");
-      const mod = await loadTransformers();
-      const processor = await mod.AutoProcessor.from_pretrained(CLIP_MODEL, {
-        progress_callback: progressLogger("clip-image"),
-      });
-      const model = await mod.CLIPVisionModelWithProjection.from_pretrained(
-        CLIP_MODEL,
-        { dtype: "fp32", progress_callback: progressLogger("clip-image") },
-      );
-      log(`CLIP image encoder loaded in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-      return { processor, model };
-    })().catch((err) => {
-      clipImagePromise = null;
-      throw err;
-    });
-  }
-  return clipImagePromise;
+/**
+ * The active model's id WITHOUT loading it — used to compare against stored
+ * embeddings cheaply. Returns the loaded model's id once one is resolved, else
+ * the first candidate (what we would load).
+ */
+let resolvedVisionId: string | null = null;
+export function activeVisionModelId(): string {
+  return resolvedVisionId ?? visionCandidates()[0]!.id;
+}
+
+/** Thresholds for the active model, with env overrides. */
+export function visionThresholds(): { tagFloor: number; visualFloor: number } {
+  const spec =
+    VISION_MODELS.find((m) => m.id === activeVisionModelId()) ??
+    VISION_MODELS[0]!;
+  const num = (v: string | undefined, d: number): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : d;
+  };
+  return {
+    tagFloor: num(process.env.LYRA_VISION_TAG_FLOOR, spec.tagFloor),
+    visualFloor: num(process.env.LYRA_VISION_VISUAL_FLOOR, spec.visualFloor),
+  };
 }
 
 /** L2-normalize a vector in place-copy. */
@@ -165,23 +287,39 @@ export function l2normalize(vec: number[]): number[] {
   return vec.map((v) => v / n);
 }
 
-/** Embed a batch of texts in CLIP space → normalized number[][]. */
-export async function clipEmbedTexts(texts: string[]): Promise<number[][]> {
-  const { tokenizer, model } = await getClipText();
-  const inputs = tokenizer(texts, { padding: true, truncation: true });
-  const { text_embeds } = await model(inputs);
-  const rows: number[][] = text_embeds.tolist();
+/** Pull the embedding tensor out of a model output across both families. */
+function embedTensor(out: any, kind: "text" | "image"): any {
+  return (
+    out.pooler_output ??
+    (kind === "text" ? out.text_embeds : out.image_embeds) ??
+    out.last_hidden_state
+  );
+}
+
+/** Embed a batch of texts in the active vision space → normalized number[][]. */
+export async function visionEmbedTexts(texts: string[]): Promise<number[][]> {
+  const enc = await getVisionEncoder();
+  resolvedVisionId = enc.spec.id;
+  const inputs = enc.tokenizer(texts, enc.spec.tokenizerOptions);
+  const out = await enc.textModel(inputs);
+  const rows: number[][] = embedTensor(out, "text").tolist();
   return rows.map((r) => l2normalize(r));
 }
 
-/** Embed one image (RawImage) in CLIP space → normalized number[]. */
-export async function clipEmbedImage(image: any): Promise<number[]> {
-  const { processor, model } = await getClipImage();
-  const inputs = await processor(image);
-  const { image_embeds } = await model(inputs);
-  const row: number[] = image_embeds.tolist()[0];
+/** Embed one image (RawImage) in the active vision space → normalized number[]. */
+export async function visionEmbedImage(image: any): Promise<number[]> {
+  const enc = await getVisionEncoder();
+  resolvedVisionId = enc.spec.id;
+  const inputs = await enc.processor(image);
+  const out = await enc.visionModel(inputs);
+  const row: number[] = embedTensor(out, "image").tolist()[0];
   return l2normalize(row);
 }
+
+/** @deprecated Name kept for older call sites; dispatches to the active model. */
+export const clipEmbedTexts = visionEmbedTexts;
+/** @deprecated Name kept for older call sites; dispatches to the active model. */
+export const clipEmbedImage = visionEmbedImage;
 
 /* ---------------------------- Speaker embedding --------------------------- */
 
@@ -288,12 +426,20 @@ export function quantize(vec: ArrayLike<number>, dp = 3): number[] {
   return out;
 }
 
-/** Cosine similarity between two equal-length vectors. */
+/**
+ * Cosine similarity between two equal-length vectors.
+ *
+ * Mismatched lengths return 0 rather than comparing a truncated prefix: after
+ * a vision-model change the store holds both 512-d and 768-d embeddings, and
+ * silently scoring the overlap produces plausible-looking garbage instead of a
+ * miss. Callers filter by model id first; this is the backstop.
+ */
 export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  if (a.length !== b.length) return 0;
   let dot = 0;
   let na = 0;
   let nb = 0;
-  const n = Math.min(a.length, b.length);
+  const n = a.length;
   for (let i = 0; i < n; i++) {
     const x = a[i] as number;
     const y = b[i] as number;

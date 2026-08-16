@@ -1,6 +1,6 @@
 import type { AssetMeta } from "../db/repo.js";
-import { cosine } from "./pipelines.js";
-import { embedClipText } from "./vision.js";
+import { cosine, visionThresholds } from "./pipelines.js";
+import { embedVisionText, visionFramesUsable } from "./vision.js";
 import { embedQuery } from "./embeddings.js";
 
 /**
@@ -25,7 +25,6 @@ export interface SearchResult {
   thumbUrl?: string;
 }
 
-const VISUAL_FLOOR = 0.18;
 const TRANSCRIPT_FLOOR = 0.25;
 
 export async function semanticSearch(
@@ -33,10 +32,10 @@ export async function semanticSearch(
   assets: AssetMeta[],
   limit = 12,
 ): Promise<{ results: SearchResult[]; mode: "semantic" | "substring" }> {
+  // Only frames from the ACTIVE vision model count as embeddings we can search;
+  // ones left over from a superseded model need re-indexing first.
   const hasEmbeddings = assets.some(
-    (a) =>
-      (a.clipFrames && a.clipFrames.length > 0) ||
-      (a.textEmbeddings && a.textEmbeddings.length > 0),
+    (a) => visionFramesUsable(a) || (a.textEmbeddings && a.textEmbeddings.length > 0),
   );
 
   if (!hasEmbeddings) {
@@ -45,26 +44,27 @@ export async function semanticSearch(
 
   const results: SearchResult[] = [];
 
-  // Visual: embed query in CLIP text space (best-effort).
+  // Visual: embed query in the active vision text space (best-effort).
+  const { visualFloor } = visionThresholds();
   let clipVec: number[] | null = null;
   try {
-    clipVec = await embedClipText(query);
+    clipVec = await embedVisionText(query);
   } catch {
     clipVec = null;
   }
   if (clipVec) {
     for (const a of assets) {
-      if (!a.clipFrames?.length) continue;
+      if (!visionFramesUsable(a)) continue;
       let best = -Infinity;
       let bestT = 0;
-      for (const f of a.clipFrames) {
+      for (const f of a.clipFrames ?? []) {
         const sim = cosine(clipVec, f.embedding);
         if (sim > best) {
           best = sim;
           bestT = f.t;
         }
       }
-      if (best >= VISUAL_FLOOR) {
+      if (best >= visualFloor) {
         results.push({
           assetId: a.id,
           filename: a.filename,

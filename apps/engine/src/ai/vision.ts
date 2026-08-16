@@ -3,20 +3,27 @@ import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { runFfmpeg } from "../media/ffmpeg.js";
 import {
-  clipEmbedImage,
-  clipEmbedTexts,
+  visionEmbedImage,
+  visionEmbedTexts,
   getTransformers,
   quantize,
   cosine,
+  activeVisionModelId,
+  visionThresholds,
+  LEGACY_VISION_MODEL_ID,
 } from "./pipelines.js";
 import { TAG_VOCAB } from "./vocab.js";
 
 /**
  * Visual understanding (Wave 3b): extract frames at chosen timestamps, embed
- * each with CLIP, derive zero-shot tags against the label vocabulary, and store
- * per-frame embeddings for semantic visual search.
+ * each with the active vision-language encoder (SigLIP2, falling back to CLIP),
+ * derive zero-shot tags against the label vocabulary, and store per-frame
+ * embeddings for semantic visual search.
  *
- * Frame embeddings are stored quantized to 3 decimals as plain number[512].
+ * Frame embeddings are stored quantized to 3 decimals as a plain number[], with
+ * the producing model id recorded alongside — dimensionality and the cosine
+ * distribution both change with the model, so vectors from different models are
+ * never comparable.
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -24,17 +31,18 @@ import { TAG_VOCAB } from "./vocab.js";
 export interface ClipFrame {
   /** Timeline-second timestamp the frame was sampled at. */
   t: number;
-  /** Quantized 512-d CLIP image embedding. */
+  /** Quantized image embedding (dimension depends on the producing model). */
   embedding: number[];
 }
 
 export interface VisionResult {
   frames: ClipFrame[];
   tags: string[];
+  /** Id of the encoder that produced `frames` (see VISION_MODELS). */
+  model: string;
 }
 
 const FRAME_WIDTH = 320;
-const TAG_SIM_FLOOR = 0.22;
 const MAX_TAGS = 18;
 
 /** Extract a single JPEG frame at time `t` to `outPath` (320px wide). */
@@ -71,7 +79,7 @@ async function getVocabEmbeddings(): Promise<number[][]> {
       const out: number[][] = [];
       const B = 32;
       for (let i = 0; i < prompts.length; i += B) {
-        const rows = await clipEmbedTexts(prompts.slice(i, i + B));
+        const rows = await visionEmbedTexts(prompts.slice(i, i + B));
         out.push(...rows);
       }
       return out;
@@ -83,11 +91,11 @@ async function getVocabEmbeddings(): Promise<number[][]> {
   return vocabEmbeddingsPromise;
 }
 
-/** Embed one frame image (path) → normalized 512-d Float array. */
+/** Embed one frame image (path) → normalized embedding for the active model. */
 async function embedFrame(imagePath: string): Promise<number[]> {
   const mod = await getTransformers();
   const image = await mod.RawImage.read(imagePath);
-  return clipEmbedImage(image);
+  return visionEmbedImage(image);
 }
 
 /**
@@ -131,19 +139,57 @@ export async function analyzeFrames(
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 
+  const { tagFloor } = visionThresholds();
   const tags = Array.from(tagScores.entries())
-    .filter(([, s]) => s >= TAG_SIM_FLOOR)
+    .filter(([, s]) => s >= tagFloor)
     .sort((a, b) => b[1] - a[1])
     .slice(0, MAX_TAGS)
     .map(([tag]) => tag);
 
-  return { frames, tags };
+  return { frames, tags, model: activeVisionModelId() };
 }
 
-/** Embed an arbitrary query string in CLIP text space (for visual search). */
-export async function embedClipText(query: string): Promise<number[]> {
-  const [vec] = await clipEmbedTexts([query]);
+/** Embed an arbitrary query string in the active vision text space. */
+export async function embedVisionText(query: string): Promise<number[]> {
+  const [vec] = await visionEmbedTexts([query]);
   return vec ?? [];
+}
+
+/** @deprecated Older name for {@link embedVisionText}. */
+export const embedClipText = embedVisionText;
+
+/* --------------------------- embedding staleness -------------------------- */
+
+/** Minimal shape of the asset fields the staleness helpers read. */
+export interface VisionIndexed {
+  clipFrames?: Array<{ t: number; embedding: number[] }>;
+  visionModel?: string;
+}
+
+/** Which model produced an asset's frames (unstamped ⇒ the legacy CLIP). */
+export function visionModelOf(asset: VisionIndexed): string {
+  return asset.visionModel ?? LEGACY_VISION_MODEL_ID;
+}
+
+/**
+ * True when an asset's stored frame embeddings live in the SAME space as a
+ * query embedded right now. Callers must check this before scoring: a query is
+ * embedded with the active model, and comparing it to another model's vectors
+ * is meaningless, not merely less accurate.
+ */
+export function visionFramesUsable(asset: VisionIndexed): boolean {
+  return (
+    !!asset.clipFrames?.length && visionModelOf(asset) === activeVisionModelId()
+  );
+}
+
+/** Assets whose frame embeddings are from a superseded model (re-index these). */
+export function staleVisionAssets<T extends VisionIndexed & { id: string }>(
+  assets: T[],
+): T[] {
+  return assets.filter(
+    (a) => !!a.clipFrames?.length && visionModelOf(a) !== activeVisionModelId(),
+  );
 }
 
 function round(n: number): number {

@@ -2,7 +2,7 @@ import type { Project } from "@lyra/timeline";
 import type { AssetMeta } from "../db/repo.js";
 import { cosine } from "./pipelines.js";
 import { embedQuery } from "./embeddings.js";
-import { embedClipText } from "./vision.js";
+import { embedVisionText, visionFramesUsable } from "./vision.js";
 import { timelineUtterances, type TimelineUtterance } from "./transcript-map.js";
 
 /**
@@ -124,8 +124,9 @@ export async function suggestBroll(
     (a) =>
       a.id !== sourceAssetId &&
       (a.kind === "image" || a.kind === "video") &&
-      ((a.clipFrames && a.clipFrames.length > 0) ||
-        (a.tags && a.tags.length > 0)),
+      // Frames only count if they are in the active model's space; an asset
+      // with stale frames can still match on tags.
+      (visionFramesUsable(a) || (a.tags && a.tags.length > 0)),
   );
 
   const results: BrollUtteranceResult[] = [];
@@ -144,7 +145,7 @@ export async function suggestBroll(
       textVec = null;
     }
     try {
-      clipVec = await embedClipText(u.text);
+      clipVec = await embedVisionText(u.text);
       if (clipVec.length) semantic = true;
     } catch {
       clipVec = null;
@@ -155,8 +156,8 @@ export async function suggestBroll(
       // Visual: best CLIP frame vs the CLIP-text utterance embedding.
       let visual = 0;
       let frameT = 0;
-      if (clipVec && clipVec.length && a.clipFrames?.length) {
-        for (const f of a.clipFrames) {
+      if (clipVec && clipVec.length && visionFramesUsable(a)) {
+        for (const f of a.clipFrames ?? []) {
           const sim = cosine(clipVec, f.embedding);
           if (sim > visual) {
             visual = sim;
