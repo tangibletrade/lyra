@@ -160,7 +160,7 @@ export function enqueueRemoveBackground(
       } catch (err) {
         reject(err);
       }
-    });
+    }, `Removing background · ${assetId}`);
   });
 }
 

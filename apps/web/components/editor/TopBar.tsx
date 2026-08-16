@@ -24,6 +24,7 @@ import { useChatStore } from "../chat/chat-store";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/state/auth-context";
 import { UserMenu } from "@/components/auth/UserMenu";
+import { ActivityPanel } from "./ActivityPanel";
 import { ConnectClaudeCloudDialog } from "@/components/auth/ConnectClaudeCloudDialog";
 
 const STATUS_COLOR: Record<string, string> = {
@@ -260,6 +261,11 @@ export function TopBar() {
         />
         {pending > 0 ? "Saving…" : wsStatus === "open" ? "Saved" : wsStatus}
       </div>
+
+      {/* The dot to the left reports the WS document channel only — it stays
+          green while transcription, tagging or a render is stalled. This
+          reports that work. */}
+      <ActivityPanel />
 
       <ClusterDivider />
 

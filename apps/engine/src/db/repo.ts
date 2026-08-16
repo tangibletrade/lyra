@@ -72,9 +72,35 @@ export interface AssetMeta {
     offset: number;
     beats: number[];
     onsets: number[];
+    /** Bar starts (subset of `beats`) — real when source is beat_this. */
+    downbeats?: number[];
+    /** True when downbeats are assumed 4/4 rather than detected. */
+    downbeatsEstimated?: boolean;
+    source?: "beat_this" | "dsp";
   };
-  /** Wave 3b: per-frame CLIP image embeddings [{t, embedding:number[512]}]. */
+  /**
+   * Wave 3b: per-frame vision-language image embeddings [{t, embedding}].
+   * Dimensionality follows `visionModel` (512-d CLIP, 768-d SigLIP2), so these
+   * are only comparable to a query embedded by that same model.
+   */
   clipFrames?: Array<{ t: number; embedding: number[] }>;
+  /**
+   * Id of the encoder that produced `clipFrames` (see VISION_MODELS in
+   * ai/pipelines.ts). Absent on assets analyzed before the encoder became
+   * pluggable — those are CLIP ViT-B/32, hence LEGACY_VISION_MODEL_ID.
+   */
+  visionModel?: string;
+  /**
+   * Dominant colours sampled from the asset's frames, with the three roles a
+   * CaptionStyle needs. On a reference asset this is what lets the reference
+   * drive how captions look (see ai/palette.ts, ai/reference.ts).
+   */
+  palette?: {
+    colors: string[];
+    background: string;
+    text: string;
+    accent: string;
+  };
   /** Wave 3b: per-utterance MiniLM text embeddings for semantic search. */
   textEmbeddings?: Array<{
     start: number;
@@ -463,6 +489,28 @@ export async function updateExport(row: ExportRow): Promise<void> {
       row.jobId,
     ],
   });
+}
+
+/**
+ * Recent export jobs, newest first. Backs the activity view: a job stuck at
+ * "queued" is only diagnosable if you can see it exists at all — previously an
+ * export could only be looked up by a jobId the caller already held.
+ */
+export async function listRecentExports(limit = 12): Promise<ExportRow[]> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT * FROM exports ORDER BY created_at DESC LIMIT ?`,
+    args: [limit],
+  });
+  return res.rows.map((row) => ({
+    jobId: String(row.job_id),
+    projectId: String(row.project_id),
+    status: String(row.status) as ExportRow["status"],
+    progress: Number(row.progress),
+    outputPath: row.output_path ? String(row.output_path) : undefined,
+    error: row.error ? String(row.error) : undefined,
+    createdAt: Number(row.created_at),
+  }));
 }
 
 export async function getExport(jobId: string): Promise<ExportRow | null> {
