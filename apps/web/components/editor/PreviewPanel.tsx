@@ -43,7 +43,14 @@ import { ScopesPanel } from "@/components/scopes/ScopesPanel";
  * with scrollable canvas when zoomed), frame-snapped playhead display, and a
  * current-frame readout.
  */
-type ZoomMode = "fit" | 0.5 | 1;
+/**
+ * "fit" fits the CANVAS to the viewport; "clip" zooms out far enough that the
+ * selected item's whole content box is visible even when it is scaled well past
+ * the frame. Reframing needs the second one — you cannot judge which part of a
+ * clip is framed while its edges are off-screen — and it is the same affordance
+ * as Final Cut's Overscan view or zooming Premiere's program monitor out.
+ */
+type ZoomMode = "fit" | "clip" | 0.5 | 1;
 
 export function PreviewPanel() {
   const project = useEditorStore((s) => s.project);
@@ -52,6 +59,9 @@ export function PreviewPanel() {
   const playhead = useEditorStore((s) => s.playhead);
   const scopesOpen = useEditorStore((s) => s.scopesOpen);
   const setScopesOpen = useEditorStore((s) => s.setScopesOpen);
+  // Needed by the "Fit clip" zoom, which sizes the stage from the selected
+  // item's scale rather than from the canvas alone.
+  const selection = useEditorStore((s) => s.selection);
 
   const playerRef = React.useRef<PlayerRef | null>(null);
   // Tracks the same instance as playerRef, but as state so the sync effect
@@ -69,6 +79,13 @@ export function PreviewPanel() {
   }, []);
   const [playing, setPlaying] = React.useState(false);
   const lastSync = React.useRef(0);
+  /**
+   * The last playhead value this component pushed into the store FROM the
+   * player's own frameupdate. Anything else arriving in `playhead` therefore
+   * came from somewhere else — a timeline click, the transcript, a shortcut —
+   * and is a seek the user asked for.
+   */
+  const lastPlayerPlayhead = React.useRef(-1);
 
   // ---- letterbox fit ----
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -111,7 +128,11 @@ export function PreviewPanel() {
       const now = Date.now();
       if (now - lastSync.current < 100) return;
       lastSync.current = now;
-      setPlayhead(e.detail.frame / fps);
+      const t = e.detail.frame / fps;
+      // Remember exactly what we pushed, so the seek effect below can tell its
+      // own echo apart from a genuine user seek.
+      lastPlayerPlayhead.current = t;
+      setPlayhead(t);
     };
     const onPlay = () => setPlaying(true);
     const onPause = () => setPlaying(false);
@@ -338,14 +359,36 @@ export function PreviewPanel() {
   if (!project) return null;
 
   // Fitted canvas size (aspect-correct letterboxing inside the padded box).
-  const pad = 16;
+  //
+  // The gutter is deliberately generous rather than a hairline: a selected clip
+  // scaled to fill the frame has its selection box OUTSIDE the canvas (see
+  // SelectionGizmo), and with a 16px pad there was nowhere for it to be drawn —
+  // handles ended up under the monitor bezel or clipped away. This is the same
+  // reason Premiere's program monitor sits inset from its panel.
+  const pad = 40;
   const availW = Math.max(0, box.w - pad * 2);
   const availH = Math.max(0, box.h - pad * 2);
   const fitScale =
     availW > 0 && availH > 0
       ? Math.min(availW / project.width, availH / project.height)
       : 0;
-  const scale = zoomMode === "fit" ? fitScale : zoomMode;
+  // "Fit clip": divide the canvas fit by the selected item's scale so the whole
+  // transformed clip lands inside the viewport, with a little slack for the
+  // handles. Falls back to plain fit when nothing scaled is selected.
+  const selectedScale = ((): number => {
+    if (selection.length !== 1) return 1;
+    const it = findItemById(project, selection[0]!);
+    const t = it && "transform" in it
+      ? (it as unknown as { transform?: { scale?: number } }).transform
+      : undefined;
+    return Math.max(1, t?.scale ?? 1);
+  })();
+  const scale =
+    zoomMode === "fit"
+      ? fitScale
+      : zoomMode === "clip"
+        ? fitScale / (selectedScale * 1.08)
+        : zoomMode;
   const canvasW = Math.max(1, Math.floor(project.width * scale));
   const canvasH = Math.max(1, Math.floor(project.height * scale));
 
@@ -511,13 +554,16 @@ export function PreviewPanel() {
             value={String(zoomMode)}
             onChange={(e) => {
               const v = e.target.value;
-              setZoomMode(v === "fit" ? "fit" : (Number(v) as ZoomMode));
+              setZoomMode(
+                v === "fit" || v === "clip" ? v : (Number(v) as ZoomMode),
+              );
             }}
             className="h-7 rounded-control border border-line-1 bg-bg-2 px-1.5 text-[11px] text-ink-1 outline-none disabled:opacity-40"
             title="Preview zoom"
             disabled={platformActive}
           >
-            <option value="fit">Fit</option>
+            <option value="fit">Fit frame</option>
+            <option value="clip">Fit clip</option>
             <option value="0.5">50%</option>
             <option value="1">100%</option>
           </select>
@@ -701,54 +747,55 @@ function SelectionGizmo({
   const hasLetterbox = nativeAspect != null && (innerW < boxW - 0.5 || innerH < boxH - 0.5);
 
   /*
-   * Handles hang off the VIDEO's corners, not the canvas rect's, and are kept
-   * inside the viewport.
+   * The selection box IS the video, and it is allowed to leave the frame.
    *
-   * Two things were wrong before. The handles sat on the outer box, which at
-   * scale 1 is exactly the canvas — so they landed flush on the preview's edge
-   * (half of each one outside it) and read as part of the frame rather than as
-   * grab points. And the moment you scaled up, which is precisely what fitting
-   * a landscape clip into a vertical canvas requires, the box grew past the
-   * viewport and all four handles left the screen entirely.
+   * This is the convention every NLE settles on (Final Cut's Overscan view,
+   * Premiere's zoomed-out program monitor): the box hugs the source content
+   * rather than the canvas, and when a clip is scaled past the frame the box
+   * and its handles extend out into the surrounding stage. That is what tells
+   * you *which part of the video is currently framed* — the frame edge stays
+   * put while the content box moves through it.
    *
-   * That combination is a trap rather than two separate annoyances: with
-   * `object-fit: contain` a landscape source already spans the full canvas
-   * width, so there is no horizontal slack to pan into until you scale up —
-   * and scaling up is the one thing the missing handles prevent. Hence
-   * "I can move it up and down but not left or right".
+   * The previous version drew the box on the canvas rect, so at scale 1 it sat
+   * exactly on the preview's edge (reading as the frame, not a selection) and
+   * at any larger scale its handles left the viewport entirely. Clamping the
+   * handles back into view — my first attempt — is worse than either: it
+   * decouples the handle from the corner it represents, so the box no longer
+   * tells you where the video actually is, which is the one job it has.
    *
-   * Clamping only moves where a handle is DRAWN. The scale gesture measures
-   * from the pointer's actual down position to the box centre, so a clamped
-   * handle still scales from wherever you grabbed it.
+   * Positions are stage px, unclamped. `overflowVisible` on the Player and the
+   * stage margin below give them somewhere to go.
    */
   const boxLeft = centerX - boxW / 2;
   const boxTop = centerY - boxH / 2;
-  const PAD = HANDLE / 2 + 2;
-  const clampLocalX = (localX: number): number =>
-    Math.min(Math.max(boxLeft + localX, PAD), dispW - PAD) - boxLeft;
-  const clampLocalY = (localY: number): number =>
-    Math.min(Math.max(boxTop + localY, PAD), dispH - PAD) - boxTop;
+  const contentLeft = boxLeft + innerLeft;
+  const contentTop = boxTop + innerTop;
+  const contentW = innerW;
+  const contentH = innerH;
 
-  const cL = innerLeft;
-  const cT = innerTop;
-  const cR = innerLeft + innerW;
-  const cB = innerTop + innerH;
   const corners: Array<[number, number, string]> = [
-    [clampLocalX(cL), clampLocalY(cT), "nwse-resize"],
-    [clampLocalX(cR), clampLocalY(cT), "nesw-resize"],
-    [clampLocalX(cL), clampLocalY(cB), "nesw-resize"],
-    [clampLocalX(cR), clampLocalY(cB), "nwse-resize"],
+    [0, 0, "nwse-resize"],
+    [contentW, 0, "nesw-resize"],
+    [0, contentH, "nesw-resize"],
+    [contentW, contentH, "nwse-resize"],
   ];
+
+  // How far the content spills past the frame, for the readout below.
+  const overflows =
+    contentLeft < -0.5 ||
+    contentTop < -0.5 ||
+    contentLeft + contentW > dispW + 0.5 ||
+    contentTop + contentH > dispH + 0.5;
 
   return (
     <div
       ref={boxRef}
       className="absolute border-2 border-accent/80"
       style={{
-        left: centerX - boxW / 2,
-        top: centerY - boxH / 2,
-        width: boxW,
-        height: boxH,
+        left: contentLeft,
+        top: contentTop,
+        width: contentW,
+        height: contentH,
         transform: transform.rotation ? `rotate(${transform.rotation}deg)` : undefined,
         touchAction: "none",
         cursor: "grab",
@@ -764,25 +811,18 @@ function SelectionGizmo({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
     >
-      {/* The source's actual visible content, vs. the outer box which is the
-          full transformed canvas rect. Drawn whenever we know the native size —
-          not only when letterboxed — because this is the edge the user reads as
-          "the video", and it is what the corner handles now attach to. Without
-          it, a clip scaled past the viewport had no visible border at all. */}
-      {nativeAspect != null && (
-        <div
-          className={`pointer-events-none absolute border ${
-            hasLetterbox ? "border-dashed border-white/60" : "border-white/40"
-          }`}
-          style={{ left: innerLeft, top: innerTop, width: innerW, height: innerH }}
-        >
-          {hasLetterbox && (
-            <span className="absolute -top-5 left-0 rounded bg-bg-0/80 px-1 py-0.5 font-mono text-[10px] leading-none text-white/80">
-              {asset && simplifyRatio(asset.width!, asset.height!)}
-            </span>
-          )}
-        </div>
-      )}
+      {/* Label the box with the source's aspect, and say plainly when part of
+          the clip is outside the frame — otherwise a box extending past the
+          edge reads as a rendering glitch rather than as deliberate cropping. */}
+      <span className="pointer-events-none absolute -top-5 left-0 flex items-center gap-1 whitespace-nowrap rounded bg-bg-0/80 px-1 py-0.5 font-mono text-[10px] leading-none text-white/80">
+        {asset?.width && asset?.height
+          ? simplifyRatio(asset.width, asset.height)
+          : "clip"}
+        {overflows && <span className="text-accent">· cropped by frame</span>}
+        {hasLetterbox && !overflows && (
+          <span className="text-white/50">· letterboxed</span>
+        )}
+      </span>
       {corners.map(([cx, cy, cursor], i) => (
         <div
           key={i}
