@@ -25,12 +25,21 @@ const gates = [
   ["tsc: web", ["npx", "tsc", "--noEmit", "-p", "apps/web"]],
   ["timeline tests", ["npm", "test", "-w", "@lyra/timeline"]],
 ];
-if (!FAST) gates.push(["web build", ["npm", "run", "build", "-w", "web"]]);
+// The web build gets its own output dir: it otherwise shares `.next` with a
+// running dev server, which holds `.next/trace` open and makes the build die
+// with EPERM on Windows — intermittently, so this gate would fail at random
+// while nothing was wrong with the code. See apps/web/next.config.mjs.
+if (!FAST)
+  gates.push([
+    "web build",
+    ["npm", "run", "build", "-w", "web"],
+    { NEXT_DIST_DIR: ".next-verify" },
+  ]);
 if (!NO_ISO) gates.push(["isolation test", ["node", "scripts/isolation-test.mjs"]]);
 
 const results = [];
 const t0 = Date.now();
-for (const [name, cmd] of gates) {
+for (const [name, cmd, extraEnv] of gates) {
   process.stdout.write(`  … ${name}`.padEnd(28));
   const started = Date.now();
   // npm/npx are .cmd shims on Windows — run through the shell so they resolve.
@@ -38,7 +47,7 @@ for (const [name, cmd] of gates) {
     cwd: ROOT,
     shell: process.platform === "win32",
     encoding: "utf8",
-    env: process.env,
+    env: { ...process.env, ...(extraEnv ?? {}) },
   });
   const ok = r.status === 0;
   const secs = ((Date.now() - started) / 1000).toFixed(1);

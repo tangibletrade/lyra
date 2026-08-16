@@ -3,6 +3,8 @@ node_modules/
 
 # builds
 .next/
+# verify.mjs builds here so it never fights a running dev server for .next/trace
+.next-verify/
 dist/
 out/
 *.tsbuildinfo
