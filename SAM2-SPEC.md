@@ -77,6 +77,44 @@ the subject. Every mask defect found so far in this codebase (caption placement,
 grade fogging, letterboxing) was invisible to its metrics and obvious in a
 frame.
 
+## Real video propagation: measured, and rejected
+
+Shipped tracking is per-frame re-prompting, not SAM2's actual video mode. The
+obvious next step was to adopt the memory graphs, so that was investigated and
+then **benchmarked before designing anything** — and the benchmark killed it.
+
+A published export with the memory graphs does exist:
+`square-zero-labs/sam2.1-tiny-video-onnx` (Apache-2.0), from Hugging Face
+`transformers`' `Sam2VideoModel`. Worth noting SamExporter **cannot** produce
+these graphs, so the fallback this spec originally suggested ("export them
+ourselves with SamExporter") was never actually available.
+
+Measured here, CPU, onnxruntime-node, inputs corrected until the sessions
+accepted them:
+
+| graph | steady state |
+| --- | --- |
+| `memory_encoder.onnx` (5.4MB) | **60 ms/frame** |
+| `memory_attention.onnx` (30.8MB) | **2031 ms/frame** |
+
+**~2.1 s per frame for the memory path alone**, on top of the 134MB vision
+encoder that already runs per sampled frame. At 2 samples/sec, ten seconds of
+video costs ~42 s of memory-graph time before any segmentation happens.
+
+Two details that remove the obvious escapes:
+
+- `memory` has a **static** first axis of 28736 = 7×4096 + 64 (seven spatial
+  blocks plus 64 object-pointer tokens). You cannot run a cheaper one-block
+  bank to trade accuracy for speed — the size is baked into the graph.
+- `high_res_mask` must be 1024×1024, while the decoder emits 256×256, so a
+  caller also pays an upsample per frame.
+
+So real propagation is not viable CPU-only here. The route back is a GPU
+execution provider, not a better state machine. Until then the honest
+improvements are to the seeding heuristic: seed the next frame from the previous
+contour's **bounding box** rather than its centroid, and add a periodic
+full-frame re-detection so a lost subject can be reacquired.
+
 ## Deliberately out of scope
 
 Real-time/interactive masking in the browser. WebGPU SAM2 implementations exist
