@@ -21,6 +21,25 @@ Living index of what's shipped and what's planned. Spec files hold the detail.
   gating; Docker cloud compose + Caddy + DEPLOY.md; deploy to GCP VM alongside
   Hermes/OpenClaw. (HOSTING-SPEC.md)
 
+## Palmier round 2 (2026-08-16) — what their repo had that the plan missed
+PALMIER-PLAN.md covered their product ideas (generative timeline, provenance,
+NLE export — all shipped). Reading the repo itself surfaced four more, now on
+`main`:
+- **Model choice** — they bundle `siglip2` and `beat_this`. We were on
+  CLIP ViT-B/32 (2021) and hand-rolled spectral flux. Both swapped, both
+  pluggable, both with the old path as fallback. Embeddings are now stamped
+  with their producing model and re-index automatically on a model change.
+- **Agent skills** (`Agent/Skills/`) — 10 skills behind `listSkills`/`loadSkill`.
+  MCP-SPEC went skill-free at ~30 tools; we register 96 now.
+- **Agent packaging** (`mcpb/`) — `npm run mcp:bundle` → one-click Claude
+  Desktop install; docs/CONNECT-AGENTS.md for every client/transport.
+- **Open-core split** — their free-editor/paid-generation line, made explicit
+  and enforced in one place (`gen/entitlements.ts`).
+
+Deliberately skipped: their `Generation/{Catalog,Preprocessing}` decomposition
+(declarative model registry + reference-frame preprocessing). Still the next
+obvious win for generation quality if it comes up.
+
 ## STATUS 2026-07-06: full roadmap shipped (57 commits, verify 7/7, isolation 31/31)
 All of hosting (H1–H4, deployable), Moda (Brand Kit + M2 layout DSL + agent
 router), the deferred checks (diarization + recorder, both verified with real
