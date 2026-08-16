@@ -390,13 +390,26 @@ function buildGradeSvgFilter(
     `</feComponentTransfer>`;
 
   if (vibrance !== 0) {
-    // VIBRANCE_EXPONENT_SCALE: see the big comment on vibranceStage for why
-    // the boost curve's "hump" (rise, peak, fall back to 0) must have its
-    // peak pushed close to x=0 — a mild scale leaves it around x≈0.3, where
-    // a very-high-saturation population (past the peak, still close to it)
-    // can out-gain a very-low-saturation one (still on the shallow early
-    // rise), inverting what "vibrance" is supposed to mean.
-    const VIBRANCE_EXPONENT_SCALE = 4;
+    // VIBRANCE_EXPONENT_SCALE: CONFIRMED BROKEN AT 4 BY A REAL ENCODE. The
+    // scale-4 exponent (2^(-4*vibrance)) was tuned purely against the "hump
+    // ordering" theory in vibranceStage's doc comment — that a mild scale
+    // lets a very-high-saturation pixel slightly out-gain a very-low-
+    // saturation one — without checking what it does to ordinary footage.
+    // At vibrance=0.4 (grade-ops.ts's own VIBRANCE_BOOST_MAX, i.e. the
+    // largest value real auto-grading ever emits), scale=4 gives exponent
+    // ≈0.33: `x^0.33` is nearly vertical near x=0, so the small per-channel
+    // deviations from luminance that ordinary video actually has (0.02-0.1)
+    // all get mapped to large, similar output values (0.3-0.5+). Extracted
+    // frames from an exported MP4 (two clips with vibrance=0.4) showed the
+    // predicted result: flat, hard-edged color blocks — solarized/posterized
+    // skin, sky, and walls, not a saturation boost. Re-encoding at scale=1
+    // (exponent≈0.76 at vibrance=0.4, ≈0.5 at the vibrance=1 UI max) keeps
+    // the curve's slope near x=0 finite, so it reads as a boost rather than a
+    // near-step function, at the cost of only reintroducing the theoretical
+    // hump-ordering artifact this constant was chasing — and by a margin
+    // (e.g. gain 0.094 at x=0.8 vs 0.090 at x=0.01, at the vibrance=1
+    // extreme) too small to be visible.
+    const VIBRANCE_EXPONENT_SCALE = 1;
     const exponent = Math.pow(2, -VIBRANCE_EXPONENT_SCALE * vibrance);
     body += vibranceStage("graded2", exponent).xml;
   }
