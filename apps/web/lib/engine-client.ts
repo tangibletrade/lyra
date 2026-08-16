@@ -1589,6 +1589,29 @@ export const engine = {
       "/api/auth/anthropic-key",
       { method: "POST", body: JSON.stringify({ key }) },
     ),
+
+  /**
+   * Publish ephemeral editor UI state (selection/playhead/zoom) so the MCP
+   * `context`/`viewEditorState` tools can resolve "this clip" / "here".
+   * Deliberately NOT an op: this never enters undo history and never rides
+   * the WS `project:update` stream — see routes/ui-state.ts on the engine.
+   * Fire-and-forget from the caller's perspective; failures are swallowed by
+   * the caller (scrubbing must never surface a toast for this).
+   */
+  postUiState: (
+    id: string,
+    body: {
+      selection: string[];
+      playhead: number;
+      zoom?: number;
+      range?: { start: number; end: number } | null;
+      clientId: string;
+    },
+  ) =>
+    req<{ ok: boolean }>(`/api/projects/${encodeURIComponent(id)}/ui-state`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
 
 /* -------------------------------- auth types ------------------------------ */

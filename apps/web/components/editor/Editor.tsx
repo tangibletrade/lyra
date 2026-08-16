@@ -17,6 +17,7 @@ import { RecordDrawer } from "./RecordDrawer";
 import { ChatDrawer } from "../chat/ChatDrawer";
 import { useChatStore } from "../chat/chat-store";
 import { useEditorKeyboard } from "./useEditorKeyboard";
+import { useUiStatePublish } from "./useUiStatePublish";
 import { usePanelLayout } from "./panel-layout";
 import { Splitter } from "./Splitter";
 import { CommandPalette } from "./CommandPalette";
@@ -97,6 +98,11 @@ export function Editor({
   }, [projectId]);
 
   useEditorKeyboard();
+
+  // Publish ephemeral selection/playhead/zoom for the MCP context() tool. Runs
+  // for both desktop and mobile shells since it's declared before the mobile
+  // early return below.
+  useUiStatePublish();
 
   // Global `lyra:toggle-chat` (bindings registry "C" + palette) → chat drawer.
   React.useEffect(() => {

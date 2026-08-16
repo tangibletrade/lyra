@@ -66,6 +66,7 @@ export function brandCaptionStyle(kit: BrandKit): CaptionStyle {
     align: "center",
     maxWords: 3,
     uppercase: true,
+    renderMode: "default",
   };
 }
 

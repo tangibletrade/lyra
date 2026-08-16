@@ -339,6 +339,9 @@ assetsRoute.post("/:id/captions/plan", async (c) => {
       // dropping these made a partial run look like a complete one.
       skippedNoTranscript: built.skippedNoTranscript,
       skippedAlreadyCaptioned: built.skippedAlreadyCaptioned,
+      // Pure text-based scoring (packages/timeline/caption-emphasis.ts) — no
+      // model, no network — surfaced so the UI can say "N key moments found".
+      emphasisHighlights: built.emphasisHighlights,
     });
   } catch (err) {
     if (err instanceof CaptionBuildError) {

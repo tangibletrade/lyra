@@ -197,6 +197,7 @@ export function referenceCaptionStyle(
     align: (layout?.align as CaptionStyle["align"]) ?? "center",
     maxWords: layout?.suggestedMaxWords ?? 3,
     uppercase: true,
+    renderMode: "default",
   };
 }
 

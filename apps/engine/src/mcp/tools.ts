@@ -57,6 +57,7 @@ import { buildReferenceReport } from "../ai/reference.js";
 import { planPacing, PacingError } from "../ai/pacing-ops.js";
 import { buildReferenceDraft, DraftBuildRequestError } from "../routes/draft.js";
 import { enqueueRemoveBackground } from "../ai/remove-bg.js";
+import { readUiState } from "../services/ui-state.js";
 import {
   jsonContent,
   errorContent,
@@ -820,7 +821,7 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
     "context",
     {
       description:
-        "The primary orientation tool. Returns a lightweight track/item overview by default. Pass include for detail: 'content' (full item fields), 'effects', 'keyframes', 'masks', or 'transcript'/'transcript_words' (per-asset speech — empty until Wave 3). Scope to a time window with startSeconds/endSeconds. Re-fetch whenever time has passed or the user may have edited.",
+        "The primary orientation tool. Returns a lightweight track/item overview by default. Pass include for detail: 'content' (full item fields), 'effects', 'keyframes', 'masks', or 'transcript'/'transcript_words' (per-asset speech — empty until Wave 3). Scope to a time window with startSeconds/endSeconds. Re-fetch whenever time has passed or the user may have edited. Also includes a `uiState` block: the browser's live selection and playhead, when a tab has posted one recently (see `uiState.stale`).",
       inputSchema: {
         ...projectIdParam,
         include: z
@@ -908,7 +909,52 @@ export function buildToolDefs(deps: ToolDeps = {}): ToolDef[] {
           ctx.detail = detail;
         }
 
+        // Ephemeral browser UI state (selection/playhead/zoom) — never part of
+        // the timeline document, so it's appended here rather than folded into
+        // `ctx.detail`. `readUiState` enforces a TTL: past it (or if no editor
+        // has ever posted) this comes back `stale:true` with no coordinates,
+        // which the agent must treat as "unknown", not "playhead 0".
+        const ui = readUiState(id);
+        (ctx as unknown as Record<string, unknown>).uiState = ui.stale
+          ? { stale: true, updatedAt: ui.updatedAt }
+          : {
+              stale: false,
+              selection: ui.selection,
+              playhead: ui.playhead,
+              zoom: ui.zoom ?? null,
+              range: ui.range ?? null,
+              updatedAt: ui.updatedAt,
+            };
+
         return jsonContent(ctx);
+      }),
+  );
+
+  server.registerTool(
+    "viewEditorState",
+    {
+      description:
+        "The user's live editor selection and playhead, without the timeline overview `context()` carries. Use this for 'this clip' / 'here' instructions when you don't otherwise need a full context() refresh. Ephemeral: it comes from whatever browser tab last posted it (a plain REST POST from the editor, not the timeline document), so it can be `stale` (no tab has posted within the last 60s, or ever) — never fabricate a selection or playhead when stale is true. There is currently NO highlighted-range concept in the editor (the ruler drag gesture doesn't exist yet), so `range` is always null; do not infer a range from selection order.",
+      inputSchema: { ...projectIdParam },
+    },
+    async ({ projectId }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        await loadProject(id);
+        const ui = readUiState(id);
+        return jsonContent(
+          ui.stale
+            ? { stale: true, updatedAt: ui.updatedAt }
+            : {
+                stale: false,
+                selection: ui.selection,
+                playhead: ui.playhead,
+                zoom: ui.zoom ?? null,
+                range: ui.range ?? null,
+                clientId: ui.clientId,
+                updatedAt: ui.updatedAt,
+              },
+        );
       }),
   );
 

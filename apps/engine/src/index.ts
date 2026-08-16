@@ -31,6 +31,7 @@ import { brandRoute } from "./routes/brand.js";
 import { genRoute } from "./routes/gen.js";
 import { activityRoute } from "./routes/activity.js";
 import { draftRoute } from "./routes/draft.js";
+import { uiStateRoute } from "./routes/ui-state.js";
 import { loadOptionalToolModules } from "./mcp/tools.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
@@ -158,6 +159,7 @@ app.route("/api", brandRoute); // M1: Brand Kit ingest + CRUD
 app.route("/api", genRoute); // Wave 19 (G1): generative timeline + provenance/re-roll
 app.route("/api", activityRoute); // what the engine is doing right now (queues, renders, analysis)
 app.route("/api/projects", draftRoute); // reference storyboard → shot-matched rough-draft planner
+app.route("/api", uiStateRoute); // ephemeral editor selection/playhead — never persisted, never on WS
 
 /**
  * Bind the port, retrying briefly while the previous process still holds it.

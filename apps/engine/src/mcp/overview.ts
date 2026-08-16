@@ -265,6 +265,31 @@ clip **remembers how it was made** (its recipe), so you can re-roll it in place.
 
 ---
 
+## Live editor state — what the user has selected right now
+
+\`context()\` includes a \`uiState\` block (and \`viewEditorState\` returns the same
+thing on its own) reporting the browser's live **selection** and **playhead**
+position — so "this clip" and "here" are resolvable without asking the user to
+spell out an item id or timestamp.
+
+- \`uiState.selection\` — the item ids currently selected in the timeline.
+- \`uiState.playhead\` — the scrub position, in seconds.
+- \`uiState.zoom\` — the timeline's px-per-second zoom (rarely useful, but free).
+- \`uiState.stale\` — **check this first.** It is \`true\` when no open tab has
+  reported state within the last ~60s, or none ever has (fresh engine restart,
+  no tab open, or the user is driving purely from an MCP client). When stale,
+  \`selection\`/\`playhead\` are absent — never assume playhead 0 or an empty
+  selection; ask the user or fall back to \`context()\`'s track/item overview.
+- \`uiState.range\` — **always \`null\` today.** There is no highlighted-range
+  gesture in the editor yet (dragging the ruler only seeks the playhead), so a
+  request like "speed up this section" cannot be resolved from a drag — ask
+  the user for the bounds, or use the selection + playhead you do have.
+- This is ephemeral presentation state, not part of the timeline document: it
+  is never returned by \`GET\` on the project itself, never versioned, and
+  editing it never appears in undo history.
+
+---
+
 ## Speech & understanding (Wave 3)
 
 Uploaded video/audio is analyzed locally (Whisper transcription, ffmpeg scene
