@@ -183,8 +183,19 @@ export interface ReferenceDraftAssignment {
    * talking beat pulling a talking beat); `liveliness` is the candidate's own
    * raw word-density, only weighted >0 for the opener/closer (see
    * EDGE_WEIGHTS) where it exists purely to break ties among visually-tied
-   * candidates toward the livelier one. */
-  signals: { visual: number; tag: number; motion: number; speech: number; liveliness: number };
+   * candidates toward the livelier one; `hook` is the candidate's own
+   * mining.ts-style clip-worthiness heuristic (see hookScore), also only
+   * weighted >0 for the opener/closer — it is what lets a strong, unused
+   * curiosity-gap or payoff line outweigh pure visual similarity to the
+   * reference's own (possibly unremarkable) edge shot. */
+  signals: {
+    visual: number;
+    tag: number;
+    motion: number;
+    speech: number;
+    liveliness: number;
+    hook: number;
+  };
   /** True when this span is shorter than the shot's targetLength — either a
    * deliberate 0.6x-or-better trim (see MIN_LENGTH_RATIO) or, if `note` is
    * set, a sign no footage on the project could cover the beat adequately. */
@@ -217,6 +228,7 @@ const DEFAULT_WEIGHTS: Weights = {
   motion: W_MOTION,
   speech: W_SPEECH,
   liveliness: 0,
+  hook: 0,
 };
 /**
  * The opener (shot 0) is the only shot most viewers ever see, and the closer
@@ -235,8 +247,30 @@ const DEFAULT_WEIGHTS: Weights = {
  * first — an arbitrary pick. A small absolute weight on the candidate's own
  * word-density breaks that tie toward the span where someone is actually
  * talking, which is what makes an opener a HOOK rather than a slide.
+ *
+ * `hook` closes the actual arc gap: everything else in this blend measures
+ * how much a candidate LOOKS/SOUNDS like whatever the reference happened to
+ * show in that slot — never whether the candidate is intrinsically a strong
+ * opening or closing beat. A reference that opens on 14s of silent b-roll
+ * pulls the edge picker toward equally silent, unremarkable footage even
+ * when the user's own footage has a real hook sitting unused elsewhere.
+ * `hookScore` is a lightweight, synchronous stand-in for farm/mining.ts's
+ * LLM-scored "viral hook potential" rubric (front-loaded, curiosity-gap,
+ * emotionally punchy) — same idea, but keyword/punctuation/utterance-shape
+ * heuristics over the candidate's own transcript rather than a batched LLM
+ * call, so the planner stays a pure, side-effect-free function callable from
+ * `/draft/plan` without a network round trip. It is absolute (not paired
+ * against the reference shot, unlike `speech`), exactly like `liveliness`,
+ * because "is this a good hook" doesn't depend on what the reference did.
  */
-const EDGE_WEIGHTS: Weights = { visual: 0.82, tag: 0.05, motion: 0.02, speech: 0.06, liveliness: 0.05 };
+const EDGE_WEIGHTS: Weights = {
+  visual: 0.7,
+  tag: 0.04,
+  motion: 0.02,
+  speech: 0.05,
+  liveliness: 0.04,
+  hook: 0.15,
+};
 /** Motion figures within this band count as "close enough" (full credit at 0). */
 const MOTION_BAND = 0.2;
 /**
@@ -384,6 +418,7 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
         motion: round(best.motion),
         speech: round(best.speech),
         liveliness: round(best.liveliness),
+        hook: round(best.hook),
       },
       truncated,
       note,
@@ -573,6 +608,7 @@ interface Weights {
   motion: number;
   speech: number;
   liveliness: number;
+  hook: number;
 }
 
 interface CandidateResult {
@@ -585,6 +621,7 @@ interface CandidateResult {
   motion: number;
   speech: number;
   liveliness: number;
+  hook: number;
 }
 
 /**
@@ -639,6 +676,7 @@ function bestCandidate(
           motion: s.motion,
           speech: s.speech,
           liveliness: s.liveliness,
+          hook: s.hook,
         };
       }
     }
@@ -652,6 +690,7 @@ interface ScoreBreakdown {
   motion: number;
   speech: number;
   liveliness: number;
+  hook: number;
   total: number;
 }
 
@@ -687,19 +726,106 @@ function scoreCandidate(
   const speechCand = speechDensity(asset.transcript, start, end);
   const speech = 1 - Math.abs((shot.speech ?? 0) - speechCand);
   const liveliness = speechCand;
+  const hook = hookScore(asset.transcript, start, end);
   return {
     visual,
     tag,
     motion,
     speech,
     liveliness,
+    hook,
     total:
       weights.visual * visual +
       weights.tag * tag +
       weights.motion * motion +
       weights.speech * speech +
-      weights.liveliness * liveliness,
+      weights.liveliness * liveliness +
+      weights.hook * hook,
   };
+}
+
+/**
+ * Synchronous, LLM-free stand-in for farm/mining.ts's "viral hook potential"
+ * rubric (front-loaded, surprising, curiosity-gap, emotionally punchy —
+ * scoreCandidates' own SYSTEM prompt, verbatim intent). That real scorer is
+ * async, DB-project-shaped, and requires a configured LLM provider — none of
+ * which fits a pure planning function called synchronously from
+ * `/draft/plan`. This reproduces the same intuition with three cheap,
+ * additive signals over the candidate span's own transcript text:
+ *
+ *   - keyword hits: curiosity-gap / reveal / payoff phrasing a human editor
+ *     would recognize as "the hooky bit" (also covers the reference-draft
+ *     memory's own examples: an "in second place... Congratulations!"
+ *     announcement, a quotable pull-quote).
+ *   - punctuation: exclamation/question marks correlate with delivered
+ *     energy — "!"/"?" are cheap, language-agnostic proxies for emphasis.
+ *   - opens-on-boundary: a hook that starts mid-sentence reads as a
+ *     fragment, not a punch line — reward a span whose start lines up with
+ *     an utterance's own start (whisper's sentence/gap grouping), the same
+ *     boundary `snapCloserOut` already treats as "a real cut point".
+ *
+ * 0 for a silent span or an asset with no transcript — absence reads as "no
+ * evidence of a hook", not as a gate, matching `speechDensity`'s own
+ * convention so this can never disqualify a candidate outright.
+ */
+const HOOK_KEYWORDS = [
+  "guess what",
+  "turns out",
+  "you won't believe",
+  "believe",
+  "secret",
+  "surprise",
+  "finally",
+  "congratulations",
+  "winner",
+  "first place",
+  "second place",
+  "third place",
+  "we got",
+  "here we go",
+  "wait for it",
+  "oh my god",
+  "no way",
+  "insane",
+  "crazy",
+  "best",
+  "worst",
+  "actually",
+  "honestly",
+  "imagine",
+  "what if",
+  "never",
+  "always wanted",
+  "can't believe",
+  "watch this",
+  "check this out",
+];
+const HOOK_BOUNDARY_WINDOW = 0.75;
+
+function hookScore(transcript: unknown, start: number, end: number): number {
+  const t = asTranscript(transcript);
+  if (!t || end - start <= 0) return 0;
+
+  let text = "";
+  let opensOnBoundary = false;
+  for (const u of t.utterances) {
+    if (u.end <= start || u.start >= end) continue;
+    text += " " + u.text;
+    if (Math.abs(u.start - start) < HOOK_BOUNDARY_WINDOW) opensOnBoundary = true;
+  }
+  text = text.trim().toLowerCase();
+  if (!text) return 0;
+
+  let hits = 0;
+  for (const kw of HOOK_KEYWORDS) if (text.includes(kw)) hits++;
+  const keywordScore = clamp(hits / 3, 0, 1); // 3+ distinct hits saturates
+
+  const punctHits = (text.match(/[!?]/g) ?? []).length;
+  const punctScore = clamp(punctHits / 2, 0, 1);
+
+  const boundaryScore = opensOnBoundary ? 1 : 0;
+
+  return clamp(0.5 * keywordScore + 0.25 * punctScore + 0.25 * boundaryScore, 0, 1);
 }
 
 /**
