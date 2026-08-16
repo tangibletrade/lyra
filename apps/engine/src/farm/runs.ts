@@ -49,6 +49,12 @@ export interface FarmRun {
   sourceAssetIds: string[];
   personas: string[];
   params: FarmRunParams;
+  /**
+   * The source project's `isReference` asset, if any, resolved once at run
+   * start (orchestrator.ts). Never present in `sourceAssetIds` — surfaced here
+   * so the board/API can show that a run is reference-matched.
+   */
+  referenceAssetId: string | null;
   status: FarmRunStatus;
   /** Progress note surfaced on the board (e.g. "Mining 3 moments…"). */
   note: string;
@@ -91,6 +97,8 @@ export interface NewFarmRun {
   sourceAssetIds: string[];
   personas: string[];
   params: FarmRunParams;
+  /** Resolved reference asset id (null when the inbox has no reference video). */
+  referenceAssetId?: string | null;
 }
 
 export interface NewFarmClip {
@@ -123,6 +131,7 @@ function ensureTables(): Promise<void> {
         source_asset_ids TEXT NOT NULL DEFAULT '[]',
         personas TEXT NOT NULL DEFAULT '[]',
         params TEXT NOT NULL DEFAULT '{}',
+        reference_asset_id TEXT,
         status TEXT NOT NULL DEFAULT 'queued',
         note TEXT NOT NULL DEFAULT '',
         error TEXT,
@@ -131,6 +140,19 @@ function ensureTables(): Promise<void> {
         updated_at INTEGER NOT NULL
       )`,
     );
+    // Reference-aware farm (this item): additive column for runs created before
+    // the reference video pass shipped.
+    try {
+      const info = await db.execute(`PRAGMA table_info(farm_runs)`);
+      const hasCol = info.rows.some(
+        (r) => String((r as Record<string, unknown>).name) === "reference_asset_id",
+      );
+      if (!hasCol) {
+        await db.execute(`ALTER TABLE farm_runs ADD COLUMN reference_asset_id TEXT`);
+      }
+    } catch {
+      // best-effort; a fresh table already has the column
+    }
     await db.execute(
       `CREATE TABLE IF NOT EXISTS farm_clips (
         id TEXT PRIMARY KEY,
@@ -181,6 +203,7 @@ function rowToRun(row: Record<string, unknown>): FarmRun {
     sourceAssetIds: parseJson<string[]>(row.source_asset_ids, []),
     personas: parseJson<string[]>(row.personas, []),
     params: parseJson<FarmRunParams>(row.params, { clipsPerPersona: 1 }),
+    referenceAssetId: row.reference_asset_id == null ? null : String(row.reference_asset_id),
     status: (String(row.status) as FarmRunStatus) || "queued",
     note: String(row.note ?? ""),
     error: row.error == null ? null : String(row.error),
@@ -224,6 +247,7 @@ export async function createRun(input: NewFarmRun): Promise<FarmRun> {
     sourceAssetIds: input.sourceAssetIds,
     personas: input.personas,
     params: input.params,
+    referenceAssetId: input.referenceAssetId ?? null,
     status: "queued",
     note: "",
     error: null,
@@ -232,14 +256,15 @@ export async function createRun(input: NewFarmRun): Promise<FarmRun> {
   };
   await db.execute({
     sql: `INSERT INTO farm_runs
-      (id, source_project_id, source_asset_ids, personas, params, status, note, error, owner_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?)`,
+      (id, source_project_id, source_asset_ids, personas, params, reference_asset_id, status, note, error, owner_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?)`,
     args: [
       run.id,
       run.sourceProjectId,
       JSON.stringify(run.sourceAssetIds),
       JSON.stringify(run.personas),
       JSON.stringify(run.params),
+      run.referenceAssetId,
       run.status,
       currentUserId(),
       now,

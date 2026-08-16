@@ -2,7 +2,7 @@
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { UploadCloud, Sparkles, Minus, Plus, Loader2 } from "lucide-react";
+import { UploadCloud, Sparkles, Minus, Plus, Loader2, Film, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { engine, type EngineAsset, type Persona } from "@/lib/engine-client";
 import { Button } from "@/components/ui/button";
@@ -18,9 +18,12 @@ export function FarmSetup({
 }) {
   const [inboxId, setInboxId] = React.useState<string | null>(null);
   const [dragOver, setDragOver] = React.useState(false);
+  const [dragOverRef, setDragOverRef] = React.useState(false);
   const [selectedPersonas, setSelectedPersonas] = React.useState<string[]>([]);
   const [clipsPerPersona, setClipsPerPersona] = React.useState(1);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const referenceInputRef = React.useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
 
   const personasQuery = useQuery({
     queryKey: ["personas"],
@@ -54,6 +57,42 @@ export function FarmSetup({
     onError: () => toast.error("Upload failed"),
   });
 
+  // The reference video is inspiration, not footage: it uploads into the SAME
+  // inbox (so the orchestrator can find it alongside the footage) but is
+  // marked via the existing `isReference` flag (engine.setAssetReference) —
+  // the run itself never lists it in assetIds, and the engine excludes it from
+  // mining even if it somehow were included (farm/mining.ts).
+  const uploadReference = useMutation({
+    mutationFn: async (file: File) => {
+      let id = inboxId;
+      if (!id) {
+        const res = await engine.createFarmInbox();
+        id = res.project.id;
+        setInboxId(id);
+      }
+      const [created] = await engine.uploadAssets(id, [file]);
+      if (!created) throw new Error("Upload returned no asset");
+      await engine.setAssetReference(id, created.id, true);
+      return id;
+    },
+    onSuccess: (id) => {
+      toast.success("Reference video added — matching its caption style");
+      void queryClient.invalidateQueries({ queryKey: ["farm-inbox-assets", id] });
+    },
+    onError: () => toast.error("Reference upload failed"),
+  });
+
+  const removeReference = useMutation({
+    mutationFn: async (asset: EngineAsset) => {
+      if (!inboxId) return;
+      await engine.setAssetReference(inboxId, asset.id, false);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["farm-inbox-assets", inboxId] });
+    },
+    onError: () => toast.error("Couldn't remove reference"),
+  });
+
   const runFarm = useMutation({
     mutationFn: () =>
       engine.startFarmRun({
@@ -76,7 +115,11 @@ export function FarmSetup({
     createInboxAndUpload.mutate(files);
   };
 
-  const assets = assetsQuery.data ?? [];
+  const allAssets = assetsQuery.data ?? [];
+  // The reference video is excluded from the footage list/count — it's style
+  // inspiration, never something the run mines or places on a timeline.
+  const assets = allAssets.filter((a) => !a.isReference);
+  const referenceAsset = allAssets.find((a) => a.isReference);
   const readyCount = assets.filter((a) => a.status === "ready").length;
   const togglePersona = (id: string) =>
     setSelectedPersonas((prev) =>
@@ -137,6 +180,80 @@ export function FarmSetup({
             {assets.map((a) => (
               <AssetChip key={a.id} asset={a} />
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* Reference video (optional) */}
+      <div>
+        <div className="mb-2 text-[11px] uppercase tracking-[0.06em] text-ink-2">
+          Reference video (optional)
+        </div>
+        {referenceAsset ? (
+          <div
+            className="flex items-center gap-2 rounded-control border border-line-1 bg-bg-0 px-3 py-2"
+            title={referenceAsset.filename}
+          >
+            <Film className="h-4 w-4 shrink-0 text-ai" />
+            <span className="min-w-0 flex-1 truncate text-sm text-ink-1">
+              {referenceAsset.filename}
+            </span>
+            <span className="shrink-0 text-[11px] text-ink-2">
+              clips will match its caption style
+            </span>
+            <button
+              type="button"
+              onClick={() => removeReference.mutate(referenceAsset)}
+              disabled={removeReference.isPending}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-bg-2 hover:text-ink-0"
+              aria-label="Remove reference video"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => referenceInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") referenceInputRef.current?.click();
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOverRef(true);
+            }}
+            onDragLeave={() => setDragOverRef(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOverRef(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) uploadReference.mutate(file);
+            }}
+            className={cn(
+              "flex cursor-pointer items-center justify-center gap-2 rounded-card border border-dashed border-hairline bg-bg-0 px-6 py-4 text-center transition-colors duration-[120ms] ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+              dragOverRef && "border-accent bg-accent/5",
+            )}
+          >
+            {uploadReference.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin text-ink-2" />
+            ) : (
+              <Film className="h-4 w-4 text-ink-2" />
+            )}
+            <p className="text-xs text-ink-2">
+              Drop a reference video to match its pacing, caption look, and structure
+            </p>
+            <input
+              ref={referenceInputRef}
+              type="file"
+              accept="video/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) uploadReference.mutate(file);
+                e.target.value = "";
+              }}
+            />
           </div>
         )}
       </div>

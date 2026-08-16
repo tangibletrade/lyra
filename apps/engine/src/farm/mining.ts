@@ -322,9 +322,13 @@ export async function buildCandidates(
   const project: Project = row.project;
   const assets = await listAssets(projectId);
   const allow = assetIds && assetIds.length ? new Set(assetIds) : null;
+  // The reference video (if any) is style inspiration, never mineable footage —
+  // excluded here (not just via the caller's assetIds allow-list) so a stale or
+  // over-broad allow-list can never smuggle it back in as a candidate.
+  const referenceIds = new Set(assets.filter((a) => a.isReference).map((a) => a.id));
 
   const utts = timelineUtterances(project, assets).filter(
-    (u) => !allow || allow.has(u.assetId),
+    (u) => !referenceIds.has(u.assetId) && (!allow || allow.has(u.assetId)),
   );
 
   const rawWindows: Array<{
@@ -347,6 +351,7 @@ export async function buildCandidates(
       if (spokenItemIds.has(item.id)) continue;
       const assetId = (item as { assetId?: string }).assetId;
       if (!assetId) continue;
+      if (referenceIds.has(assetId)) continue;
       if (allow && !allow.has(assetId)) continue;
       const asset = assets.find((a) => a.id === assetId);
       if (!asset) continue;

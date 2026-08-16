@@ -1,7 +1,6 @@
 import {
   Project,
   emptyProject,
-  resolveCaptionStyle,
   getStylePreset,
   findItem,
   type Project as ProjectT,
@@ -30,7 +29,8 @@ import { prepareAddSfx } from "../meme/sfx.js";
 import type { Persona } from "../personas/store.js";
 import type { BrandKit } from "@lyra/timeline";
 import { getBrandKit } from "../brand/store.js";
-import { brandProjectStyle, brandCaptionStyle } from "../brand/apply.js";
+import { brandProjectStyle } from "../brand/apply.js";
+import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import type { ScoredMoment, MomentScore } from "./mining.js";
 
 /**
@@ -41,7 +41,9 @@ import type { ScoredMoment, MomentScore } from "./mining.js";
  *   createProject (persona canvas/style/mode)
  *     → addMedia (trimmed segment)
  *     → autoReframe if the persona's aspect is vertical/square (wave 13R)
- *     → persona captions from the segment transcript (wave 14D styles)
+ *     → captions from the segment transcript via buildCaptionOps (ai/caption-ops.ts),
+ *         which resolves style as reference video palette → M1 brand kit →
+ *         persona caption template (wave 14D), in that order
  *     → hook title card in the first ~1.2s (impactCaption / boldStatement)
  *     → meme pass scaled by persona.memeIntensity
  *         (emphasisZooms + SFX at cues + freezeScratch at the punchline)
@@ -217,9 +219,11 @@ export async function assembleClip(args: {
     cur = (await getProject(id))!.project;
   }
 
-  /* 4. Persona captions from the placed segment transcript (wave 14D). M1: brand
-   * caption style (brand colors + heading font) wins when a kit is attached. */
-  await addPersonaCaptions(id, cur, sourceAssets, persona, brandKit);
+  /* 4. Captions from the placed segment transcript, styled through the SAME
+   * precedence chain the editor uses (ai/caption-ops.ts): reference video
+   * palette first (this is the whole point of a reference-aware farm), then
+   * M1 brand kit, then the persona's caption template. */
+  await addCaptionsForClip(id, cur, sourceAssets);
   cur = (await getProject(id))!.project;
 
   /* 5. Hook title card in the first ~1.2s (impactCaption / boldStatement). */
@@ -317,57 +321,37 @@ async function sourceTrim(
 }
 
 /**
- * Build persona-styled caption items from the placed clip's transcript. Mirrors
- * the addCaptions tool (chunk <=5 words) but resolves the style from the
- * persona's captionTemplate directly (deterministic, no chat).
+ * Build caption items from the placed clip's transcript via the SAME
+ * `buildCaptionOps` the editor's Captions button and MCP tool use, instead of
+ * a hand-rolled chunker that could only ever resolve brand-or-persona. That
+ * shared path already implements the reference → brand → persona precedence
+ * (ai/caption-ops.ts), so a farm clip built from an inbox with a reference
+ * video now actually matches its caption look — the entire point of this
+ * pipeline being "reference-aware".
+ *
+ * `sourceAssets` (not the clip project's own, 1-asset list) is passed as the
+ * asset pool: it's the full source/inbox project's assets, which is where the
+ * `isReference` asset actually lives — the clip project only ever gets the
+ * placed segment's asset row copied into it (see step 1b above).
  */
-async function addPersonaCaptions(
+async function addCaptionsForClip(
   projectId: string,
   project: ProjectT,
   sourceAssets: AssetMeta[],
-  persona: Persona,
-  brandKit: BrandKit | null,
 ): Promise<void> {
-  const { timelineUtterances } = await import("../ai/transcript-map.js");
-  // The clip's own asset ids match the source ids (same assets, new project rows
-  // aren't created — we placed the source asset id directly). Fall back to the
-  // source assets for transcript lookup.
-  let assets = await listAssets(projectId);
-  if (assets.length === 0) assets = sourceAssets;
-  const utts = timelineUtterances(project, assets.length ? assets : sourceAssets);
-  if (utts.length === 0) return;
-
-  // M1: brand caption style (brand colors + heading font) wins over the persona
-  // template when a kit is attached.
-  const style = brandKit
-    ? brandCaptionStyle(brandKit)
-    : resolveCaptionStyle(persona.captionTemplate || undefined);
-  const chunkSize = 5;
-  const ops: OpSpec[] = [];
-  for (const u of utts) {
-    const words = u.words.map((w) => ({
-      text: w.text.trim(),
-      start: w.start,
-      end: w.end,
-    }));
-    for (let i = 0; i < words.length; i += chunkSize) {
-      const chunk = words.slice(i, i + chunkSize);
-      if (!chunk.length) continue;
-      const start = Math.min(...chunk.map((w) => w.start));
-      const end = Math.max(...chunk.map((w) => w.end));
-      if (!(end > start)) continue;
-      const item: Record<string, unknown> = {
-        type: "caption",
-        start,
-        end,
-        words: chunk,
-      };
-      if (style) item.style = style;
-      if (u.speaker) item.speaker = u.speaker;
-      ops.push({ op: "addItem", args: { item } });
-    }
+  try {
+    const result = await buildCaptionOps({
+      projectId,
+      project,
+      assets: sourceAssets,
+    });
+    await applyOps(projectId, result.ops as OpSpec[], SRC);
+  } catch (err) {
+    // No transcript / nothing to caption is an ordinary outcome for a
+    // no-speech visual segment — not a pipeline failure.
+    if (err instanceof CaptionBuildError) return;
+    throw err;
   }
-  if (ops.length) await applyOps(projectId, ops, SRC);
 }
 
 /**

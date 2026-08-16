@@ -1,4 +1,4 @@
-import { getProject, listAssets } from "../db/repo.js";
+import { getProject, listAssets, type AssetMeta } from "../db/repo.js";
 import { currentUserId, runWithUser } from "../auth/context.js";
 import { applyOps, type OpSpec } from "../services/apply-ops.js";
 import { broadcastAll } from "../ws.js";
@@ -39,6 +39,17 @@ function emit(p: Omit<FarmProgress, "type">): void {
   broadcastAll({ type: "farm:progress", ...p });
 }
 
+/**
+ * Resolve the source project's `isReference` asset, if any. The farm inbox can
+ * hold at most one meaningful reference (the UI only marks one); the first hit
+ * wins if more than one was somehow flagged. Returns null rather than throwing
+ * — a farm run with no reference is the ordinary case and must still work.
+ */
+async function resolveReferenceAsset(sourceProjectId: string): Promise<AssetMeta | null> {
+  const assets = await listAssets(sourceProjectId);
+  return assets.find((a) => a.isReference) ?? null;
+}
+
 /** Start a run (persist + kick off the async pipeline). Returns the run row. */
 export async function startRun(input: {
   sourceProjectId: string;
@@ -47,11 +58,18 @@ export async function startRun(input: {
   clipsPerPersona: number;
   variation?: number;
 }): Promise<FarmRun> {
+  const reference = await resolveReferenceAsset(input.sourceProjectId);
+  // The reference is inspiration, never footage — strip it out even if the
+  // caller (or an older client) included it in the asset list.
+  const sourceAssetIds = reference
+    ? input.sourceAssetIds.filter((id) => id !== reference.id)
+    : input.sourceAssetIds;
   const run = await createRun({
     sourceProjectId: input.sourceProjectId,
-    sourceAssetIds: input.sourceAssetIds,
+    sourceAssetIds,
     personas: input.personas,
     params: { clipsPerPersona: input.clipsPerPersona, variation: input.variation },
+    referenceAssetId: reference?.id ?? null,
   });
   // H2: capture the enqueuing user so the background pipeline (which runs
   // OUTSIDE the request's ALS scope) resolves the OWNER's Anthropic key when
@@ -200,6 +218,7 @@ async function ensureFootagePlaced(
   const toPlace = assets.filter(
     (a) =>
       (a.kind === "video" || a.kind === "audio") &&
+      !a.isReference && // inspiration only — never laid onto the timeline as footage
       !placed.has(a.id) &&
       (!allow || allow.has(a.id)),
   );
