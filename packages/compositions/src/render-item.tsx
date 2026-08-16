@@ -2,6 +2,7 @@ import React from "react";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import {
   interpolateKeyframes,
+  interpolateMaskPoints,
   type Effect,
   type Item,
   type Mask,
@@ -103,10 +104,15 @@ function maskStyle(mask: Mask, localTime: number): React.CSSProperties {
     interpolateKeyframes(mask.keyframes, "mask.feather", localTime) ??
     mask.feather;
 
+  // Resolve the contour at this instant: an animated pointTrack wins when
+  // present, otherwise fall back to the static mask.points (identical to
+  // today's behavior when no track exists).
+  const pts = interpolateMaskPoints(mask.pointTrack, localTime) ?? mask.points;
+
   // Points are treated as fractions (0..1) of the item box when present.
   const style: React.CSSProperties = {};
   if (mask.shape === "rect") {
-    const [p0, p1] = boundsFromPoints(mask.points);
+    const [p0, p1] = boundsFromPoints(pts);
     const inset = `inset(${p0.y * 100}% ${(1 - p1.x) * 100}% ${
       (1 - p1.y) * 100
     }% ${p0.x * 100}%)`;
@@ -117,7 +123,7 @@ function maskStyle(mask: Mask, localTime: number): React.CSSProperties {
       style.clipPath = inset;
     }
   } else if (mask.shape === "ellipse") {
-    const [p0, p1] = boundsFromPoints(mask.points);
+    const [p0, p1] = boundsFromPoints(pts);
     const cx = ((p0.x + p1.x) / 2) * 100;
     const cy = ((p0.y + p1.y) / 2) * 100;
     const rx = ((p1.x - p0.x) / 2) * 100;
@@ -127,8 +133,8 @@ function maskStyle(mask: Mask, localTime: number): React.CSSProperties {
       : `radial-gradient(ellipse ${rx}% ${ry}% at ${cx}% ${cy}%, black 0%, black 99%, transparent 100%)`;
     (style as Record<string, unknown>).WebkitMaskImage = grad;
     (style as Record<string, unknown>).maskImage = grad;
-  } else if (mask.shape === "path" && mask.points && mask.points.length >= 3) {
-    const poly = mask.points
+  } else if (mask.shape === "path" && pts && pts.length >= 3) {
+    const poly = pts
       .map((pt) => `${pt.x * 100}% ${pt.y * 100}%`)
       .join(", ");
     style.clipPath = `polygon(${poly})`;
