@@ -1,6 +1,6 @@
 import React from "react";
 import { useCurrentFrame, useVideoConfig } from "remotion";
-import type { CaptionItem } from "@lyra/timeline";
+import { detectCaptionEmphasis, type CaptionItem } from "@lyra/timeline";
 import { useProjectStyle } from "../lyra-context.js";
 import { resolveCaptionStyle } from "../style-apply.js";
 
@@ -40,15 +40,39 @@ function rand01(seed: number, index: number, channel: number): number {
 function jitter(seed: number, index: number, channel: number, spread: number): number {
   return (rand01(seed, index, channel) * 2 - 1) * spread;
 }
+/** Entrance-animation window for slide-* modes, in seconds (see slideProgress below). */
+const SLIDE_MAX_DURATION = 0.25;
+
+/**
+ * Progress (0..1, eased) of a word's slide-in entrance at `nowAbs`. Capped to
+ * 40% of the word's own span so a short word still fully settles well before
+ * its midpoint, and to `SLIDE_MAX_DURATION` so a long word doesn't take
+ * forever to arrive. Like `rand01` above, this is a pure function of
+ * (nowAbs, word.start, word.end) — no live timers, so it renders identically
+ * in preview and export.
+ */
+function slideProgress(nowAbs: number, wordStart: number, wordEnd: number): number {
+  const wordDur = Math.max(0.001, wordEnd - wordStart);
+  const dur = Math.min(SLIDE_MAX_DURATION, wordDur * 0.4);
+  const t = Math.max(0, Math.min(1, (nowAbs - wordStart) / dur));
+  return 1 - Math.pow(1 - t, 3); // ease-out cubic
+}
+
 export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
   const frame = useCurrentFrame();
-  const { fps, height: frameHeight } = useVideoConfig();
+  const { fps, width: frameWidth, height: frameHeight } = useVideoConfig();
   const s = item.style;
   const projectStyle = useProjectStyle();
   // Style fallback: use project fonts/colors when caption fields are defaults.
   const resolved = resolveCaptionStyle(s, projectStyle);
   // frame counts from item.start; convert to absolute timeline seconds.
   const nowAbs = item.start + frame / fps;
+
+  // "default" is the pre-existing look and MUST stay byte-identical for
+  // projects that never set this; "highlight" is Vyra's name for that same
+  // karaoke-active-word look, so it shares the exact same code path. Only the
+  // three animated modes below branch differently.
+  const renderMode = s.renderMode ?? "default";
 
   const words = item.words;
   const activeIdx = words.findIndex((w) => nowAbs >= w.start && nowAbs < w.end);
@@ -63,8 +87,25 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
     }
   }
 
+  // Emphasis is a pure function of word text (packages/timeline/caption-emphasis.ts,
+  // shared with apps/engine). Gated to the new entrance modes so `default` and
+  // `highlight` stay pixel-identical to the pre-emphasis renderer.
+  const emphasisModes = renderMode === "word-by-word" || renderMode === "slide-up" || renderMode === "slide-left";
+  const emphasis = emphasisModes ? detectCaptionEmphasis(words) : undefined;
+
   let visible = words.map((w, i) => ({ w, i }));
-  if (s.maxWords > 0 && words.length > s.maxWords) {
+  if (renderMode === "word-by-word") {
+    // Word-by-word REPLACES maxWords windowing rather than composing with it:
+    // maxWords windows a multi-word line around the active word, but
+    // word-by-word only ever wants that one word. Composing the two — window
+    // to maxWords, then to 1 — is redundant when it works and produces an
+    // empty frame whenever effectiveActive falls outside a maxWords window
+    // that was centered before this override existed.
+    visible =
+      effectiveActive >= 0
+        ? [{ w: words[effectiveActive]!, i: effectiveActive }]
+        : [];
+  } else if (s.maxWords > 0 && words.length > s.maxWords) {
     const center = Math.max(0, effectiveActive);
     const half = Math.floor(s.maxWords / 2);
     let start = Math.max(0, center - half);
@@ -115,8 +156,15 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
         }}
       >
         {visible.map(({ w, i }) => {
-          const active = i === activeIdx;
+          // word-by-word only ever shows the spoken (or most-recently-spoken)
+          // word, so it should read as "active" even in the inter-word gaps
+          // where `activeIdx` is -1 — otherwise every gap would render it in
+          // the unhighlighted colour despite it being the only word visible.
+          const active =
+            i === activeIdx ||
+            (renderMode === "word-by-word" && i === effectiveActive);
           const text = s.uppercase ? w.text.toUpperCase() : w.text;
+          const isEmphasized = emphasis?.[i] ?? false;
 
           // Per-word variation, all hashed off the word's index so it is
           // stable across frames and identical in preview and export.
@@ -147,23 +195,52 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
             ? resolved.activeFill
             : (paletteColor ?? resolved.fill);
 
+          // Slide entrance: only the word that just became active animates —
+          // everything else in the window is already settled. Gated to
+          // slide-up/slide-left so default/highlight/word-by-word are
+          // untouched (word-by-word swaps hard, on purpose — a fade there
+          // would blur the "one word at a time" read).
+          const sliding =
+            (renderMode === "slide-up" || renderMode === "slide-left") &&
+            i === effectiveActive;
+          const slideT = sliding ? slideProgress(nowAbs, w.start, w.end) : 1;
+          const slideOffset = sliding
+            ? (1 - slideT) *
+              (renderMode === "slide-up" ? frameHeight * 0.06 : frameWidth * 0.1)
+            : 0;
+          const slideTransform = sliding
+            ? renderMode === "slide-up"
+              ? `translateY(${slideOffset}px)`
+              : `translateX(${slideOffset}px)`
+            : undefined;
+
+          const baseTransform =
+            rotate || driftY
+              ? `translateY(${driftY}px) rotate(${rotate}deg)`
+              : undefined;
+          const transform =
+            [slideTransform, baseTransform].filter(Boolean).join(" ") ||
+            undefined;
+
           return (
             <span
               key={i}
               style={{
                 color,
                 fontFamily: wordFont ?? undefined,
-                fontSize: v ? `${sizeMul}em` : undefined,
-                fontWeight: active ? 800 : 600,
+                fontSize: v
+                  ? `${sizeMul}em`
+                  : isEmphasized
+                    ? "1.18em"
+                    : undefined,
+                fontWeight: isEmphasized ? 900 : active ? 800 : 600,
                 WebkitTextStrokeWidth: s.stroke?.width,
                 WebkitTextStrokeColor: s.stroke?.color,
                 paintOrder:
                   "stroke fill" as unknown as React.CSSProperties["paintOrder"],
-                transform:
-                  rotate || driftY
-                    ? `translateY(${driftY}px) rotate(${rotate}deg)`
-                    : undefined,
-                display: v ? "inline-block" : undefined,
+                transform,
+                opacity: sliding ? slideT : undefined,
+                display: v || sliding ? "inline-block" : undefined,
                 transition: "color 80ms linear",
               }}
             >

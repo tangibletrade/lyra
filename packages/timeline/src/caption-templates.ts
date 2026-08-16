@@ -119,6 +119,57 @@ export const CAPTION_TEMPLATES: CaptionTemplate[] = [
     }),
   },
   {
+    name: "word-by-word",
+    label: "Word by Word",
+    description:
+      "One word on screen at a time, swapping the instant the next word is spoken — Vyra's word-by-word reveal.",
+    style: style({
+      fontFamily: "Inter",
+      fontSize: 72,
+      fill: "#ffffff",
+      activeFill: "#ffe600",
+      stroke: { color: "#000000", width: 4 },
+      align: "center",
+      maxWords: 0,
+      uppercase: false,
+      renderMode: "word-by-word",
+    }),
+  },
+  {
+    name: "slide-up-line",
+    label: "Slide Up",
+    description:
+      "Each new word slides up into place and fades in, then settles — a softer entrance than a hard swap.",
+    style: style({
+      fontFamily: "Inter",
+      fontSize: 52,
+      fill: "#ffffff",
+      activeFill: "#ffe600",
+      stroke: { color: "#000000", width: 2 },
+      align: "center",
+      maxWords: 4,
+      uppercase: false,
+      renderMode: "slide-up",
+    }),
+  },
+  {
+    name: "slide-left-line",
+    label: "Slide Left",
+    description:
+      "Each new word slides in from the right and fades up, then settles — a horizontal entrance for a line of captions.",
+    style: style({
+      fontFamily: "Inter",
+      fontSize: 52,
+      fill: "#ffffff",
+      activeFill: "#ffe600",
+      stroke: { color: "#000000", width: 2 },
+      align: "center",
+      maxWords: 4,
+      uppercase: false,
+      renderMode: "slide-left",
+    }),
+  },
+  {
     name: "subtle-lower",
     label: "Subtle Lower",
     description:

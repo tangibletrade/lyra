@@ -1,4 +1,8 @@
-import { resolveCaptionStyle, type Project } from "@lyra/timeline";
+import {
+  resolveCaptionStyle,
+  detectCaptionEmphasis,
+  type Project,
+} from "@lyra/timeline";
 import { timelineUtterances } from "./transcript-map.js";
 import { brandKitForProject, brandCaptionStyle } from "../brand/apply.js";
 import { referenceCaptionStyle } from "./reference.js";
@@ -85,6 +89,13 @@ export interface CaptionOpsResult {
   skippedNoTranscript: Array<{ assetId: string; filename: string }>;
   /** Words dropped because that stretch already had a caption (`onlyGaps`). */
   skippedAlreadyCaptioned: number;
+  /**
+   * Count of words across the produced captions that `detectCaptionEmphasis`
+   * (packages/timeline, pure text-based scoring — no model, no network) marked
+   * as a key phrase/hook. Surfaced so the UI can report "N key moments found"
+   * without the caller re-deriving it from every item's words.
+   */
+  emphasisHighlights: number;
 }
 
 /** Thrown with a stable `code` so both entry points can map it to their own error shape. */
@@ -258,6 +269,7 @@ export async function buildCaptionOps(
   // Chunk each utterance into <=chunkSize-word captions, styling by speaker.
   const ops: Array<{ op: string; args: Record<string, unknown> }> = [];
   let count = 0;
+  let emphasisHighlights = 0;
   const speakersSeen = new Set<string>();
   for (const group of groups) {
     const words = group.words;
@@ -280,6 +292,7 @@ export async function buildCaptionOps(
       if (group.speaker) item.speaker = group.speaker;
       ops.push({ op: "addItem", args: { item, trackId } });
       count++;
+      emphasisHighlights += detectCaptionEmphasis(chunk).filter(Boolean).length;
     }
   }
   if (ops.length === 0) {
@@ -312,5 +325,6 @@ export async function buildCaptionOps(
     styleSource,
     skippedNoTranscript,
     skippedAlreadyCaptioned,
+    emphasisHighlights,
   };
 }

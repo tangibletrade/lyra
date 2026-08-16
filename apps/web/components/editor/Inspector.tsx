@@ -1,7 +1,21 @@
 "use client";
 import * as React from "react";
 import type { CaptionStyle, Item, Mask, Project } from "@lyra/timeline";
-import { EFFECT_REGISTRY, listEffects, CAPTION_TEMPLATES } from "@lyra/timeline";
+import {
+  EFFECT_REGISTRY,
+  listEffects,
+  CAPTION_TEMPLATES,
+  CaptionRenderMode,
+} from "@lyra/timeline";
+
+/** Human labels for the renderMode dropdown; falls back to the raw value. */
+const CAPTION_RENDER_MODE_LABELS: Record<string, string> = {
+  default: "Default",
+  highlight: "Highlight",
+  "word-by-word": "Word by word",
+  "slide-up": "Slide up",
+  "slide-left": "Slide left",
+};
 
 /** Faces loaded for video text (see packages/compositions/src/fonts.ts). */
 const CAPTION_FONTS = ["Anton", "Baloo 2", "Nunito", "Inter"];
@@ -411,6 +425,29 @@ export function Inspector({ width = 288 }: { width?: number | string }) {
                   {item.style.fontFamily}
                 </option>
               )}
+            </select>
+          </label>
+
+          {/* Vyra-style render modes: word-by-word reveal and slide-in
+              entrances, alongside the existing default/highlight karaoke
+              look. Lives here (not the EFFECT panel) because it's a caption
+              style field, not a numeric effect param. */}
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] text-ink-2">Animation</span>
+            <select
+              value={item.style.renderMode ?? "default"}
+              onChange={(e) =>
+                updateProp({
+                  style: { ...item.style, renderMode: e.target.value as CaptionStyle["renderMode"] },
+                })
+              }
+              className="h-8 w-full rounded-control border border-line-1 bg-bg-2 px-2 text-xs text-ink-0 outline-none"
+            >
+              {CaptionRenderMode.options.map((m) => (
+                <option key={m} value={m}>
+                  {CAPTION_RENDER_MODE_LABELS[m] ?? m}
+                </option>
+              ))}
             </select>
           </label>
 
