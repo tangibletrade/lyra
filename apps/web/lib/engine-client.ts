@@ -976,6 +976,32 @@ export const engine = {
     }),
 
   /**
+   * Plan a retime of the timeline toward the reference video's cutting rhythm
+   * (median shot length). Returns ops (not applied) — post them via
+   * `postOpsBatch`/`runOps` so the whole retime lands as a single undo, same
+   * contract as `planCaptions`/`planBrandApply`. Throws EngineError with code
+   * NO_REFERENCE (no analyzed reference set), NO_REFERENCE_RHYTHM (reference
+   * has no scene-cut data), or NOTHING_TO_TIGHTEN (every clip already at/under
+   * the target) — surface each as its own toast rather than a generic failure.
+   */
+  planPacing: (
+    id: string,
+    opts?: { assetId?: string; tolerance?: number; minClipSeconds?: number },
+  ) =>
+    req<{
+      ops: Array<{ op: string; args: Record<string, unknown> }>;
+      reference: { shotCount: number; medianShotLength: number; p25: number; p75: number; cutsPerMinute: number };
+      current: { clipCount: number; medianClipLength: number; pace: string };
+      targetShotLength: number;
+      changes: Array<{ itemId: string; filename: string; before: number; after: number }>;
+      secondsRemoved: number;
+      referenceFilename: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/pacing/plan`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  /**
    * Retry media processing for an asset stuck in `status: "error"`. Re-probes
    * and rebuilds derivatives, then re-runs analysis — the only recovery short
    * of re-uploading the file.

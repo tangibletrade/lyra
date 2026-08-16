@@ -193,7 +193,7 @@ adds \`{ inset, offset, platform }\`.
   \`deleteItems\`, \`removeRanges\`, \`editMotionGraphic\`, \`writeKeyframes\`,
   \`writeEffects\`, \`createMask\`, \`editMaskProperties\`, \`removeMask\`,
   \`setTimeRemap\`, \`setVolume\`, \`consolidateTracks\`, \`resizeCanvas\`,
-  \`setReferenceVideo\`.
+  \`setReferenceVideo\`, \`matchReferencePacing\`.
 - **Export**: \`exportProject\`, \`getExportStatus\`.
 
 ---
@@ -286,5 +286,11 @@ under \`data/models/\`, no API keys. Analysis runs in the background; poll
 - **Search**: \`searchProjectAssets({query})\` is semantic — CLIP visual + MiniLM
   spoken-word, ranked, with a timestamp; substring fallback until analysis runs.
 - **Reference**: \`setReferenceVideo({assetId})\` marks a style reference (not
-  timeline footage); \`viewReferenceVideo\` returns a pacing/tags/gist report.
+  timeline footage); \`viewReferenceVideo\` returns a report of its measured
+  shot rhythm, motion, tags, transcript gist, caption geometry, and palette.
+  \`matchReferencePacing\` is the cut half of reference-driven editing: it
+  retimes placed clips toward the reference's median shot length (trimming
+  overlong clips and rippling the gap closed) as a single-undo op batch —
+  same NO_REFERENCE / NO_REFERENCE_RHYTHM / NOTHING_TO_TIGHTEN errors as the
+  editor's Reference tab.
 `;

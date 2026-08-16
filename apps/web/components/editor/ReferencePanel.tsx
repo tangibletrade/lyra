@@ -1,8 +1,8 @@
 "use client";
 import * as React from "react";
-import { Upload, Loader2, Film, Trash2, Sparkles, RefreshCw } from "lucide-react";
+import { Upload, Loader2, Film, Trash2, Sparkles, RefreshCw, Scissors } from "lucide-react";
 import { toast } from "sonner";
-import { engine, type EngineAsset } from "@/lib/engine-client";
+import { engine, EngineError, type EngineAsset } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
 import { useEditorStore } from "@/state/editor-store";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ export function ReferencePanel() {
   const assets = useEditorStore((s) => s.assets);
   const setAssets = useEditorStore((s) => s.setAssets);
   const applyAssetUpdate = useEditorStore((s) => s.applyAssetUpdate);
+  const runOps = useEditorStore((s) => s.runOps);
 
   const [uploading, setUploading] = React.useState(false);
   const [dragOver, setDragOver] = React.useState(false);
@@ -123,6 +124,7 @@ export function ReferencePanel() {
               key={a.id}
               asset={a}
               projectId={projectId}
+              runOps={runOps}
               onUnmark={() => toggleReference(a, false)}
             />
           ))}
@@ -158,16 +160,19 @@ export function ReferencePanel() {
 function ReferenceCard({
   asset,
   projectId,
+  runOps,
   onUnmark,
 }: {
   asset: EngineAsset;
   projectId: string | null;
+  runOps: (ops: Array<{ op: string; args: Record<string, unknown> }>) => Promise<void>;
   onUnmark: () => void;
 }) {
   const thumb = absoluteUrl(asset.thumbUrl);
   const [report, setReport] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [open, setOpen] = React.useState(false);
+  const [matchingPacing, setMatchingPacing] = React.useState(false);
 
   const loadReport = async () => {
     if (!projectId || report != null) {
@@ -201,6 +206,41 @@ function ReferenceCard({
       toast.message(`Re-analyzing ${asset.filename}…`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not start analysis");
+    }
+  };
+
+  // The cut half of reference-driven editing: retime the timeline's placed
+  // clips toward this reference's measured median shot length. Ops go through
+  // runOps so the whole retime lands as one undo, same as Captions/Brand.
+  const matchPacing = async () => {
+    if (!projectId) return;
+    setMatchingPacing(true);
+    try {
+      const { ops, changes, secondsRemoved, targetShotLength } =
+        await engine.planPacing(projectId, { assetId: asset.id });
+      await runOps(ops);
+      toast.success(
+        `Retimed ${changes.length} clip${changes.length === 1 ? "" : "s"} toward ` +
+          `${targetShotLength}s shots — ${secondsRemoved}s removed.`,
+      );
+    } catch (e) {
+      // Each planPacing failure mode gets its own readable message rather than
+      // a generic "could not match pacing" — the fix differs per code.
+      if (e instanceof EngineError) {
+        if (e.code === "NO_REFERENCE") {
+          toast.error("No analyzed reference video — mark one and run analysis first.");
+        } else if (e.code === "NO_REFERENCE_RHYTHM") {
+          toast.error("This reference has no scene-cut data yet — run analysis on it first.");
+        } else if (e.code === "NOTHING_TO_TIGHTEN") {
+          toast.error("Every placed clip is already at or under the reference's pace.");
+        } else {
+          toast.error(e.message || "Could not match reference pacing");
+        }
+      } else {
+        toast.error("Could not match reference pacing");
+      }
+    } finally {
+      setMatchingPacing(false);
     }
   };
 
@@ -261,6 +301,19 @@ function ReferenceCard({
             </div>
           )}
         </div>
+        <button
+          onClick={() => void matchPacing()}
+          disabled={matchingPacing}
+          className="flex shrink-0 items-center gap-1 rounded-control border border-line-0 px-1.5 py-1 text-[11px] text-ink-1 hover:border-line-1 disabled:opacity-50"
+          title="Retime placed clips toward this reference's cutting rhythm"
+        >
+          {matchingPacing ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Scissors className="h-3 w-3" />
+          )}
+          Match pacing
+        </button>
         <button
           onClick={onUnmark}
           className="rounded-control p-1 text-ink-2 hover:bg-danger/20 hover:text-danger"

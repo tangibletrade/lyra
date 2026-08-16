@@ -54,6 +54,7 @@ import {
 } from "../services/templates.js";
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
+import { planPacing, PacingError } from "../ai/pacing-ops.js";
 import { enqueueRemoveBackground } from "../ai/remove-bg.js";
 import {
   jsonContent,
@@ -2404,7 +2405,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
     "viewReferenceVideo",
     {
       description:
-        "Return a style report for the project's reference video (set via setReferenceVideo): shot rhythm (avg shot length + pace from scene cuts), a tag summary, and a transcript gist. Use it for STYLE guidance only — the reference is not timeline footage. Optionally pass assetId to report on a specific asset instead.",
+        "Return a style report for the project's reference video (set via setReferenceVideo): shot rhythm (median/p25/p75 shot length, cuts/min, pace), motion, tag summary, transcript gist, caption geometry (zone/alignment/size measured from the reference's own burned-in captions), and colour palette. The caption geometry and palette are not just advisory — they are the values addCaptions/matchReferencePacing actually apply. Use it for STYLE guidance — the reference is not timeline footage. Optionally pass assetId to report on a specific asset instead.",
       inputSchema: {
         ...projectIdParam,
         assetId: z.string().optional(),
@@ -2429,6 +2430,60 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
         return {
           content: [{ type: "text" as const, text: report.report }],
         };
+      }),
+  );
+
+  server.registerTool(
+    "matchReferencePacing",
+    {
+      description:
+        "Retime the timeline toward the reference video's cutting rhythm (median shot length, measured from its scene cuts). Every placed clip that runs much longer than that target gets trimmed toward it and the gap rippled closed; clips already at or under the target are left alone. Applies as ops through the normal mutation path, so the whole retime is a single undo. Requires an analysed reference (setReferenceVideo + scene detection) and at least one placed clip longer than the target — errors NO_REFERENCE, NO_REFERENCE_RHYTHM, NOTHING_TO_TIGHTEN name the specific reason it couldn't run. Optional assetId picks a specific reference asset instead of the project's default one; tolerance and minClipSeconds tune how aggressively clips are trimmed.",
+      inputSchema: {
+        ...projectIdParam,
+        assetId: z
+          .string()
+          .optional()
+          .describe("Reference asset id to match, defaults to the project's reference video."),
+        tolerance: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Only trim clips longer than target × tolerance (default 1.35)."),
+        minClipSeconds: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Never cut a clip below this many seconds (default 0.6)."),
+      },
+    },
+    async ({ projectId, assetId, tolerance, minClipSeconds }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        const project = await loadProject(id);
+        const assets = await dbListAssets(id);
+        const reference = assetId
+          ? assets.find((a) => a.id === assetId)
+          : assets.find((a) => a.isReference && Array.isArray(a.sceneCuts));
+        if (!reference) {
+          throw new Error(
+            "NO_REFERENCE: No analyzed reference video on this project — call setReferenceVideo({assetId}) and run analysis first.",
+          );
+        }
+        let plan;
+        try {
+          plan = planPacing({ project, assets, reference, tolerance, minClipSeconds });
+        } catch (err) {
+          if (err instanceof PacingError) {
+            throw new Error(`${err.code}: ${err.message}`);
+          }
+          throw err;
+        }
+        return mutate(id, plan.ops, () => ({
+          summary:
+            `Retimed ${plan.changes.length} clip(s) toward ${reference.filename}'s ` +
+            `${plan.targetShotLength}s median shot length — ${plan.secondsRemoved}s removed.`,
+          affectedItemIds: plan.changes.map((ch) => ch.itemId),
+        }));
       }),
   );
 
