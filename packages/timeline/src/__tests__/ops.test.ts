@@ -14,9 +14,11 @@ import {
   moveMarker,
   OpError,
   Project as ProjectSchema,
+  removeMask,
   removeRanges,
   renameMarker,
   resizeCanvas,
+  setMask,
   setReferenceVideo,
   setBlendMode,
   setProjectPersona,
@@ -882,6 +884,120 @@ describe("setTransition", () => {
       kind: "crossfade",
       duration: 0.5,
     });
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* setMask / removeMask (SAM2-SPEC.md)                                        */
+/* -------------------------------------------------------------------------- */
+
+describe("setMask — path point bounds", () => {
+  function points(n: number): { x: number; y: number }[] {
+    return Array.from({ length: n }, (_, i) => ({
+      x: (i / n) % 1,
+      y: ((i * 2) / n) % 1,
+    }));
+  }
+
+  it("sets a rect mask (no point-count constraint)", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = setMask(p, {
+      itemId: "video_1_1",
+      mask: {
+        shape: "rect",
+        points: [{ x: 0.1, y: 0.1 }, { x: 0.9, y: 0.9 }],
+      },
+    });
+    const it = p.tracks[0]!.items[0]! as any;
+    expect(it.mask.shape).toBe("rect");
+    expect(it.mask.points).toHaveLength(2);
+  });
+
+  it("accepts a path mask with exactly the minimum 3 points", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = setMask(p, {
+      itemId: "video_1_1",
+      mask: { shape: "path", points: points(3) },
+    });
+    const it = p.tracks[0]!.items[0]! as any;
+    expect(it.mask.points).toHaveLength(3);
+  });
+
+  it("rejects a path mask with fewer than 3 points", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    expect(() =>
+      setMask(p, {
+        itemId: "video_1_1",
+        mask: { shape: "path", points: points(2) },
+      }),
+    ).toThrow(OpError);
+    expect(() =>
+      setMask(p, {
+        itemId: "video_1_1",
+        mask: { shape: "path", points: [] },
+      }),
+    ).toThrow(/at least 3 points/);
+  });
+
+  it("decimates a many-point path (e.g. a traced SAM2 contour) down to the cap, preserving shape and validity", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    const many = points(973); // an arbitrary "raw contour" size well above the cap
+    p = setMask(p, {
+      itemId: "video_1_1",
+      mask: { shape: "path", points: many },
+    });
+    const it = p.tracks[0]!.items[0]! as any;
+    expect(it.mask.shape).toBe("path");
+    expect(it.mask.points.length).toBeLessThanOrEqual(200);
+    expect(it.mask.points.length).toBeGreaterThanOrEqual(3);
+    // Decimation samples across the whole input, not just a prefix: the last
+    // kept point should be drawn from near the end of the source array, not
+    // from early in it.
+    const lastKept = it.mask.points[it.mask.points.length - 1];
+    const sourceIndex = many.findIndex(
+      (pt) => pt.x === lastKept.x && pt.y === lastKept.y,
+    );
+    expect(sourceIndex).toBeGreaterThan(many.length * 0.9);
+    // Round-trips through the full Project parse without error (finalize()
+    // inside setMask already asserts this, but confirm the doc is still
+    // valid end to end).
+    expect(() => ProjectSchema.parse(p)).not.toThrow();
+  });
+
+  it("a path mask with fewer than 3 points would otherwise render as nothing (render-item.tsx skips the clip-path branch below 3) — confirms the op-level guard is the only place this is caught", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    let threw = false;
+    try {
+      setMask(p, { itemId: "video_1_1", mask: { shape: "path", points: points(1) } });
+    } catch (err) {
+      threw = err instanceof OpError && err.code === "INVALID_ARGS";
+    }
+    expect(threw).toBe(true);
+  });
+});
+
+describe("removeMask", () => {
+  it("removes a previously-set mask", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    p = setMask(p, {
+      itemId: "video_1_1",
+      mask: { shape: "ellipse", points: [{ x: 0.2, y: 0.2 }, { x: 0.8, y: 0.8 }] },
+    });
+    p = removeMask(p, { itemId: "video_1_1" });
+    const it = p.tracks[0]!.items[0]! as any;
+    expect(it.mask).toBeUndefined();
+  });
+
+  it("errors when the item has no mask", () => {
+    let p = projectWithVideoTrack();
+    p = addVideo(p, { start: 0, end: 5 });
+    expect(() => removeMask(p, { itemId: "video_1_1" })).toThrow(OpError);
   });
 });
 

@@ -1030,11 +1030,58 @@ export interface SetMaskArgs {
   mask: unknown;
 }
 
+/**
+ * A "path" mask's points render as a CSS `polygon()` clip-path in
+ * render-item.tsx, which requires >=3 points to draw anything at all — with
+ * fewer, that renderer silently skips the mask branch rather than erroring,
+ * so a bad path mask would look like "the tool did nothing" with no signal
+ * why. Below the minimum is therefore rejected here instead.
+ */
+const MASK_PATH_MIN_POINTS = 3;
+
+/**
+ * Upper bound on points a path mask is allowed to carry. A traced contour
+ * (e.g. SAM2 + marching squares, see SAM2-SPEC.md) can come back with
+ * hundreds of points describing curvature a polygon clip-path does not need;
+ * left unchecked those bloat the project document and slow down every future
+ * parse/diff of it for no visible gain. Real simplification (Douglas-Peucker)
+ * belongs upstream of this op, in whatever produces the contour — this is a
+ * defensive cap, not a replacement for that.
+ */
+const MASK_PATH_MAX_POINTS = 200;
+
+/**
+ * Enforce the path-mask point-count bounds. Throws below the minimum
+ * (nothing sensible can be drawn); uniformly decimates above the maximum
+ * (keeps the overall contour shape rather than truncating to a prefix, which
+ * would bias the kept points toward one side of the shape).
+ */
+function normalizePathPoints(
+  points: { x: number; y: number }[],
+): { x: number; y: number }[] {
+  if (points.length < MASK_PATH_MIN_POINTS) {
+    throw new OpError(
+      "INVALID_ARGS",
+      `path mask requires at least ${MASK_PATH_MIN_POINTS} points, got ${points.length}`,
+    );
+  }
+  if (points.length <= MASK_PATH_MAX_POINTS) return points;
+  const out: { x: number; y: number }[] = [];
+  for (let i = 0; i < MASK_PATH_MAX_POINTS; i++) {
+    const idx = Math.floor((i * points.length) / MASK_PATH_MAX_POINTS);
+    out.push(points[idx]!);
+  }
+  return out;
+}
+
 export function setMask(project: Project, args: SetMaskArgs): Project {
   const p = clone(project);
   const { item } = locateItem(p, args.itemId);
   assertNotLocked(item);
-  const mask = Mask.parse(args.mask);
+  let mask = Mask.parse(args.mask);
+  if (mask.shape === "path") {
+    mask = { ...mask, points: normalizePathPoints(mask.points ?? []) };
+  }
   const next = { ...item, mask } as Item;
   return finalize(replaceItem(p, validateItem(next)));
 }

@@ -622,6 +622,25 @@ export async function loadOptionalToolModules(): Promise<void> {
   } catch {
     // tools-gen.ts not present — fine.
   }
+
+  // SAM2-SPEC.md: smart-mask tool (smartMask — prompt-driven subject
+  // detection -> single-frame path mask). Same flat register signature.
+  // Absent module → no-op.
+  try {
+    const mod = (await import("./tools-masks.js")) as {
+      registerMaskTools?: (
+        register: RegisterCheckpointFn,
+        deps?: ToolDeps,
+      ) => void;
+    };
+    if (typeof mod.registerMaskTools === "function") {
+      registerExtraTools((register, deps) =>
+        mod.registerMaskTools!(register, deps),
+      );
+    }
+  } catch {
+    // tools-masks.ts not present — fine.
+  }
 }
 
 /**
