@@ -95,6 +95,105 @@ export function registerBeatTools(
 ): void {
   void _deps;
 
+  /* ------------------------------- markers -------------------------------
+   * Timeline ruler pins (Vyra parity: add/rename/manage markers). These live
+   * in this beat-sync module purely because MCP module registration is
+   * centralized in tools.ts (owned by editor-state) and this is the closest
+   * existing "time positions on the ruler" module — not because markers are
+   * conceptually beat-related.
+   */
+  register(
+    "listMarkers",
+    "List all timeline markers (ruler pins) on the project, sorted by time. Markers flag moments of interest (e.g. 'hook', 'beat drop') for navigation/annotation — they never affect playback or render.",
+    { ...projectIdParam },
+    async (args: { projectId?: string }) =>
+      guard(async () => {
+        const pid = await resolveProjectId(args.projectId);
+        const project = await loadProject(pid);
+        return jsonContent({ markers: project.markers });
+      }),
+  );
+
+  register(
+    "addMarker",
+    "Add a marker (ruler pin) at a given timeline time, with an optional label and color. Returns the new marker id (`marker_N`). Undoable via the standard ops undo stack.",
+    {
+      ...projectIdParam,
+      time: z.number().nonnegative().describe("Timeline time in seconds for the marker."),
+      label: z.string().optional().describe("Optional label shown on the pin, e.g. 'hook'."),
+      color: z.string().optional().describe("Optional CSS color for the pin."),
+    },
+    async (args: { projectId?: string; time: number; label?: string; color?: string }) =>
+      guard(async () => {
+        const pid = await resolveProjectId(args.projectId);
+        const { version, project } = await applyOps(
+          pid,
+          [{ op: "addMarker", args: { time: args.time, label: args.label, color: args.color } }],
+          { source: { kind: currentMutationSourceKind(), label: "addMarker" } },
+        );
+        return jsonContent({ version, markers: project.markers });
+      }),
+  );
+
+  register(
+    "renameMarker",
+    "Rename an existing timeline marker's label.",
+    {
+      ...projectIdParam,
+      markerId: z.string().describe("Marker id to rename, e.g. 'marker_1'."),
+      label: z.string().describe("New label text."),
+    },
+    async (args: { projectId?: string; markerId: string; label: string }) =>
+      guard(async () => {
+        const pid = await resolveProjectId(args.projectId);
+        const { version, project } = await applyOps(
+          pid,
+          [{ op: "renameMarker", args: { markerId: args.markerId, label: args.label } }],
+          { source: { kind: currentMutationSourceKind(), label: "renameMarker" } },
+        );
+        return jsonContent({ version, markers: project.markers });
+      }),
+  );
+
+  register(
+    "moveMarker",
+    "Move an existing timeline marker to a new time.",
+    {
+      ...projectIdParam,
+      markerId: z.string().describe("Marker id to move, e.g. 'marker_1'."),
+      time: z.number().nonnegative().describe("New timeline time in seconds."),
+    },
+    async (args: { projectId?: string; markerId: string; time: number }) =>
+      guard(async () => {
+        const pid = await resolveProjectId(args.projectId);
+        const { version, project } = await applyOps(
+          pid,
+          [{ op: "moveMarker", args: { markerId: args.markerId, time: args.time } }],
+          { source: { kind: currentMutationSourceKind(), label: "moveMarker" } },
+        );
+        return jsonContent({ version, markers: project.markers });
+      }),
+  );
+
+  register(
+    "deleteMarker",
+    "Delete a timeline marker (ruler pin).",
+    {
+      ...projectIdParam,
+      markerId: z.string().describe("Marker id to delete, e.g. 'marker_1'."),
+    },
+    async (args: { projectId?: string; markerId: string }) =>
+      guard(async () => {
+        const pid = await resolveProjectId(args.projectId);
+        const { version, project } = await applyOps(
+          pid,
+          [{ op: "deleteMarker", args: { markerId: args.markerId } }],
+          { source: { kind: currentMutationSourceKind(), label: "deleteMarker" } },
+        );
+        return jsonContent({ version, markers: project.markers });
+      }),
+  );
+
   /* ------------------------------ analyzeBeats --------------------------- */
   register(
     "analyzeBeats",

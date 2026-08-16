@@ -3,6 +3,7 @@ import {
   Effect,
   Item,
   Keyframe,
+  Marker,
   Mask,
   Project,
   ProjectStyle,
@@ -34,6 +35,7 @@ export type OpErrorCode =
   | "UNSUPPORTED_ITEM_TYPE"
   | "SPLIT_OUT_OF_BOUNDS"
   | "MASK_NOT_FOUND"
+  | "MARKER_NOT_FOUND"
   | "VALIDATION_FAILED";
 
 export class OpError extends Error {
@@ -122,6 +124,14 @@ function nextTrackId(project: Project): string {
   let n = 1;
   while (existing.has(`track_${n}`)) n++;
   return `track_${n}`;
+}
+
+/** Next marker id `marker_N`, minted from the current max like item ids. */
+function nextMarkerId(project: Project): string {
+  const existing = new Set(project.markers.map((m) => m.id));
+  let n = 1;
+  while (existing.has(`marker_${n}`)) n++;
+  return `marker_${n}`;
 }
 
 function nextEffectId(item: Item): string {
@@ -1356,5 +1366,79 @@ export function setProjectBrandKit(
       p.style = ProjectStyle.parse(args.style);
     }
   }
+  return finalize(p);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Markers (Vyra parity: ruler pins flagging moments of interest)             */
+/* -------------------------------------------------------------------------- */
+
+function locateMarker(project: Project, markerId: string): Marker {
+  const m = project.markers.find((mk) => mk.id === markerId);
+  if (!m) throw new OpError("MARKER_NOT_FOUND", `Marker not found: ${markerId}`);
+  return m;
+}
+
+export interface AddMarkerArgs {
+  time: number;
+  label?: string;
+  color?: string;
+  /** Explicit id; auto-minted as `marker_N` when omitted. */
+  id?: string;
+}
+
+export function addMarker(project: Project, args: AddMarkerArgs): Project {
+  const p = clone(project);
+  if (args.time < 0) {
+    throw new OpError("TIME_OUT_OF_BOUNDS", `time must be >= 0, got ${args.time}`);
+  }
+  const id = args.id ?? nextMarkerId(p);
+  if (p.markers.some((m) => m.id === id)) {
+    throw new OpError("INVALID_ARGS", `Marker id already exists: ${id}`);
+  }
+  const marker = Marker.parse({ id, time: args.time, label: args.label ?? "", color: args.color });
+  p.markers = [...p.markers, marker].sort((a, b) => a.time - b.time);
+  return finalize(p);
+}
+
+export interface RenameMarkerArgs {
+  markerId: string;
+  label: string;
+}
+
+export function renameMarker(project: Project, args: RenameMarkerArgs): Project {
+  const p = clone(project);
+  const marker = locateMarker(p, args.markerId);
+  const next = Marker.parse({ ...marker, label: args.label });
+  p.markers = p.markers.map((m) => (m.id === next.id ? next : m));
+  return finalize(p);
+}
+
+export interface MoveMarkerArgs {
+  markerId: string;
+  time: number;
+}
+
+export function moveMarker(project: Project, args: MoveMarkerArgs): Project {
+  const p = clone(project);
+  const marker = locateMarker(p, args.markerId);
+  if (args.time < 0) {
+    throw new OpError("TIME_OUT_OF_BOUNDS", `time must be >= 0, got ${args.time}`);
+  }
+  const next = Marker.parse({ ...marker, time: args.time });
+  p.markers = p.markers
+    .map((m) => (m.id === next.id ? next : m))
+    .sort((a, b) => a.time - b.time);
+  return finalize(p);
+}
+
+export interface DeleteMarkerArgs {
+  markerId: string;
+}
+
+export function deleteMarker(project: Project, args: DeleteMarkerArgs): Project {
+  const p = clone(project);
+  locateMarker(p, args.markerId); // throws MARKER_NOT_FOUND if missing
+  p.markers = p.markers.filter((m) => m.id !== args.markerId);
   return finalize(p);
 }

@@ -926,6 +926,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
               fps={project.fps}
               height={RULER_HEIGHT}
               onSeek={seekFromClientX}
+              markers={project.markers}
             />
 
             {/* Lanes */}
@@ -1224,12 +1225,14 @@ function Ruler({
   fps,
   height,
   onSeek,
+  markers,
 }: {
   duration: number;
   zoom: number;
   fps: number;
   height: number;
   onSeek: (clientX: number) => void;
+  markers?: import("@lyra/timeline").Marker[];
 }) {
   // Choose a tick interval (seconds) so ticks are ~80px apart.
   const targetPx = 80;
@@ -1310,6 +1313,33 @@ function Ruler({
           />
         </div>
       )}
+      {(markers ?? []).map((m) => (
+        <div
+          key={m.id}
+          title={m.label || m.id}
+          // The ruler's own onPointerDown seeks the playhead and captures the
+          // pointer stream (see above) — a pin sitting inside that stream would
+          // scrub on every click. stopPropagation keeps pin clicks from ever
+          // reaching the ruler's handler; preventDefault stops the browser
+          // treating this as a drag-select/text-select gesture.
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+          }}
+          className="absolute top-0 z-20 flex -translate-x-1/2 cursor-default flex-col items-center"
+          style={{ left: m.time * zoom }}
+        >
+          <div
+            className="h-0 w-0 border-x-[5px] border-t-[7px] border-x-transparent"
+            style={{ borderTopColor: m.color || "var(--accent)" }}
+          />
+          {m.label && (
+            <div className="absolute top-[7px] whitespace-nowrap rounded-control bg-bg-3 px-1 text-[10px] text-ink-1 shadow-sm">
+              {m.label}
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

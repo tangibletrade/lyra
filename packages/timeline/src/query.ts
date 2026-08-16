@@ -1,4 +1,4 @@
-import type { Item, Project, Track } from "./schema.js";
+import type { Item, Marker, Project, Track } from "./schema.js";
 
 /**
  * Timeline query + serialization. `getContext` powers both the web UI's
@@ -121,6 +121,13 @@ export interface TimelineContext {
     version: number;
   };
   tracks: LightweightTrack[];
+  /**
+   * Ruler pins (Vyra parity). Always surfaced in the lightweight overview —
+   * markers are cheap (id/time/label/color) and agents need them to navigate
+   * without opting into a detail section. Scoped by startSeconds/endSeconds
+   * like items when a range is given.
+   */
+  markers: Marker[];
   /** Present only when include sections are requested. */
   detail?: Record<string, unknown>;
 }
@@ -179,6 +186,9 @@ export function getContext(
       version: project.version,
     },
     tracks,
+    markers: project.markers
+      .filter((m) => !scoped || (m.time >= rangeStart && m.time < rangeEnd))
+      .map((m) => ({ ...m, time: round(m.time) })),
   };
 
   if (include.size === 0) return ctx;

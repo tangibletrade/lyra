@@ -40,6 +40,10 @@ const WHITELIST = [
   "setTransition",
   "setProjectPersona",
   "setProjectBrandKit",
+  "addMarker",
+  "renameMarker",
+  "moveMarker",
+  "deleteMarker",
 ] as const;
 
 export type OpName = (typeof WHITELIST)[number];

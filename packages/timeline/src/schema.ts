@@ -329,6 +329,20 @@ export const CaptionWord = z.object({
 });
 export type CaptionWord = z.infer<typeof CaptionWord>;
 
+/**
+ * Caption animation preset applied by the renderer's caption view. Additive +
+ * defaulted — captions without an explicit renderMode render exactly as
+ * "default" always has.
+ */
+export const CaptionRenderMode = z.enum([
+  "default",
+  "highlight",
+  "word-by-word",
+  "slide-up",
+  "slide-left",
+]);
+export type CaptionRenderMode = z.infer<typeof CaptionRenderMode>;
+
 export const CaptionStyle = z.object({
   fontFamily: z.string().default("Inter"),
   fontSize: z.number().positive().default(48),
@@ -368,6 +382,7 @@ export const CaptionStyle = z.object({
       seed: z.number().int().default(1),
     })
     .optional(),
+  renderMode: CaptionRenderMode.default("default"),
 });
 export type CaptionStyle = z.infer<typeof CaptionStyle>;
 
@@ -627,6 +642,23 @@ export const ProjectTemplate = z.object({
 export type ProjectTemplate = z.infer<typeof ProjectTemplate>;
 
 /* -------------------------------------------------------------------------- */
+/* Markers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A user-placed pin on the timeline ruler flagging a moment of interest
+ * (e.g. "hook", "beat drop"). Purely informational — markers never affect
+ * playback or render; they exist for navigation/annotation only.
+ */
+export const Marker = z.object({
+  id: z.string().min(1),
+  time: NonNegativeTime,
+  label: z.string().default(""),
+  color: z.string().optional(),
+});
+export type Marker = z.infer<typeof Marker>;
+
+/* -------------------------------------------------------------------------- */
 /* Project                                                                    */
 /* -------------------------------------------------------------------------- */
 
@@ -673,6 +705,12 @@ export const Project = z.object({
    * A kit set here (or on the active persona) OVERRIDES the generic project style.
    */
   brandKitId: z.string().optional(),
+  /**
+   * Timeline ruler pins flagging moments of interest (Vyra parity). Additive +
+   * defaulted — existing project docs without a `markers` key parse to `[]`
+   * and render identically.
+   */
+  markers: z.array(Marker).default([]),
   /** Monotonic version, bumped by the engine on each op. */
   version: z.number().int().nonnegative().default(0),
 });

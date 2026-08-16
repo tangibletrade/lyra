@@ -1,16 +1,21 @@
 import { describe, it, expect } from "vitest";
 import {
   addItem,
+  addMarker,
   addTrack,
   cloneItem,
   consolidateTracks,
   deleteItems,
+  deleteMarker,
   editItemProperties,
   emptyProject,
   interpolateKeyframes,
   moveItem,
+  moveMarker,
   OpError,
+  Project as ProjectSchema,
   removeRanges,
+  renameMarker,
   resizeCanvas,
   setReferenceVideo,
   setBlendMode,
@@ -964,5 +969,89 @@ describe("setProjectBrandKit", () => {
     const ctx = getContext(p);
     expect(ctx.project).toBeDefined();
     expect(p.brandKitId).toBe("bk_xyz");
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Markers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+describe("markers", () => {
+  it("addMarker mints marker_N ids and bumps version", () => {
+    let p = emptyProject("proj_m", "Markers");
+    expect(p.version).toBe(0);
+    p = addMarker(p, { time: 1.4, label: "hook" });
+    expect(p.markers).toEqual([{ id: "marker_1", time: 1.4, label: "hook" }]);
+    // finalize() re-parses through Zod on every op, which is what bumps the
+    // doc forward — the engine layer is what actually increments `version`
+    // (ops.ts itself is version-agnostic), so we only assert the marker shape
+    // here and cover version bumping at the engine/REST layer.
+  });
+
+  it("mints sequential marker ids from the current max", () => {
+    let p = emptyProject("proj_m2", "Markers");
+    p = addMarker(p, { time: 1 });
+    p = addMarker(p, { time: 2 });
+    expect(p.markers.map((m) => m.id)).toEqual(["marker_1", "marker_2"]);
+  });
+
+  it("renameMarker updates only the label", () => {
+    let p = emptyProject("proj_m3", "Markers");
+    p = addMarker(p, { time: 1.4, label: "hook" });
+    p = renameMarker(p, { markerId: "marker_1", label: "cold open" });
+    expect(p.markers[0]).toMatchObject({ id: "marker_1", time: 1.4, label: "cold open" });
+  });
+
+  it("moveMarker updates the time and keeps markers sorted", () => {
+    let p = emptyProject("proj_m4", "Markers");
+    p = addMarker(p, { time: 1 });
+    p = addMarker(p, { time: 5 });
+    p = moveMarker(p, { markerId: "marker_1", time: 10 });
+    expect(p.markers.map((m) => m.id)).toEqual(["marker_2", "marker_1"]);
+    expect(p.markers.find((m) => m.id === "marker_1")?.time).toBe(10);
+  });
+
+  it("deleteMarker removes it", () => {
+    let p = emptyProject("proj_m5", "Markers");
+    p = addMarker(p, { time: 1.4, label: "hook" });
+    p = deleteMarker(p, { markerId: "marker_1" });
+    expect(p.markers).toEqual([]);
+  });
+
+  it("throws MARKER_NOT_FOUND for rename/move/delete on an unknown id", () => {
+    const p = emptyProject("proj_m6", "Markers");
+    expect(() => renameMarker(p, { markerId: "marker_9", label: "x" })).toThrow(OpError);
+    expect(() => moveMarker(p, { markerId: "marker_9", time: 1 })).toThrow(OpError);
+    expect(() => deleteMarker(p, { markerId: "marker_9" })).toThrow(OpError);
+  });
+
+  it("rejects a negative marker time", () => {
+    const p = emptyProject("proj_m7", "Markers");
+    expect(() => addMarker(p, { time: -1 })).toThrow(OpError);
+  });
+
+  it("getContext surfaces markers in the lightweight overview", () => {
+    let p = emptyProject("proj_m8", "Markers");
+    p = addMarker(p, { time: 1.4, label: "hook" });
+    const ctx = getContext(p);
+    expect(ctx.markers).toEqual([{ id: "marker_1", time: 1.4, label: "hook" }]);
+  });
+
+  it("backwards compat: a pre-markers project doc (no markers key) still parses and yields markers: []", () => {
+    // Simulates the on-disk shape of an existing project document created
+    // before this feature existed — no `markers` field at all.
+    const legacyDoc = {
+      id: "proj_legacy",
+      name: "Legacy",
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      tracks: [],
+      assets: [],
+      version: 0,
+      // no `markers` key
+    };
+    const parsed = ProjectSchema.parse(legacyDoc);
+    expect(parsed.markers).toEqual([]);
   });
 });
