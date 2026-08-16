@@ -353,18 +353,13 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     try {
       const cuts = await detectSceneCuts(input);
       asset.sceneCuts = cuts;
-      // Motion rides along with scene detection: both describe how the picture
-      // changes over time, and pacing is only half-described without it.
-      const motion = await measureMotion(input);
-      if (motion != null) asset.motion = motion;
       asset.analysis.scenes = "done";
       const r = rhythmFromCuts(cuts, asset.duration);
       log(
         `scene cuts for ${assetId}: ${cuts.length}` +
           (r
             ? ` — median shot ${r.medianShotLength}s (p25 ${r.p25} / p75 ${r.p75}), ${r.cutsPerMinute} cuts/min, ${paceLabel(r.medianShotLength)}`
-            : "") +
-          (motion != null ? `, motion ${motion}` : ""),
+            : ""),
       );
     } catch (err) {
       asset.analysis.scenes = "failed";
@@ -373,6 +368,34 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     await push(asset).catch(() => {});
   } else {
     asset.analysis.scenes = "skipped";
+  }
+
+  /* -------------------------------- motion -------------------------------- */
+  // Its own stage for the same reason as palette: folding it into scene
+  // detection would mean every already-analyzed asset stays without a motion
+  // figure forever, since that stage now correctly skips.
+  const wantsMotion = asset.kind === "video";
+  if (wantsMotion && stageComplete(asset, "motion", asset.motion != null)) {
+    log(`motion already done for ${assetId} — skipping`);
+  } else if (wantsMotion) {
+    asset.analysis.motion = "pending";
+    try {
+      const motion = await measureMotion(input);
+      if (motion != null) {
+        asset.motion = motion;
+        asset.analysis.motion = "done";
+        log(`motion for ${assetId}: ${motion} mean frame change`);
+      } else {
+        asset.analysis.motion = "skipped";
+        log(`motion skipped for ${assetId}: too few frames decoded`);
+      }
+    } catch (err) {
+      asset.analysis.motion = "failed";
+      log(`motion measurement failed for ${assetId}: ${msg(err)}`);
+    }
+    await push(asset).catch(() => {});
+  } else {
+    asset.analysis.motion = "skipped";
   }
 
   /* ------------------------------- palette -------------------------------- */

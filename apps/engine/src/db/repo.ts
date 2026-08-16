@@ -101,6 +101,12 @@ export interface AssetMeta {
     text: string;
     accent: string;
   };
+  /**
+   * Mean per-frame scene score (0–1) — how much the picture moves. Paired with
+   * `sceneCuts` this describes the edit's rhythm (see ai/rhythm.ts); on a
+   * reference asset it is what "match this reference's pacing" works from.
+   */
+  motion?: number;
   /** Wave 3b: per-utterance MiniLM text embeddings for semantic search. */
   textEmbeddings?: Array<{
     start: number;

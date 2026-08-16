@@ -1,4 +1,6 @@
+import type { CaptionStyle } from "@lyra/timeline";
 import type { AssetMeta } from "../db/repo.js";
+import { rhythmFromCuts, paceLabel } from "./rhythm.js";
 
 /**
  * Reference-video style report (Wave 3b parity feature). Turns an asset's
@@ -73,12 +75,32 @@ export function buildReferenceReport(asset: AssetMeta): ReferenceReport {
       `Shot rhythm: unknown (${why} for this asset — do NOT infer pacing)`,
     );
   } else {
-    lines.push(
-      `Shot rhythm: ${shotCount} shot(s)` +
-        (avgShotLength != null
-          ? `, avg ${avgShotLength}s each — ${pace} pace`
-          : ""),
-    );
+    // The median + quartiles, not just the mean: a montage bookended by two
+    // long talking-head shots averages to a "moderate" that describes neither
+    // half, and pacing guidance derived from that average is actively wrong.
+    const r = rhythmFromCuts(asset.sceneCuts, dur);
+    if (r) {
+      lines.push(
+        `Shot rhythm: ${r.shotCount} shots — median ${r.medianShotLength}s ` +
+          `(typical range ${r.p25}–${r.p75}s), ${r.cutsPerMinute} cuts/min — ${paceLabel(r.medianShotLength)} pace`,
+      );
+      if (asset.motion != null) {
+        const feel =
+          asset.motion < 0.02
+            ? "locked-off / static camera"
+            : asset.motion < 0.06
+              ? "gentle movement"
+              : "energetic — handheld or fast motion";
+        lines.push(`Motion: ${asset.motion} mean frame change — ${feel}`);
+      }
+    } else {
+      lines.push(
+        `Shot rhythm: ${shotCount} shot(s)` +
+          (avgShotLength != null
+            ? `, avg ${avgShotLength}s each — ${pace} pace`
+            : ""),
+      );
+    }
   }
   if (tags.length) {
     lines.push(`Visual style / subjects: ${tags.join(", ")}`);
@@ -88,9 +110,24 @@ export function buildReferenceReport(asset: AssetMeta): ReferenceReport {
   if (transcriptGist) {
     lines.push(`Spoken content (gist): "${transcriptGist}"`);
   }
+  // The palette is not advisory — captions actually adopt these colours (see
+  // referenceCaptionStyle + the precedence chain in ai/caption-ops.ts), so the
+  // report says so plainly rather than leaving the user to wonder.
+  if (asset.palette) {
+    const p = asset.palette;
+    lines.push(
+      `Palette: ${p.colors.join(", ")}`,
+      `Caption colours APPLIED from this reference — text ${p.text}, highlight ${p.accent}, outline ${p.background} (a brand kit, if attached, overrides this).`,
+    );
+  } else {
+    const state = asset.analysis?.palette;
+    lines.push(
+      `Palette: unknown (${state === "failed" ? "extraction failed" : state === "pending" ? "still running" : "colour analysis has not run"}) — captions fall back to the default style`,
+    );
+  }
   lines.push(
     "",
-    "Use this as STYLE GUIDANCE (pacing, framing, tone) — not as footage to place on the timeline.",
+    "Use the pacing/framing/tone notes as STYLE GUIDANCE — this is not footage to place on the timeline.",
   );
 
   return {
@@ -108,4 +145,36 @@ export function buildReferenceReport(asset: AssetMeta): ReferenceReport {
 
 function round(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+/* --------------------------- reference → style ---------------------------- */
+
+/**
+ * Derive a CaptionStyle from a reference asset's sampled palette, so marking a
+ * video as "reference" actually changes how the edit looks instead of only
+ * producing prose for an agent to read.
+ *
+ * Mirrors `brandCaptionStyle`'s role mapping (text fill, accent highlight,
+ * background stroke) so reference-styled and brand-styled captions are the same
+ * shape and the same renderer path handles both.
+ *
+ * Returns null when the asset has no palette — callers then fall through to the
+ * next style source rather than emitting a half-derived look.
+ */
+export function referenceCaptionStyle(asset: AssetMeta): CaptionStyle | null {
+  const palette = asset.palette;
+  if (!palette) return null;
+  return {
+    // Colour is derived; the typeface is NOT. Identifying a font from
+    // compressed video frames is not something we can do honestly, so this
+    // keeps the default face and only claims what was actually measured.
+    fontFamily: "Inter",
+    fontSize: 72,
+    fill: palette.text,
+    activeFill: palette.accent,
+    stroke: { color: palette.background, width: 4 },
+    align: "center",
+    maxWords: 3,
+    uppercase: true,
+  };
 }

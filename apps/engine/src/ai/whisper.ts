@@ -61,13 +61,17 @@ export async function decodeAudioF32(inputPath: string): Promise<Float32Array> {
     "pcm_f32le",
     "pipe:1",
   ]);
-  // stdout is a Buffer of little-endian float32 samples.
+  // stdout is a Buffer of little-endian float32 samples. Reinterpret the bytes
+  // instead of reading them one at a time — a 10-minute clip is ~10M samples,
+  // and `readFloatLE` per sample costs seconds before Whisper even starts.
+  // Float32Array requires a 4-byte-aligned offset; Buffers from a pipe usually
+  // are, but copy when they aren't rather than throwing.
   const bytes = stdout.byteLength - (stdout.byteLength % 4);
-  const f32 = new Float32Array(bytes / 4);
-  for (let i = 0; i < f32.length; i++) {
-    f32[i] = stdout.readFloatLE(i * 4);
-  }
-  return f32;
+  const aligned =
+    stdout.byteOffset % 4 === 0
+      ? stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + bytes)
+      : Uint8Array.prototype.slice.call(stdout, 0, bytes).buffer;
+  return new Float32Array(aligned);
 }
 
 /**

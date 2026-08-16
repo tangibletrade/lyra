@@ -19,6 +19,9 @@ import { enqueueRemoveBackground } from "../ai/remove-bg.js";
 import { fixAudioForAsset } from "./audio-fix.js";
 import { analyzeBeatsFile } from "../ai/beats.js";
 import { diarizeTranscript } from "../ai/diarize.js";
+import { enqueueAnalysis } from "../ai/analyze.js";
+import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
+import { planPacing, PacingError } from "../ai/pacing-ops.js";
 import type { Transcript } from "../ai/whisper.js";
 import { aiQueue } from "../ai/queue.js";
 import { MEDIA_DIR } from "../paths.js";
@@ -255,6 +258,244 @@ assetsRoute.post("/:id/assets/:assetId/fix-audio", async (c) => {
   }
 });
 
+/* ------------------------------- captions -------------------------------- */
+
+/**
+ * Build the caption items for a project's placed transcripts and return them as
+ * ops — the same ops the `addCaptions` MCP tool applies (shared builder in
+ * ai/caption-ops.ts), including brand/persona style precedence and per-speaker
+ * styles.
+ *
+ * Returns ops instead of applying them so the editor can post them through
+ * `/ops/batch`, which puts captions in the normal undo history and updates the
+ * client's project state the same way every other edit does.
+ */
+assetsRoute.post("/:id/captions/plan", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const body = await c.req.json<{
+    style?: string | Record<string, unknown>;
+    trackId?: string;
+    maxWordsPerCaption?: number;
+    /** Delete the project's existing caption items before adding the new ones. */
+    replace?: boolean;
+    /** "reference" forces the reference palette over an attached brand kit. */
+    styleFrom?: "auto" | "reference" | "brand";
+    /**
+     * Caption only stretches that have none yet, leaving existing captions
+     * untouched — the complement of `replace`. This is what services a clip
+     * added or extended after the first pass, or one whose transcription only
+     * succeeded on a retry, without rebuilding the whole timeline.
+     */
+    onlyGaps?: boolean;
+  }>().catch(() => ({}) as Record<string, never>);
+
+  // `replace` clears every caption first, so gap-filtering afterwards would
+  // have nothing to filter against. Treat replace as the stronger intent.
+  const onlyGaps = body.onlyGaps === true && body.replace !== true;
+
+  // Captions are additive, so running this twice stacks duplicates on top of
+  // each other. Report what is already there so the caller can decide, and
+  // offer `replace` to clear them in the same undo-able batch.
+  const existing = project.project.tracks
+    .flatMap((t) => t.items)
+    .filter((i) => i.type === "caption")
+    .map((i) => i.id);
+
+  try {
+    const built = await buildCaptionOps({
+      projectId,
+      project: project.project,
+      assets: await listAssets(projectId),
+      style: body.style,
+      trackId: body.trackId,
+      maxWordsPerCaption: body.maxWordsPerCaption,
+      styleFrom: body.styleFrom,
+      onlyGaps,
+    });
+    const removeOps =
+      body.replace && existing.length > 0
+        ? [{ op: "deleteItems", args: { itemIds: existing } as Record<string, unknown> }]
+        : [];
+    return c.json({
+      // Removals first so the replace lands as one atomic batch.
+      ops: [...removeOps, ...built.ops],
+      count: built.count,
+      speakers: built.speakers,
+      styleSource: built.styleSource,
+      existingCaptions: existing.length,
+      replaced: removeOps.length > 0 ? existing.length : 0,
+      onlyGaps,
+      // Clips that produced nothing because they have no transcript. Silently
+      // dropping these made a partial run look like a complete one.
+      skippedNoTranscript: built.skippedNoTranscript,
+      skippedAlreadyCaptioned: built.skippedAlreadyCaptioned,
+    });
+  } catch (err) {
+    if (err instanceof CaptionBuildError) {
+      return c.json({ error: { code: err.code, message: err.message } }, 422);
+    }
+    throw err;
+  }
+});
+
+/* -------------------------------- pacing --------------------------------- */
+
+/**
+ * Plan a retime of the timeline toward the reference video's cutting rhythm.
+ * Returns ops (not applied) so the editor can post them to /ops/batch and the
+ * whole retime lands as a single undo — same contract as /captions/plan.
+ */
+assetsRoute.post("/:id/pacing/plan", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const assets = await listAssets(projectId);
+  const body = await c.req
+    .json<{ assetId?: string; tolerance?: number; minClipSeconds?: number }>()
+    .catch(() => ({}) as Record<string, never>);
+  const reference = body.assetId
+    ? assets.find((a) => a.id === body.assetId)
+    : assets.find((a) => a.isReference && Array.isArray(a.sceneCuts));
+  if (!reference) {
+    return c.json(
+      {
+        error: {
+          code: "NO_REFERENCE",
+          message: "No analyzed reference video on this project — mark one and run analysis.",
+        },
+      },
+      422,
+    );
+  }
+  try {
+    const plan = planPacing({
+      project: project.project,
+      assets,
+      reference,
+      tolerance: body.tolerance,
+      minClipSeconds: body.minClipSeconds,
+    });
+    return c.json({ ...plan, referenceFilename: reference.filename });
+  } catch (err) {
+    if (err instanceof PacingError) {
+      return c.json({ error: { code: err.code, message: err.message } }, 422);
+    }
+    throw err;
+  }
+});
+
+/* ------------------------ processing (re-run) ---------------------------- */
+
+/**
+ * Re-run media processing (probe → proxy/thumb/waveform) for one asset.
+ *
+ * `process.ts` sets `status = "error"` when it cannot even probe the file, and
+ * nothing retries it — the asset is stranded, and the UI has no way to move it
+ * forward. This lets a transient failure (a locked file, a half-copied upload,
+ * a missing ffprobe) be retried without re-uploading. Analysis is re-enqueued
+ * automatically afterwards, as it is on first upload.
+ */
+assetsRoute.post("/:id/assets/:assetId/reprocess", async (c) => {
+  const projectId = c.req.param("id");
+  const assetId = c.req.param("assetId");
+  const asset = await getAsset(projectId, assetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  const originalPath = originalPathForAsset(asset);
+  if (!originalPath) {
+    return c.json(
+      { error: { code: "NO_SOURCE", message: "Asset has no resolvable original file" } },
+      422,
+    );
+  }
+  asset.status = "processing";
+  asset.error = undefined;
+  await updateAsset(asset);
+  broadcast(projectId, { type: "asset:update", projectId, asset: toAssetJson(asset) });
+  enqueueProcessing(projectId, assetId, originalPath);
+  return c.json({ queued: true, asset: toAssetJson(asset) });
+});
+
+/* ------------------------ analysis (re-run) ------------------------------ */
+
+/**
+ * Re-run full AI analysis (transcription → diarization → vision) for one asset.
+ *
+ * Analysis otherwise runs exactly once, right after upload (`media/process.ts`),
+ * so a run that failed for a transient reason — a model that could not be
+ * downloaded, say — leaves the asset permanently without a transcript and the
+ * only recovery is re-uploading the file. This makes that recoverable.
+ *
+ * Queued on the AI queue (concurrency 1) and answered immediately; watch for
+ * `asset:update` broadcasts to see `analysis.transcription` go pending → done.
+ */
+assetsRoute.post("/:id/assets/:assetId/analyze", async (c) => {
+  const projectId = c.req.param("id");
+  const assetId = c.req.param("assetId");
+  const asset = await getAsset(projectId, assetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  await enqueueAnalysis(projectId, assetId);
+  return c.json({ queued: true, assetId, pending: aiQueue.pending });
+});
+
+/**
+ * Bulk companion to the above: re-analyze every asset in a project whose
+ * analysis is incomplete — never ran, or previously failed/skipped.
+ *
+ * Covers both halves of the pipeline, because either can fail independently:
+ * speech (no transcript on an audio-bearing asset) and vision (no tags on a
+ * video or image). An image whose frame tagging failed has no other recovery
+ * path — it is not audio-bearing, so a transcript-only sweep would skip it
+ * forever. `?force=1` re-runs everything regardless.
+ *
+ * Assets stuck in `status: "error"` are skipped: they never probed, so there is
+ * nothing to analyze. Use the reprocess route above to revive those first.
+ */
+assetsRoute.post("/:id/assets/analyze-missing", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const force = c.req.query("force") === "1";
+  const assets = await listAssets(projectId);
+  const targets = assets.filter((a) => {
+    if (a.status !== "ready") return false;
+    if (force) return true;
+    const wantsSpeech =
+      (a.kind === "video" && a.hasAudio !== false) || a.kind === "audio";
+    const needsSpeech = wantsSpeech && a.transcript == null;
+    const wantsVision = a.kind === "video" || a.kind === "image";
+    const needsVision = wantsVision && (a.tags == null || a.tags.length === 0);
+    // Palette is its own stage (it drives reference-based caption styling), so
+    // an asset that is tagged but has no palette still needs a pass.
+    const needsPalette = wantsVision && a.palette == null;
+    // Motion is its own stage too (pacing depends on it).
+    const needsMotion = a.kind === "video" && a.motion == null;
+    return needsSpeech || needsVision || needsPalette || needsMotion;
+  });
+  // Report what this call actually started — assets already queued or running
+  // are skipped, so echoing every target would overstate the work.
+  const queued: string[] = [];
+  const alreadyQueued: string[] = [];
+  for (const a of targets) {
+    // Analysis skips stages already marked "done", so `force` has to clear the
+    // markers rather than pass a flag — that also survives a restart, since the
+    // resumed job reads the same (now cleared) state.
+    if (force && a.analysis) {
+      a.analysis = {};
+      await updateAsset(a);
+    }
+    if (await enqueueAnalysis(projectId, a.id)) queued.push(a.id);
+    else alreadyQueued.push(a.id);
+  }
+  return c.json({
+    queued,
+    count: queued.length,
+    alreadyQueued: alreadyQueued.length,
+    pending: aiQueue.pending,
+  });
+});
+
 /* ---------------------- beat analysis (backfill) ------------------------- */
 
 /** Map an asset's originalUrl (`/media/{p}/{a}/original.ext`) to a real path. */
@@ -360,7 +601,7 @@ assetsRoute.post("/:id/assets/:assetId/diarize", async (c) => {
     } catch (err) {
       rejectDone(err);
     }
-  });
+  }, `Identifying speakers · ${asset.id}`);
 
   try {
     const result = (await done) as {

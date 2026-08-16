@@ -18,6 +18,7 @@ import {
   ExternalLink,
   Play,
   Wand2,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -97,6 +98,35 @@ export function AssetPanel() {
     [allAssets],
   );
 
+  /**
+   * Explain why an asset can't be used yet. `status: "error"` is terminal —
+   * processing failed and nothing retries it on its own — so surface the reason
+   * and offer the retry rather than the blanket "Still processing…", which made
+   * a dead asset look permanently busy.
+   */
+  const notifyNotReady = (asset: EngineAsset) => {
+    if (asset.status !== "error") {
+      toast.message("Still processing…");
+      return;
+    }
+    toast.error(`${asset.filename} couldn't be processed`, {
+      description: asset.error ?? "The file could not be read.",
+      action: projectId
+        ? {
+            label: "Retry",
+            onClick: () => {
+              void engine
+                .reprocessAsset(projectId, asset.id)
+                .then(() => toast.message(`Retrying ${asset.filename}…`))
+                .catch((e) =>
+                  toast.error(e instanceof Error ? e.message : "Retry failed"),
+                );
+            },
+          }
+        : undefined,
+    });
+  };
+
   /** Click a result: seek to its timestamp + select+add the asset trimmed there. */
   const openResult = async (r: SearchResult) => {
     const asset = assetById.get(r.assetId);
@@ -104,7 +134,7 @@ export function AssetPanel() {
     if (typeof r.timestamp === "number") setPlayhead(r.timestamp);
     select([r.assetId]);
     if (asset.status !== "ready") {
-      toast.message("Still processing…");
+      notifyNotReady(asset);
       return;
     }
     try {
@@ -150,7 +180,7 @@ export function AssetPanel() {
 
   const addToTimeline = async (asset: EngineAsset) => {
     if (asset.status !== "ready") {
-      toast.message("Still processing…");
+      notifyNotReady(asset);
       return;
     }
     try {
@@ -507,13 +537,30 @@ function AssetCard({
   onMenu?: (e: React.MouseEvent) => void;
 }) {
   const thumb = absoluteUrl(asset.thumbUrl);
-  const processing = asset.status !== "ready";
+  const processing = asset.status === "processing";
+  const failed = asset.status === "error";
+  // Media processing finishing only means the clip is placeable — AI analysis
+  // (transcription/tagging) runs afterwards on a concurrency-1 queue and can sit
+  // queued for a long time. Without this the row reads as finished while the
+  // transcript captions depend on has not been produced yet.
+  const analysisState = asset.analysis?.state;
+  const analysing =
+    !processing && !failed && (analysisState === "queued" || analysisState === "running");
+  const statusTitle = failed
+    ? (asset.error ?? "Processing failed")
+    : processing
+      ? "Processing…"
+      : analysisState === "queued"
+        ? "Queued for transcription/tagging"
+        : analysisState === "running"
+          ? "Transcribing / tagging…"
+          : "Click to add at playhead";
   return (
     <div
       className="group relative flex cursor-pointer items-center gap-2 rounded-card border border-line-0 bg-bg-2 p-2 hover:border-line-1"
       onClick={onAdd}
       onContextMenu={onMenu}
-      title={processing ? "Processing…" : "Click to add at playhead"}
+      title={statusTitle}
     >
       <div className="relative flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-control bg-bg-1">
         {thumb ? (
@@ -536,9 +583,18 @@ function AssetCard({
           {asset.filename}
         </div>
         <div className="text-[11px] text-ink-2">
-          {processing ? (
+          {failed ? (
+            <span className="flex items-center gap-1 text-danger" title={asset.error}>
+              <AlertTriangle className="h-3 w-3" /> failed — retry
+            </span>
+          ) : processing ? (
             <span className="flex items-center gap-1 text-warn">
               <Loader2 className="h-3 w-3 animate-spin" /> processing
+            </span>
+          ) : analysing ? (
+            <span className="flex items-center gap-1 text-ink-2">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              {analysisState === "queued" ? "queued for analysis" : "transcribing…"}
             </span>
           ) : (
             <>

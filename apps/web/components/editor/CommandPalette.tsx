@@ -373,7 +373,14 @@ export function CommandPalette() {
       const asset = st.assets.find((a) => a.id === row.result.assetId);
       if (!asset) return;
       if (asset.status !== "ready") {
-        toast.message("Still processing…");
+        // "error" is terminal — don't imply it will finish on its own.
+        if (asset.status === "error") {
+          toast.error(`${asset.filename} couldn't be processed`, {
+            description: asset.error ?? "Retry it from the Media panel.",
+          });
+        } else {
+          toast.message("Still processing…");
+        }
         return;
       }
       void st

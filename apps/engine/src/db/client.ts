@@ -76,6 +76,24 @@ export async function initDb(): Promise<void> {
         content TEXT NOT NULL,
         created_at INTEGER NOT NULL
       )`,
+      // Durable record of queued/running AI analysis. The in-memory aiQueue
+      // holds closures, so before this table every engine restart (which `tsx
+      // watch` does on any file save) silently dropped the whole backlog —
+      // assets were left un-analyzed with no error and nothing to retry them.
+      // Rows are inserted on enqueue and deleted on completion; whatever
+      // survives a restart is re-queued at boot (see ai/analyze.ts).
+      // UNIQUE(project_id, asset_id) makes enqueueing idempotent — analysis is
+      // a full re-run, so a second request for an already-scheduled asset is a
+      // no-op rather than duplicated work.
+      `CREATE TABLE IF NOT EXISTS ai_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL,
+        asset_id TEXT NOT NULL,
+        owner_id TEXT,
+        state TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (project_id, asset_id)
+      )`,
     ],
     "write",
   );

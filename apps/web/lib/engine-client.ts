@@ -23,7 +23,13 @@ export interface EngineAsset {
   projectId?: string;
   kind: "video" | "audio" | "image";
   filename: string;
-  status: "processing" | "ready";
+  /**
+   * `"error"` is terminal: probe/derivative generation failed hard and nothing
+   * will retry it on its own (see `media/process.ts`). Test for it explicitly —
+   * a bare `status !== "ready"` reads as "still working" and strands the asset
+   * behind a spinner forever. `error` carries the reason.
+   */
+  status: "processing" | "ready" | "error";
   duration?: number;
   width?: number;
   height?: number;
@@ -38,6 +44,16 @@ export interface EngineAsset {
   transcript?: unknown;
   transcriptSummary?: string;
   tags?: string[];
+  /**
+   * Dominant colours sampled from the asset's frames. On a reference asset these
+   * drive the caption style, so the UI can show the user what is being applied.
+   */
+  palette?: {
+    colors: string[];
+    background: string;
+    text: string;
+    accent: string;
+  };
   analysis?: Record<string, string>;
   /** Wave 14D: friendly display names for diarized speaker labels. */
   speakerNames?: Record<string, string>;
@@ -57,6 +73,8 @@ export interface EngineAsset {
   };
   /** G1 (Wave 19): generation recipe — present on generated assets. */
   generation?: GenerationRecipe;
+  /** Why processing failed, when `status === "error"`. */
+  error?: string;
   createdAt?: string | number;
 }
 
@@ -895,6 +913,77 @@ export const engine = {
       beats: { bpm: number; offset: number; beats: number[]; onsets: number[] } | null;
     }>(
       `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/analyze-beats`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  /** Re-run AI analysis (transcription + scenes + tagging) for a single asset. */
+  analyzeAsset: (id: string, assetId: string) =>
+    req<{ queued: boolean; assetId: string; pending: number }>(
+      `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/analyze`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  /**
+   * Build caption items from the placed transcripts and return them as ops
+   * (same builder as the `addCaptions` MCP tool). Post them via
+   * `postOpsBatch`/`runOps` so captions land in the normal undo history.
+   */
+  planCaptions: (
+    id: string,
+    opts?: {
+      style?: string;
+      trackId?: string;
+      maxWordsPerCaption?: number;
+      /** Clear existing caption items in the same batch (avoids stacking duplicates). */
+      replace?: boolean;
+      /**
+       * "reference" forces the reference video's palette even when a brand kit
+       * is attached (a kit otherwise wins and the reference has no visible
+       * effect). Omit for the normal brand → reference → persona chain.
+       */
+      styleFrom?: "auto" | "reference" | "brand";
+    },
+  ) =>
+    req<{
+      ops: Array<{ op: string; args: Record<string, unknown> }>;
+      count: number;
+      speakers: string[];
+      /** "brand" | "reference:<file>" | "persona" | "default" | "explicit". */
+      styleSource: string;
+      /** Caption items already on the timeline before this call. */
+      existingCaptions: number;
+      replaced: number;
+    }>(`/api/projects/${encodeURIComponent(id)}/captions/plan`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  /**
+   * Retry media processing for an asset stuck in `status: "error"`. Re-probes
+   * and rebuilds derivatives, then re-runs analysis — the only recovery short
+   * of re-uploading the file.
+   */
+  reprocessAsset: (id: string, assetId: string) =>
+    req<{ queued: boolean; asset: EngineAsset }>(
+      `/api/projects/${encodeURIComponent(id)}/assets/${encodeURIComponent(assetId)}/reprocess`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  /**
+   * Re-run AI analysis for every placed clip in a project that has no
+   * transcript yet. Analysis normally runs once on upload, so this is the only
+   * way to recover assets whose first pass failed (e.g. a model download that
+   * could not complete). Queued server-side; watch `asset:update` for progress.
+   */
+  analyzeMissing: (id: string, force = false) =>
+    req<{
+      queued: string[];
+      /** Assets this call actually started (already-queued ones are skipped). */
+      count: number;
+      alreadyQueued: number;
+      pending: number;
+    }>(
+      `/api/projects/${encodeURIComponent(id)}/assets/analyze-missing${force ? "?force=1" : ""}`,
       { method: "POST", body: JSON.stringify({}) },
     ),
 

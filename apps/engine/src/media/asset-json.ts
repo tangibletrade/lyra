@@ -24,6 +24,15 @@ export interface AssetJson {
   transcript?: unknown;
   tags?: string[];
   sceneCuts?: number[];
+  /** Dominant colours + the caption roles derived from them (ai/palette.ts). */
+  palette?: {
+    colors: string[];
+    background: string;
+    text: string;
+    accent: string;
+  };
+  /** Mean per-frame scene score (0–1) — how much the picture moves. */
+  motion?: number;
   /** Wave 12B: beat grid + onsets for audio/music assets. */
   beats?: { bpm: number; offset: number; beats: number[]; onsets: number[] };
   language?: string;
@@ -97,6 +106,8 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     transcript: a.transcript,
     tags: a.tags,
     sceneCuts: a.sceneCuts,
+    palette: a.palette,
+    motion: a.motion,
     beats: a.beats,
     language: a.language,
     speakerNames: a.speakerNames,

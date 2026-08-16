@@ -29,9 +29,11 @@ import { memeRoute } from "./routes/meme.js";
 import { farmRoute } from "./routes/farm.js";
 import { brandRoute } from "./routes/brand.js";
 import { genRoute } from "./routes/gen.js";
+import { activityRoute } from "./routes/activity.js";
 import { loadOptionalToolModules } from "./mcp/tools.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
+import { resumeAnalysisJobs } from "./ai/analyze.js";
 
 /**
  * Lyra engine — Node (Hono) on :3333. Single source of truth for the timeline
@@ -152,6 +154,7 @@ app.route("/api", memeRoute); // Wave 17: meme SFX library + meme moves
 app.route("/api", farmRoute); // Wave 18: Clip Farm (mine → assemble → board)
 app.route("/api", brandRoute); // M1: Brand Kit ingest + CRUD
 app.route("/api", genRoute); // Wave 19 (G1): generative timeline + provenance/re-roll
+app.route("/api", activityRoute); // what the engine is doing right now (queues, renders, analysis)
 
 /**
  * Bind the port, retrying briefly while the previous process still holds it.
@@ -228,6 +231,12 @@ async function main(): Promise<void> {
 
   // Wave 17: scan the meme SFX library once at boot (best-effort — never blocks).
   scanSfx(true).catch(() => {});
+
+  // Re-queue AI analysis that a restart interrupted. The queue itself is
+  // in-memory, so without this a restart (tsx watch fires on any file save)
+  // silently drops the backlog and assets are left un-analyzed with no error.
+  // Best-effort and non-blocking: boot must not depend on it.
+  resumeAnalysisJobs().catch(() => {});
 }
 
 main().catch((err) => {

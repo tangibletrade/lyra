@@ -13,6 +13,7 @@ import {
   Ratio,
   Check,
   Activity,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useEditorStore } from "@/state/editor-store";
@@ -57,10 +58,23 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
   const setRailDrawer = useEditorStore((s) => s.setRailDrawer);
   const requestLeftTab = useEditorStore((s) => s.requestLeftTab);
   const runOp = useEditorStore((s) => s.runOp);
+  const runOps = useEditorStore((s) => s.runOps);
   const playhead = useEditorStore((s) => s.playhead);
   const scopesOpen = useEditorStore((s) => s.scopesOpen);
   const setScopesOpen = useEditorStore((s) => s.setScopesOpen);
   const [resizeOpen, setResizeOpen] = React.useState(false);
+  const [captioning, setCaptioning] = React.useState(false);
+  // Live analysis progress, straight off the asset:update broadcasts — the rail
+  // shows how many clips are still queued/transcribing so the user can tell the
+  // work is in flight instead of re-clicking to find out.
+  const assets = useEditorStore((s) => s.assets);
+  const analysingCount = React.useMemo(
+    () =>
+      assets.filter(
+        (a) => a.analysis?.state === "queued" || a.analysis?.state === "running",
+      ).length,
+    [assets],
+  );
 
   const addText = async () => {
     try {
@@ -71,7 +85,7 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
     }
   };
 
-  const quickCaptions = () => {
+  const quickCaptions = async () => {
     const { project, assets } = useEditorStore.getState();
     if (!project) return;
     // Does any placed video/audio item have a transcript?
@@ -86,15 +100,66 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
     });
     if (!hasTranscript) {
       requestLeftTab("transcript");
-      toast.message(
-        "No transcript yet — place a video/audio clip and wait for analysis, then ask Claude to add captions.",
-      );
+      if (placed.length === 0) {
+        toast.message("Place a video or audio clip on the timeline first.");
+        return;
+      }
+      // Clips are placed but none has a transcript. That is not necessarily
+      // "still analyzing" — analysis runs once on upload, so a failed pass
+      // stays failed forever. Kick it off rather than telling the user to wait
+      // for something that will never happen on its own.
+      try {
+        const { count, alreadyQueued } = await engine.analyzeMissing(project.id);
+        toast.message(
+          count > 0
+            ? `Transcribing ${count} clip${count === 1 ? "" : "s"}… captions will be available when it finishes.`
+            : alreadyQueued > 0
+              ? `Already transcribing ${alreadyQueued} clip${alreadyQueued === 1 ? "" : "s"} — captions will be available when it finishes.`
+              : "Nothing left to transcribe.",
+        );
+      } catch (e) {
+        toast.error(
+          e instanceof Error ? e.message : "Could not start transcription",
+        );
+      }
       return;
     }
-    requestLeftTab("transcript");
-    toast.message(
-      "Transcript ready. Ask Claude “add captions” to auto-generate styled captions from the timeline.",
-    );
+    // Transcripts exist — actually add the captions. This used to tell the user
+    // to go ask Claude, which was the only way to reach `addCaptions`; the
+    // builder is now shared with a REST route, so the button does the work.
+    // Ops go through runOps so captions land in the normal undo history.
+    //
+    // `replace` when captions already exist: captions are additive, so without
+    // it a second click stacks a duplicate set on top of the first — which is
+    // exactly what happens when someone re-clicks because nothing told them the
+    // first run had finished.
+    setCaptioning(true);
+    try {
+      const existing = project.tracks
+        .flatMap((t) => t.items)
+        .filter((i) => i.type === "caption").length;
+      const { ops, count, speakers, replaced, styleSource } =
+        await engine.planCaptions(project.id, { replace: existing > 0 });
+      await runOps(ops);
+      const note = speakers.length > 1 ? ` across ${speakers.length} speakers` : "";
+      // Name the style source: the user should not have to guess whether the
+      // reference video actually drove the look.
+      const styled = styleSource.startsWith("reference:")
+        ? ` Styled from reference “${styleSource.slice("reference:".length)}”.`
+        : styleSource === "brand"
+          ? " Styled from your brand kit."
+          : "";
+      toast.success(
+        (replaced > 0
+          ? `Replaced ${replaced} caption${replaced === 1 ? "" : "s"} with ${count} new one${count === 1 ? "" : "s"}${note}.`
+          : `Added ${count} caption${count === 1 ? "" : "s"}${note}.`) + styled,
+      );
+    } catch (e) {
+      requestLeftTab("transcript");
+      toast.error(e instanceof Error ? e.message : "Could not add captions");
+    } finally {
+      setCaptioning(false);
+    }
   };
 
   const focusEffects = () => {
@@ -125,7 +190,19 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
           setRailDrawer(railDrawer === "presets" ? null : "presets")
         }
       />
-      <RailButton icon={<Captions />} label="Captions" onClick={quickCaptions} />
+      <RailButton
+        icon={<Captions />}
+        label={
+          captioning
+            ? "Adding captions…"
+            : analysingCount > 0
+              ? `Captions — ${analysingCount} clip${analysingCount === 1 ? "" : "s"} still being analyzed`
+              : "Captions"
+        }
+        onClick={quickCaptions}
+        busy={captioning}
+        badge={analysingCount}
+      />
       <RailButton
         icon={<LayoutTemplate />}
         label="Layouts (soon)"
@@ -196,18 +273,24 @@ function RailButton({
   onClick,
   active,
   disabled,
+  busy,
+  badge,
 }: {
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
+  /** Swaps the icon for a spinner — the action is running right now. */
+  busy?: boolean;
+  /** Small count in the corner (e.g. clips still being analyzed). */
+  badge?: number;
 }) {
   const inSheet = React.useContext(SheetContext);
   return (
     <button
       onClick={onClick}
-      disabled={disabled}
+      disabled={disabled || busy}
       title={label}
       aria-label={label}
       className={cn(
@@ -222,7 +305,16 @@ function RailButton({
             : "text-ink-1 hover:bg-bg-4 hover:text-ink-0",
       )}
     >
-      <span className="[&>svg]:h-[18px] [&>svg]:w-[18px]">{icon}</span>
+      <span className="[&>svg]:h-[18px] [&>svg]:w-[18px]">
+        {busy ? <Loader2 className="animate-spin" /> : icon}
+      </span>
+      {/* Pending count — lets the user see work is still in flight without
+          having to re-click the button to find out. */}
+      {!busy && badge != null && badge > 0 && (
+        <span className="absolute right-0.5 top-0.5 min-w-[15px] rounded-full bg-accent px-1 text-[9px] font-bold leading-[15px] text-accent-ink">
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
       {/* In the sheet the label is inline — there is no hover to reveal it. */}
       {inSheet && <span className="text-center">{label}</span>}
       {/* Tooltip (desktop rail only — the sheet shows the label inline) */}

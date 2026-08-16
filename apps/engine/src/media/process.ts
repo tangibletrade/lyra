@@ -91,11 +91,11 @@ async function processAsset(
   // updates meta and broadcasts asset:update as each stage completes, and never
   // blocks or fails the asset itself.
   if (asset.status === "ready") {
-    try {
-      enqueueAnalysis(projectId, assetId);
-    } catch {
+    // Fire-and-forget: enqueueAnalysis is async only so callers that report
+    // queue depth can await it. Processing must not block on analysis.
+    void enqueueAnalysis(projectId, assetId).catch(() => {
       /* analysis is best-effort; ignore enqueue errors */
-    }
+    });
   }
 }
 

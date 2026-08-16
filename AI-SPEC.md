@@ -5,6 +5,18 @@ CPU). Models cached under `data/models/` (set `env.cacheDir`). Everything runs
 in the engine as background jobs on the existing asset-processing queue; results
 saved into asset meta and broadcast via `asset:update`.
 
+### Priming the model cache
+
+Run `npm run models:fetch` before first use. transformers.js downloads models
+lazily with no resume and no retry, so on a network that resets huggingface.co
+handshakes (or where Windows' schannel can't reach the cert-revocation server
+for `us.aws.cdn.hf.co`) a download dies mid-file, the partial is deleted, and
+every job re-downloads from zero — transcription appears to hang for minutes and
+then fails. `scripts/fetch-models.ps1` pulls the same files with
+`curl -C - --retry --ssl-no-revoke` into the exact FileCache layout the engine
+reads. Once primed, set `LYRA_MODELS_OFFLINE=1` so a missing model fails fast
+instead of stalling on the network.
+
 ## Wave 3 — Speech
 
 1. **Transcription** (on upload of video-with-audio / audio):

@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Upload, Loader2, Film, Trash2, Sparkles } from "lucide-react";
+import { Upload, Loader2, Film, Trash2, Sparkles, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { engine, type EngineAsset } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
@@ -180,9 +180,27 @@ function ReferenceCard({
       const r = await engine.referenceReport(projectId, asset.id);
       setReport(r.report);
     } catch {
-      setReport("Style report unavailable yet — analysis may still be running.");
+      setReport("Style report unavailable — see the analysis state above.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  // A reference with no tags/scene cuts produces a report full of "analysis has
+  // not run" — which used to be a dead end, since analysis only ever ran once at
+  // upload. Surface the state and let the user re-run it.
+  const analysisState = asset.analysis?.state;
+  const busy = analysisState === "queued" || analysisState === "running";
+  const unanalysed = !busy && (asset.tags?.length ?? 0) === 0;
+
+  const reanalyze = async () => {
+    if (!projectId) return;
+    try {
+      await engine.analyzeAsset(projectId, asset.id);
+      setReport(null); // force a rebuild next time it is opened
+      toast.message(`Re-analyzing ${asset.filename}…`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not start analysis");
     }
   };
 
@@ -201,12 +219,47 @@ function ReferenceCard({
           <div className="truncate text-xs font-medium text-ink-0">
             {asset.filename}
           </div>
-          <button
-            onClick={loadReport}
-            className="text-[11px] text-ai hover:text-ai-dim"
-          >
-            {open ? "Hide style report" : "View AI style report"}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={loadReport}
+              className="text-[11px] text-ai hover:text-ai-dim"
+            >
+              {open ? "Hide style report" : "View AI style report"}
+            </button>
+            {busy ? (
+              <span className="flex items-center gap-1 text-[11px] text-ink-2">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {analysisState === "queued" ? "queued" : "analyzing…"}
+              </span>
+            ) : unanalysed ? (
+              <button
+                onClick={() => void reanalyze()}
+                className="flex items-center gap-1 text-[11px] text-warn hover:underline"
+                title="This reference has no tags or scene data — the style report will be empty until analysis runs."
+              >
+                <RefreshCw className="h-3 w-3" /> not analyzed — run analysis
+              </button>
+            ) : null}
+          </div>
+          {/* The answer to "how do I know the style is applied?" — these are the
+              exact colours captions will take from this reference. */}
+          {asset.palette && (
+            <div
+              className="mt-1 flex items-center gap-1"
+              title={`Captions use these colours — text ${asset.palette.text}, highlight ${asset.palette.accent}, outline ${asset.palette.background}`}
+            >
+              {asset.palette.colors.slice(0, 6).map((c) => (
+                <span
+                  key={c}
+                  className="h-3 w-3 rounded-full border border-line-1"
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+              <span className="ml-1 text-[10px] text-ink-2">
+                drives caption colour
+              </span>
+            </div>
+          )}
         </div>
         <button
           onClick={onUnmark}
