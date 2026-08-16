@@ -1,7 +1,7 @@
 import { resolveCaptionStyle, type Project } from "@lyra/timeline";
 import { timelineUtterances } from "./transcript-map.js";
 import { brandKitForProject, brandCaptionStyle } from "../brand/apply.js";
-import { referenceCaptionStyle } from "./reference.js";
+import { referenceCaptionStyle, referenceCaptionTransform } from "./reference.js";
 import { getPersona } from "../personas/store.js";
 import type { AssetMeta } from "../db/repo.js";
 
@@ -150,6 +150,11 @@ export async function buildCaptionOps(
   let effectiveStyle = style;
   let styleSource = style === undefined ? "default" : "explicit";
   const styleFrom = input.styleFrom ?? "auto";
+  // Vertical placement derived from the reference's measured caption box,
+  // applied below as the default `transform` — but only when the reference
+  // actually won the style precedence, and only when the caller didn't pass
+  // an explicit `transform` (checked at use, further down).
+  let referenceTransform: { x: number; y: number } | undefined;
 
   if (effectiveStyle === undefined) {
     const reference = assets.find((a) => a.isReference && a.palette);
@@ -163,6 +168,11 @@ export async function buildCaptionOps(
     if (refStyle) {
       effectiveStyle = refStyle as unknown as Record<string, unknown>;
       styleSource = `reference:${reference!.filename}`;
+      referenceTransform =
+        referenceCaptionTransform(
+          reference!,
+          (project as { height?: number }).height,
+        ) ?? undefined;
     } else {
       const kit = await brandKitForProject(projectId).catch(() => null);
       if (kit) {
@@ -276,7 +286,11 @@ export async function buildCaptionOps(
         words: chunk,
       };
       if (resolvedStyle) item.style = resolvedStyle;
-      if (transform) item.transform = transform;
+      // Explicit `transform` (the MCP tool's resolved `anchor`) always wins;
+      // the reference-derived offset is only a default for the case nothing
+      // else positioned the caption.
+      const effectiveTransform = transform ?? referenceTransform;
+      if (effectiveTransform) item.transform = effectiveTransform;
       if (group.speaker) item.speaker = group.speaker;
       ops.push({ op: "addItem", args: { item, trackId } });
       count++;

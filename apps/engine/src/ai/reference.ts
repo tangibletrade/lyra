@@ -203,3 +203,39 @@ export function referenceCaptionStyle(
 function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n));
 }
+
+/**
+ * Derive the caption transform that puts a caption where the reference's own
+ * burned-in captions actually sit, from the same measured `textLayout` box
+ * `referenceCaptionStyle` already uses for size/alignment.
+ *
+ * Caption items render as a full-canvas box that is flex-centered
+ * (render-item.tsx: justifyContent/alignItems center, transformOrigin center
+ * center) — `transform.{x,y}` is a translate OFFSET applied on top of that
+ * center, not an absolute position. So the offset is (box vertical
+ * center-fraction − 0.5) × canvasHeight: 0 reproduces dead-center (the
+ * pre-existing default), and a lower-third box yields a positive y that
+ * pushes the caption down off the subject's face.
+ *
+ * Returns null when there is no measured layout or no canvas height to scale
+ * against — callers then fall back to their existing default (0,0) rather
+ * than emitting a half-derived offset.
+ */
+export function referenceCaptionTransform(
+  asset: AssetMeta,
+  canvasHeight?: number,
+): { x: number; y: number } | null {
+  const layout = asset.textLayout;
+  if (!layout || !canvasHeight) return null;
+  const centerFraction = layout.box.y + layout.box.h / 2;
+  let y = Math.round((centerFraction - 0.5) * canvasHeight);
+  // Guard against a measurement that contradicts the coarse zone the
+  // detector already committed to: a "lower-third" reading whose computed
+  // center sits at or above mid-frame is a broken measurement, not a real
+  // position — floor it to a modest lower-third offset instead of silently
+  // re-centering the caption over the subject's face.
+  if (layout.zone === "lower-third" && y <= 0) {
+    y = Math.round(canvasHeight * 0.15);
+  }
+  return { x: 0, y };
+}
