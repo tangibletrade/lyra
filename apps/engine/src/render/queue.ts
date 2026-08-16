@@ -4,6 +4,7 @@ import {
   renderMedia,
 } from "@remotion/renderer";
 import { resolve } from "node:path";
+import { cpus } from "node:os";
 import { nanoid } from "nanoid";
 import { RENDERS_DIR } from "../paths.js";
 import {
@@ -26,6 +27,30 @@ import {
 /** Remotion's inputProps type wants a Record; our props are structurally ok. */
 function asProps(p: RenderInputProps): Record<string, unknown> {
   return p as unknown as Record<string, unknown>;
+}
+
+/**
+ * How many frames to render in parallel.
+ *
+ * We force the `swiftshader` software GL backend (see chromium.ts — the
+ * hardware backend crashes the GPU process on this host), so every frame is
+ * rasterised on the CPU and export speed is almost purely a function of how
+ * many frames are in flight. Passing nothing let Remotion pick a conservative
+ * default, which on a 224s 1080x1920 project rendered at roughly 1% per
+ * minute — about 100 minutes, which reads as "stuck" long before it finishes.
+ *
+ * The ceiling is RAM, not cores: each worker is a Chromium tab holding decoded
+ * frames, so over-subscribing swaps and ends up SLOWER than serial. That is why
+ * this defaults to half the logical cores rather than all of them, and why it is
+ * env-overridable — the right number depends on what else the machine is doing
+ * (during development this box has had well under 2GB free, where even 4 is
+ * ambitious). Raise LYRA_EXPORT_CONCURRENCY on a dedicated render host.
+ */
+function exportConcurrency(): number {
+  const env = Number(process.env.LYRA_EXPORT_CONCURRENCY);
+  if (Number.isFinite(env) && env >= 1) return Math.floor(env);
+  const cores = cpus().length || 4;
+  return Math.max(2, Math.min(8, Math.floor(cores / 2)));
 }
 
 /**
@@ -198,6 +223,13 @@ async function runJob(job: QueuedJob): Promise<void> {
       outputLocation,
       inputProps: asProps(inputProps),
       chromiumOptions: CHROMIUM_OPTIONS,
+      concurrency: exportConcurrency(),
+      // Frames go straight into the encoder, so the intermediate format only
+      // affects how fast Chromium can hand each frame over. JPEG encodes
+      // markedly faster than PNG and its lossiness is invisible ahead of an
+      // h264 pass that is about to quantise far harder than this does.
+      imageFormat: "jpeg",
+      jpegQuality: 90,
       onProgress: ({ progress }) => {
         const now = Date.now();
         if (now - lastBroadcast < 500 && progress < 1) return;
