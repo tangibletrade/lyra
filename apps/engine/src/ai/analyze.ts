@@ -8,6 +8,7 @@ import { aiQueue } from "./queue.js";
 import { transcribeFile, type Transcript } from "./whisper.js";
 import { detectSceneCuts, pickFrameTimestamps } from "./scenes.js";
 import { analyzeFrames, visionModelOf } from "./vision.js";
+import { buildShots } from "./shots.js";
 import { activeVisionModelId } from "./pipelines.js";
 import { extractPalette } from "./palette.js";
 import { measureMotion, rhythmFromCuts, paceLabel } from "./rhythm.js";
@@ -23,6 +24,7 @@ import { currentUserId, runWithUser } from "../auth/context.js";
  *   1. Transcription (audio/video with audio) → transcript + text embeddings.
  *   2. Scene detection (video) → sceneCuts.
  *   3. Frame tagging + embeddings (video/image) → tags + clipFrames.
+ *   4. Per-shot join (video) → shots[] (sceneCuts × clipFrames, ai/shots.ts).
  * Each stage updates asset meta and broadcasts `asset:update`. Failures are
  * recorded in `meta.analysis` and NEVER block the asset (it stays "ready").
  */
@@ -513,6 +515,38 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     await push(asset).catch(() => {});
   } else {
     asset.analysis.vision = "skipped";
+    await push(asset).catch(() => {});
+  }
+
+  /* ------------------------- per-shot analysis (join) --------------------- */
+  // Joins scene cuts + clip frames — both already computed above — into one
+  // record per shot: motion measured over that span alone (not the whole-file
+  // average) and a shot-size tag off the frame nearest its midpoint. This is
+  // what lets reference-matching compare shot-to-shot instead of only
+  // whole-clip-to-whole-clip. Depends on `scenes` + `vision` but does not
+  // require either to have succeeded THIS run — it reads whatever is already
+  // on the asset, so a re-run after vision alone is redone still re-joins.
+  const wantsShots = asset.kind === "video";
+  if (wantsShots && stageComplete(asset, "shots", (asset.shots?.length ?? 0) > 0)) {
+    log(`shots already done for ${assetId} — skipping`);
+  } else if (wantsShots) {
+    asset.analysis.shots = "pending";
+    await push(asset).catch(() => {});
+    const t0 = Date.now();
+    try {
+      const shots = await buildShots(input, asset.sceneCuts, asset.duration, asset.clipFrames);
+      asset.shots = shots;
+      asset.analysis.shots = "done";
+      log(
+        `shots for ${assetId}: ${shots.length} shot(s) in ${((Date.now() - t0) / 1000).toFixed(1)}s`,
+      );
+    } catch (err) {
+      asset.analysis.shots = "failed";
+      log(`shot analysis failed for ${assetId}: ${msg(err)}`);
+    }
+    await push(asset).catch(() => {});
+  } else {
+    asset.analysis.shots = "skipped";
     await push(asset).catch(() => {});
   }
 }

@@ -1,6 +1,7 @@
 import { Project, type Asset, projectDuration } from "@lyra/timeline";
 import { getClient } from "./client.js";
 import { currentUserId } from "../auth/context.js";
+import type { Shot } from "../ai/shots.js";
 
 /**
  * Ownership choke point (Wave H1).
@@ -83,7 +84,15 @@ export interface AssetMeta {
    * Dimensionality follows `visionModel` (512-d CLIP, 768-d SigLIP2), so these
    * are only comparable to a query embedded by that same model.
    */
-  clipFrames?: Array<{ t: number; embedding: number[] }>;
+  clipFrames?: Array<{ t: number; embedding: number[]; tags?: string[] }>;
+  /**
+   * Per-shot analysis records (ai/shots.ts): one entry per scene span
+   * (sceneCuts.length + 1), each carrying its own motion figure (not the
+   * whole-file average) and a shot-size tag drawn from the frame nearest its
+   * midpoint — the unit reference-matching actually needs ("find MY shot most
+   * like reference shot 4"), not just a single whole-clip summary.
+   */
+  shots?: Shot[];
   /**
    * Id of the encoder that produced `clipFrames` (see VISION_MODELS in
    * ai/pipelines.ts). Absent on assets analyzed before the encoder became

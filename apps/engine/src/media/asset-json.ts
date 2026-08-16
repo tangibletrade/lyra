@@ -1,4 +1,5 @@
 import type { AssetMeta } from "../db/repo.js";
+import type { Shot } from "../ai/shots.js";
 
 /**
  * Contract Asset JSON shape (CONTRACT.md "Asset JSON"):
@@ -24,6 +25,8 @@ export interface AssetJson {
   transcript?: unknown;
   tags?: string[];
   sceneCuts?: number[];
+  /** Per-shot analysis records — one per scene span (ai/shots.ts). */
+  shots?: Shot[];
   /** Dominant colours + the caption roles derived from them (ai/palette.ts). */
   palette?: {
     colors: string[];
@@ -108,6 +111,7 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     transcript: a.transcript,
     tags: a.tags,
     sceneCuts: a.sceneCuts,
+    shots: a.shots,
     palette: a.palette,
     motion: a.motion,
     textLayout: a.textLayout,

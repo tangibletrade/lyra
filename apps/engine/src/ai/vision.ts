@@ -12,7 +12,7 @@ import {
   visionThresholds,
   LEGACY_VISION_MODEL_ID,
 } from "./pipelines.js";
-import { TAG_VOCAB } from "./vocab.js";
+import { TAG_VOCAB, type TagLabel } from "./vocab.js";
 
 /**
  * Visual understanding (Wave 3b): extract frames at chosen timestamps, embed
@@ -33,6 +33,16 @@ export interface ClipFrame {
   t: number;
   /** Quantized image embedding (dimension depends on the producing model). */
   embedding: number[];
+  /**
+   * Zero-shot tags for THIS frame specifically (score ≥ the vision floor),
+   * across all vocab categories. Kept alongside the asset-level aggregate
+   * `tags` (best-similarity-per-tag across every frame) rather than instead of
+   * it: the aggregate answers "what did this clip contain anywhere", this
+   * answers "what does this one frame look like" — which is what a per-shot
+   * join (ai/shots.ts) needs and the aggregate alone cannot give back, since it
+   * discards which frame produced each tag's winning score.
+   */
+  tags?: string[];
 }
 
 export interface VisionResult {
@@ -44,6 +54,9 @@ export interface VisionResult {
 
 const FRAME_WIDTH = 320;
 const MAX_TAGS = 18;
+/** Per-frame tag cap — smaller than the asset aggregate; a single frame is a
+ * narrower slice of content than a whole clip, so fewer labels earn their keep. */
+const MAX_FRAME_TAGS = 8;
 
 /** Extract a single JPEG frame at time `t` to `outPath` (320px wide). */
 async function extractFrame(
@@ -108,8 +121,9 @@ export async function analyzeFrames(
 ): Promise<VisionResult> {
   const dir = await mkdtemp(join(tmpdir(), "lyra-frames-"));
   const frames: ClipFrame[] = [];
-  // tag -> best similarity seen across frames.
+  // tag -> best similarity seen across frames (the asset-level aggregate).
   const tagScores = new Map<string, number>();
+  const { tagFloor } = visionThresholds();
   try {
     const vocab = await getVocabEmbeddings();
     let idx = 0;
@@ -126,20 +140,30 @@ export async function analyzeFrames(
       } catch {
         continue;
       }
-      frames.push({ t: round(t), embedding: quantize(emb) });
-      // Zero-shot tags: cosine(frame, each vocab prompt embedding).
+      // Zero-shot tags: cosine(frame, each vocab prompt embedding). Scored per
+      // frame first, THEN folded into the asset aggregate — the per-frame list
+      // is kept on the ClipFrame itself instead of being discarded, since a
+      // per-shot join needs to know which frame a tag came from, not just that
+      // the clip contained it somewhere.
+      const frameScores: Array<[string, number]> = [];
       for (let i = 0; i < TAG_VOCAB.length; i++) {
         const sim = cosine(emb, vocab[i]!);
         const tag = TAG_VOCAB[i]!.tag;
+        frameScores.push([tag, sim]);
         const prev = tagScores.get(tag) ?? -Infinity;
         if (sim > prev) tagScores.set(tag, sim);
       }
+      const frameTags = frameScores
+        .filter(([, s]) => s >= tagFloor)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, MAX_FRAME_TAGS)
+        .map(([tag]) => tag);
+      frames.push({ t: round(t), embedding: quantize(emb), tags: frameTags });
     }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 
-  const { tagFloor } = visionThresholds();
   const tags = Array.from(tagScores.entries())
     .filter(([, s]) => s >= tagFloor)
     .sort((a, b) => b[1] - a[1])
@@ -147,6 +171,30 @@ export async function analyzeFrames(
     .map(([tag]) => tag);
 
   return { frames, tags, model: activeVisionModelId() };
+}
+
+/**
+ * Score an arbitrary (already-embedded) frame against the tag vocabulary,
+ * optionally restricted to one category, sorted best-first.
+ *
+ * Exists so a consumer that only has a STORED embedding (e.g. ai/shots.ts,
+ * reading a persisted `clipFrames[i].embedding` on a re-entrant run where the
+ * vision stage itself already skipped) can still ask "what shot size is this
+ * frame" without re-decoding or re-embedding anything — the vocab text
+ * embeddings are cached (getVocabEmbeddings), so this is just N cosines.
+ */
+export async function scoreEmbeddingTags(
+  embedding: number[],
+  category?: TagLabel["category"],
+): Promise<Array<{ tag: string; score: number }>> {
+  const vocab = await getVocabEmbeddings();
+  const out: Array<{ tag: string; score: number }> = [];
+  for (let i = 0; i < TAG_VOCAB.length; i++) {
+    const label = TAG_VOCAB[i]!;
+    if (category && label.category !== category) continue;
+    out.push({ tag: label.tag, score: cosine(embedding, vocab[i]!) });
+  }
+  return out.sort((a, b) => b.score - a.score);
 }
 
 /** Embed an arbitrary query string in the active vision text space. */
