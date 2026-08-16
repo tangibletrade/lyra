@@ -681,12 +681,6 @@ function SelectionGizmo({
   };
 
   const HANDLE = 14;
-  const corners: Array<[number, number, string]> = [
-    [0, 0, "nwse-resize"],
-    [boxW, 0, "nesw-resize"],
-    [0, boxH, "nesw-resize"],
-    [boxW, boxH, "nwse-resize"],
-  ];
 
   // object-fit: contain within the box (see comment above): fit the source's
   // native aspect as large as possible inside boxW×boxH, centered.
@@ -705,6 +699,46 @@ function SelectionGizmo({
   const innerLeft = (boxW - innerW) / 2;
   const innerTop = (boxH - innerH) / 2;
   const hasLetterbox = nativeAspect != null && (innerW < boxW - 0.5 || innerH < boxH - 0.5);
+
+  /*
+   * Handles hang off the VIDEO's corners, not the canvas rect's, and are kept
+   * inside the viewport.
+   *
+   * Two things were wrong before. The handles sat on the outer box, which at
+   * scale 1 is exactly the canvas — so they landed flush on the preview's edge
+   * (half of each one outside it) and read as part of the frame rather than as
+   * grab points. And the moment you scaled up, which is precisely what fitting
+   * a landscape clip into a vertical canvas requires, the box grew past the
+   * viewport and all four handles left the screen entirely.
+   *
+   * That combination is a trap rather than two separate annoyances: with
+   * `object-fit: contain` a landscape source already spans the full canvas
+   * width, so there is no horizontal slack to pan into until you scale up —
+   * and scaling up is the one thing the missing handles prevent. Hence
+   * "I can move it up and down but not left or right".
+   *
+   * Clamping only moves where a handle is DRAWN. The scale gesture measures
+   * from the pointer's actual down position to the box centre, so a clamped
+   * handle still scales from wherever you grabbed it.
+   */
+  const boxLeft = centerX - boxW / 2;
+  const boxTop = centerY - boxH / 2;
+  const PAD = HANDLE / 2 + 2;
+  const clampLocalX = (localX: number): number =>
+    Math.min(Math.max(boxLeft + localX, PAD), dispW - PAD) - boxLeft;
+  const clampLocalY = (localY: number): number =>
+    Math.min(Math.max(boxTop + localY, PAD), dispH - PAD) - boxTop;
+
+  const cL = innerLeft;
+  const cT = innerTop;
+  const cR = innerLeft + innerW;
+  const cB = innerTop + innerH;
+  const corners: Array<[number, number, string]> = [
+    [clampLocalX(cL), clampLocalY(cT), "nwse-resize"],
+    [clampLocalX(cR), clampLocalY(cT), "nesw-resize"],
+    [clampLocalX(cL), clampLocalY(cB), "nesw-resize"],
+    [clampLocalX(cR), clampLocalY(cB), "nwse-resize"],
+  ];
 
   return (
     <div
@@ -730,17 +764,23 @@ function SelectionGizmo({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
     >
-      {/* Inner guide: the source's actual visible content, vs. the outer box
-          which is the full transformed canvas rect. Only shown when we know
-          the source's native size and it doesn't already fill the box. */}
-      {hasLetterbox && (
+      {/* The source's actual visible content, vs. the outer box which is the
+          full transformed canvas rect. Drawn whenever we know the native size —
+          not only when letterboxed — because this is the edge the user reads as
+          "the video", and it is what the corner handles now attach to. Without
+          it, a clip scaled past the viewport had no visible border at all. */}
+      {nativeAspect != null && (
         <div
-          className="pointer-events-none absolute border border-dashed border-white/60"
+          className={`pointer-events-none absolute border ${
+            hasLetterbox ? "border-dashed border-white/60" : "border-white/40"
+          }`}
           style={{ left: innerLeft, top: innerTop, width: innerW, height: innerH }}
         >
-          <span className="absolute -top-5 left-0 rounded bg-bg-0/80 px-1 py-0.5 font-mono text-[10px] leading-none text-white/80">
-            {asset && simplifyRatio(asset.width!, asset.height!)}
-          </span>
+          {hasLetterbox && (
+            <span className="absolute -top-5 left-0 rounded bg-bg-0/80 px-1 py-0.5 font-mono text-[10px] leading-none text-white/80">
+              {asset && simplifyRatio(asset.width!, asset.height!)}
+            </span>
+          )}
         </div>
       )}
       {corners.map(([cx, cy, cursor], i) => (
