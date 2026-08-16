@@ -1,6 +1,7 @@
 import type { Project } from "@lyra/timeline";
 import type { AssetMeta } from "../db/repo.js";
 import type { Shot } from "./shots.js";
+import type { Transcript } from "./whisper.js";
 import { rhythmFromCuts, type Rhythm } from "./rhythm.js";
 import { cosine } from "./pipelines.js";
 import { visionFramesUsable } from "./vision.js";
@@ -42,6 +43,12 @@ export interface StoryboardShot {
   tags?: string[];
   /** Reference asset's overall motion figure (0–1), reused per-shot as a proxy. */
   motion?: number;
+  /** Words/sec spoken inside [start,end) per the reference's own transcript,
+   * normalized 0–1 (see speechDensity). 0 for a silent shot or a reference
+   * with no transcript — a talking-head beat and an untranscribed one are
+   * indistinguishable to this signal, which is why it only ever PULLS the
+   * match, never gates it out. */
+  speech?: number;
 }
 
 export interface Storyboard {
@@ -98,6 +105,7 @@ export function buildStoryboard(reference: AssetMeta): Storyboard {
         embedding: s.clipFrame >= 0 ? refFrames[s.clipFrame]?.embedding : undefined,
         tags: s.tags.length > 0 ? s.tags : reference.tags,
         motion: s.motion ?? reference.motion,
+        speech: speechDensity(reference.transcript, s.start, s.end),
       })),
     };
   }
@@ -137,6 +145,7 @@ export function buildStoryboard(reference: AssetMeta): Storyboard {
       embedding,
       tags: reference.tags,
       motion: reference.motion,
+      speech: speechDensity(reference.transcript, start, end),
     });
   }
 
@@ -169,8 +178,13 @@ export interface ReferenceDraftAssignment {
   score: number;
   /** Blend breakdown behind `score`, so a caller (or a human debugging a bad
    * pick) can see WHY — e.g. confirm visual similarity is actually engaged
-   * rather than the assignment riding on tag/motion alone. */
-  signals: { visual: number; tag: number; motion: number };
+   * rather than the assignment riding on tag/motion alone. `speech` is
+   * agreement between this shot's and the reference shot's word-density (a
+   * talking beat pulling a talking beat); `liveliness` is the candidate's own
+   * raw word-density, only weighted >0 for the opener/closer (see
+   * EDGE_WEIGHTS) where it exists purely to break ties among visually-tied
+   * candidates toward the livelier one. */
+  signals: { visual: number; tag: number; motion: number; speech: number; liveliness: number };
   /** True when this span is shorter than the shot's targetLength — either a
    * deliberate 0.6x-or-better trim (see MIN_LENGTH_RATIO) or, if `note` is
    * set, a sign no footage on the project could cover the beat adequately. */
@@ -185,12 +199,25 @@ export interface ReferenceDraftPlan {
   assignments: ReferenceDraftAssignment[];
 }
 
-/* Blend weights: visual similarity leads, tag/motion nudge — same shape as the
- * b-roll blend in ai/broll.ts, tuned for shot MATCHING rather than suggestion. */
-const W_VISUAL = 0.7;
-const W_TAG = 0.2;
-const W_MOTION = 0.1;
-const DEFAULT_WEIGHTS: Weights = { visual: W_VISUAL, tag: W_TAG, motion: W_MOTION };
+/* Blend weights: visual similarity leads, tag/motion/speech nudge — same
+ * shape as the b-roll blend in ai/broll.ts, tuned for shot MATCHING rather
+ * than suggestion. `speech` (talking-footage-for-talking-shot agreement) is
+ * given real weight here — a talking-head reference alternates speaking
+ * beats with b-roll, and visual similarity alone cannot tell "the subject
+ * mid-sentence" from "the subject shown, saying nothing" apart. `liveliness`
+ * is 0 in the middle pass — it exists only to break edge-shot ties, see
+ * EDGE_WEIGHTS. */
+const W_VISUAL = 0.65;
+const W_TAG = 0.12;
+const W_MOTION = 0.08;
+const W_SPEECH = 0.15;
+const DEFAULT_WEIGHTS: Weights = {
+  visual: W_VISUAL,
+  tag: W_TAG,
+  motion: W_MOTION,
+  speech: W_SPEECH,
+  liveliness: 0,
+};
 /**
  * The opener (shot 0) is the only shot most viewers ever see, and the closer
  * is what the draft leaves them with — everything else is "the middle". The
@@ -201,10 +228,32 @@ const DEFAULT_WEIGHTS: Weights = { visual: W_VISUAL, tag: W_TAG, motion: W_MOTIO
  * greedy middle pass, so they choose from the full unused pool rather than
  * scraps — is the cheapest fix that needs no new data: shot.index and
  * shots.length already exist.
+ *
+ * `liveliness` is new here specifically: two candidates that tie (or nearly
+ * tie) on visual similarity for the opener/closer are otherwise resolved by
+ * whichever the asset-rotation scan in `bestCandidate` happens to reach
+ * first — an arbitrary pick. A small absolute weight on the candidate's own
+ * word-density breaks that tie toward the span where someone is actually
+ * talking, which is what makes an opener a HOOK rather than a slide.
  */
-const EDGE_WEIGHTS: Weights = { visual: 0.92, tag: 0.06, motion: 0.02 };
+const EDGE_WEIGHTS: Weights = { visual: 0.82, tag: 0.05, motion: 0.02, speech: 0.06, liveliness: 0.05 };
 /** Motion figures within this band count as "close enough" (full credit at 0). */
 const MOTION_BAND = 0.2;
+/**
+ * Word-density normalizer: words/sec at or above this rate counts as "clearly
+ * talking" (1.0) — comfortably above ordinary conversational pace so the
+ * signal saturates instead of demanding an exact rate match between the
+ * reference speaker and the footage's speaker.
+ */
+const SPEECH_DENSITY_CAP = 2.5;
+/**
+ * How far (seconds) the closer's greedy out-point may be snapped to reach the
+ * nearest utterance boundary before we give up. Beyond this the nearest
+ * speech in the asset is a different beat entirely, not "the same cut,
+ * tidied up" — better to end mid-word than to silently swap in several
+ * seconds of a different moment.
+ */
+const CLOSER_SNAP_MAX = 2;
 /**
  * A pick shorter than this fraction of its target length is a last resort —
  * used only when NO unused span anywhere on the project reaches it. Below
@@ -304,7 +353,13 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
       trimStart: round(best.start),
       trimEnd: round(best.end),
       score: round(best.score),
-      signals: { visual: round(best.visual), tag: round(best.tag), motion: round(best.motion) },
+      signals: {
+        visual: round(best.visual),
+        tag: round(best.tag),
+        motion: round(best.motion),
+        speech: round(best.speech),
+        liveliness: round(best.liveliness),
+      },
       truncated,
       note,
     });
@@ -320,6 +375,18 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
   const closeShot = storyboard.shots[storyboard.shots.length - 1]!;
   assignShot(openShot, EDGE_WEIGHTS);
   if (closeShot.index !== openShot.index) assignShot(closeShot, EDGE_WEIGHTS);
+
+  // Land the ending on a finished sentence, not mid-word. The greedy scan's
+  // raw out-point is an arbitrary candidate-midpoint offset; snapping it to
+  // the nearest utterance boundary in the SAME asset (whisper's own
+  // sentence/gap grouping) is what a human editor would actually cut on.
+  // Scoped to the closer only — mid-shot boundaries are a middle-pass
+  // problem this item does not attempt to solve.
+  const closeAssignment = assignmentsByIndex.get(closeShot.index);
+  if (closeAssignment?.type === "video") {
+    const closeAsset = footage.find((a) => a.id === closeAssignment.assetId);
+    if (closeAsset) snapCloserOut(closeAssignment, closeAsset, used);
+  }
 
   for (const shot of storyboard.shots) {
     if (assignmentsByIndex.has(shot.index)) continue; // opener/closer already placed
@@ -390,10 +457,73 @@ function freeIntervals(
   return free;
 }
 
+/**
+ * Snap the closer's out-point to the nearest utterance boundary in `asset`'s
+ * own transcript, within CLOSER_SNAP_MAX — by SHIFTING the whole
+ * [trimStart,trimEnd) window rather than resizing it. Resizing (moving
+ * trimEnd alone) would change this shot's on-timeline length, which throws
+ * off the draft's total duration match to the reference by however far the
+ * boundary sits from the raw greedy pick; shifting preserves the length
+ * exactly (falling back to a shorter window only at the rare edge where the
+ * asset itself is too short to hold it) so this is purely a cosmetic nudge
+ * of WHERE the same-length span sits, not a change to HOW LONG it is.
+ * No-op when the asset has no transcript, the nearest boundary is too far to
+ * be "the same beat, tidied up", or the shifted window would collide with
+ * another span already retired from this same asset (e.g. the opener,
+ * should it share the clip).
+ */
+function snapCloserOut(
+  assignment: ReferenceDraftAssignment,
+  asset: AssetMeta,
+  used: Array<{ assetId: string; start: number; end: number }>,
+): void {
+  const boundary = nearestUtteranceBoundary(asset.transcript, assignment.trimEnd);
+  if (boundary == null) return;
+  const delta = boundary - assignment.trimEnd;
+  if (Math.abs(delta) > CLOSER_SNAP_MAX || Math.abs(delta) < 1e-6) return;
+
+  const dur = asset.duration ?? Infinity;
+  const priorStart = assignment.trimStart;
+  const priorEnd = assignment.trimEnd;
+  let newStart = priorStart + delta;
+  let newEnd = priorEnd + delta;
+  if (newStart < 0) {
+    newEnd = Math.min(newEnd - newStart, dur);
+    newStart = 0;
+  }
+  if (Number.isFinite(dur) && newEnd > dur) {
+    newStart = Math.max(0, newStart - (newEnd - dur));
+    newEnd = dur;
+  }
+  if (newEnd - newStart <= 0.04) return; // nothing sane left to snap to
+
+  // Matched with the same tolerance the length rounding introduces (`round`
+  // works to 0.01s) — an exact 1e-6 comparison here would never match the
+  // entry's own OWN retired interval, making it look like this shift
+  // collides with itself and silently blocking every snap.
+  const SELF_EPS = 0.02;
+  const isSelf = (u: { start: number; end: number }): boolean =>
+    Math.abs(u.start - priorStart) < SELF_EPS && Math.abs(u.end - priorEnd) < SELF_EPS;
+  const collides = used.some(
+    (u) => u.assetId === asset.id && !isSelf(u) && newStart < u.end && newEnd > u.start,
+  );
+  if (collides) return;
+
+  const usedEntry = used.find((u) => u.assetId === asset.id && isSelf(u));
+  if (usedEntry) {
+    usedEntry.start = newStart;
+    usedEntry.end = newEnd;
+  }
+  assignment.trimStart = round(newStart);
+  assignment.trimEnd = round(newEnd);
+}
+
 interface Weights {
   visual: number;
   tag: number;
   motion: number;
+  speech: number;
+  liveliness: number;
 }
 
 interface CandidateResult {
@@ -404,6 +534,8 @@ interface CandidateResult {
   visual: number;
   tag: number;
   motion: number;
+  speech: number;
+  liveliness: number;
 }
 
 /**
@@ -448,7 +580,17 @@ function bestCandidate(
 
       const s = scoreCandidate(shot, asset, start, end, weights);
       if (!best || s.total > best.score) {
-        best = { asset, start, end, score: s.total, visual: s.visual, tag: s.tag, motion: s.motion };
+        best = {
+          asset,
+          start,
+          end,
+          score: s.total,
+          visual: s.visual,
+          tag: s.tag,
+          motion: s.motion,
+          speech: s.speech,
+          liveliness: s.liveliness,
+        };
       }
     }
   }
@@ -459,6 +601,8 @@ interface ScoreBreakdown {
   visual: number;
   tag: number;
   motion: number;
+  speech: number;
+  liveliness: number;
   total: number;
 }
 
@@ -483,12 +627,76 @@ function scoreCandidate(
     shot.motion != null && asset.motion != null
       ? Math.max(0, 1 - Math.abs(shot.motion - asset.motion) / MOTION_BAND)
       : 0;
+  // Speech: agreement between the reference shot's word-density and this
+  // candidate span's, so a talking-head reference beat pulls talking footage
+  // and a silent b-roll beat pulls silent footage — reproducing the
+  // reference's alternation rather than leaving it to visual similarity
+  // alone (which cannot distinguish "subject on camera speaking" from
+  // "subject on camera, silent"). `liveliness` is the candidate's OWN raw
+  // density, unpaired to the reference — only given nonzero weight for the
+  // opener/closer (EDGE_WEIGHTS) to break visual ties toward the livelier take.
+  const speechCand = speechDensity(asset.transcript, start, end);
+  const speech = 1 - Math.abs((shot.speech ?? 0) - speechCand);
+  const liveliness = speechCand;
   return {
     visual,
     tag,
     motion,
-    total: weights.visual * visual + weights.tag * tag + weights.motion * motion,
+    speech,
+    liveliness,
+    total:
+      weights.visual * visual +
+      weights.tag * tag +
+      weights.motion * motion +
+      weights.speech * speech +
+      weights.liveliness * liveliness,
   };
+}
+
+/**
+ * Words/sec inside [start,end) of `transcript` (an `AssetMeta.transcript`,
+ * stored as `unknown`), normalized 0–1 via SPEECH_DENSITY_CAP. 0 for a silent
+ * span or an asset with no transcript yet — absence reads as "no evidence of
+ * speech", not as a gate, so it never disqualifies a candidate outright.
+ */
+function speechDensity(transcript: unknown, start: number, end: number): number {
+  const t = asTranscript(transcript);
+  const len = end - start;
+  if (!t || len <= 0) return 0;
+  let count = 0;
+  for (const w of t.words) {
+    if (w.start >= start && w.start < end) count++;
+  }
+  return clamp(count / len / SPEECH_DENSITY_CAP, 0, 1);
+}
+
+/** Narrow `AssetMeta.transcript` (stored as `unknown`) to whisper.ts's actual
+ * shape. Mirrors ai/transcript-map.ts's private helper of the same name —
+ * duplicated rather than imported, since that module works in TIMELINE
+ * placement (trimStart/trimEnd/speed) and this one works in raw asset-time
+ * spans before any item exists. */
+function asTranscript(v: unknown): Transcript | undefined {
+  const t = v as Transcript | undefined;
+  return t && Array.isArray(t.words) && Array.isArray(t.utterances) ? t : undefined;
+}
+
+/** Nearest utterance start/end boundary to `t` in `transcript`, or null when
+ * the asset has no transcript or no utterances at all. */
+function nearestUtteranceBoundary(transcript: unknown, t: number): number | null {
+  const tr = asTranscript(transcript);
+  if (!tr || tr.utterances.length === 0) return null;
+  let best: number | null = null;
+  let bestDist = Infinity;
+  for (const u of tr.utterances) {
+    for (const b of [u.start, u.end]) {
+      const d = Math.abs(b - t);
+      if (d < bestDist) {
+        bestDist = d;
+        best = b;
+      }
+    }
+  }
+  return best;
 }
 
 /** Fraction of the shot's tags also present on the candidate asset. */

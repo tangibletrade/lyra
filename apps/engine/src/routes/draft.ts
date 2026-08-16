@@ -110,6 +110,9 @@ export async function buildReferenceDraft(
   const alreadyPlaced = doc.tracks.some((t) =>
     t.items.some((i) => i.type === "video" || i.type === "image"),
   );
+  // Did THIS call actually (re)place clips against the reference's own
+  // per-shot lengths? If so, pacing must not run afterwards — see stage 2.
+  let didPlace = false;
   if (alreadyPlaced && !opts.replace) {
     stages.push({
       stage: "place",
@@ -145,6 +148,7 @@ export async function buildReferenceDraft(
       throw err;
     }
     await run(plan.ops, "draft/build place");
+    didPlace = true;
     stages.push({
       stage: "place",
       status: "applied",
@@ -154,20 +158,39 @@ export async function buildReferenceDraft(
 
   /* -------------------------------------------------------------------- */
   /* Stage 2: pacing                                                       */
+  /*                                                                       */
+  /* planPacing clamps every clip longer than median*1.35 down to the      */
+  /* global median shot length (pacing-ops.ts). That is the right move for */
+  /* a timeline a human assembled by hand, but stage 1 (place) already cut */
+  /* each clip to the reference's OWN per-shot length — running pacing     */
+  /* right after it re-flattens shots the reference itself made long,      */
+  /* destroying the very shot-length distribution place just matched (see  */
+  /* verify-reference-draft.mjs's p25/p75 parity check). So: skip pacing   */
+  /* whenever this call did the placing, and only run it when place itself */
+  /* was skipped (i.e. we're touching an existing, human-built timeline).  */
   /* -------------------------------------------------------------------- */
-  try {
-    const plan = planPacing({ project: doc, assets, reference });
-    await run(plan.ops, "draft/build pacing");
+  if (didPlace) {
     stages.push({
       stage: "pacing",
-      status: "applied",
-      message: `Retimed ${plan.changes.length} clip(s) toward the ${plan.targetShotLength}s median shot length — ${plan.secondsRemoved}s removed.`,
+      status: "skipped",
+      message:
+        "clips were cut to the reference's own per-shot lengths — a global-median retime would flatten them",
     });
-  } catch (err) {
-    if (err instanceof PacingError) {
-      stages.push({ stage: "pacing", status: "skipped", message: err.message, code: err.code });
-    } else {
-      throw err;
+  } else {
+    try {
+      const plan = planPacing({ project: doc, assets, reference });
+      await run(plan.ops, "draft/build pacing");
+      stages.push({
+        stage: "pacing",
+        status: "applied",
+        message: `Retimed ${plan.changes.length} clip(s) toward the ${plan.targetShotLength}s median shot length — ${plan.secondsRemoved}s removed.`,
+      });
+    } catch (err) {
+      if (err instanceof PacingError) {
+        stages.push({ stage: "pacing", status: "skipped", message: err.message, code: err.code });
+      } else {
+        throw err;
+      }
     }
   }
 

@@ -184,9 +184,26 @@ export async function planGradeMatch(input: GradePlanInput): Promise<GradePlan> 
       Math.abs(refProfile.contrast - profile.contrast) > tolerance &&
       profile.contrast > EPS
     ) {
+      /*
+       * Floor the crush, hard.
+       *
+       * A raw ratio match fogged every frame of a real draft: the reference's
+       * measured RMS contrast was far below the user's own footage, so all 11
+       * clips got multipliers between 0.41 and 0.65 — a 35-59% contrast crush
+       * applied to the entire runtime, rendering as a hazy near-uniform grey.
+       * The effect's own declared range permits that, because the range exists
+       * to bound a manual creative control, not to bound an automatic match.
+       *
+       * Matching contrast DOWNWARD is also the wrong goal: a reference's low
+       * measured contrast is usually its grade (soft, filmic) rather than an
+       * instruction to flatten the source. Pushing contrast up toward a punchy
+       * reference is safe; pulling it down destroys the footage. So the floor
+       * is deliberately close to neutral and asymmetric with the ceiling.
+       */
+      const CONTRAST_FLOOR = 0.9;
       contrastAmount = clamp(
         refProfile.contrast / profile.contrast,
-        contrastRange.min ?? 0,
+        Math.max(contrastRange.min ?? 0, CONTRAST_FLOOR),
         contrastRange.max ?? 3,
       );
       amounts.contrast = contrastAmount;
