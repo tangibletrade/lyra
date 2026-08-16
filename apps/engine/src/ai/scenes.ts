@@ -44,20 +44,22 @@ export function pickFrameTimestamps(
   max = 20,
 ): number[] {
   const dur = duration > 0 ? duration : 0;
-  // Scene boundaries: [0, cut1, cut2, ..., duration].
-  const bounds = [0, ...sceneCuts.filter((c) => c > 0 && c < dur), dur].sort(
-    (a, b) => a - b,
-  );
+  const realCuts = sceneCuts.filter((c) => c > 0 && c < dur);
   const mids: number[] = [];
-  for (let i = 0; i < bounds.length - 1; i++) {
-    const a = bounds[i]!;
-    const b = bounds[i + 1]!;
-    if (b - a > 0.05) mids.push(round((a + b) / 2));
-  }
-  if (mids.length === 0) {
-    // No usable scenes — sample evenly.
+  if (realCuts.length === 0) {
+    // No detected cuts — the [0, duration] bounds array below would produce
+    // exactly one midpoint no matter how long the clip is, so branch here
+    // instead of relying on mids.length to detect "no usable scenes".
     const n = Math.min(max, Math.max(1, Math.round(dur / 2) || 1));
     for (let i = 0; i < n; i++) mids.push(round(((i + 0.5) / n) * dur));
+  } else {
+    // Scene boundaries: [0, cut1, cut2, ..., duration].
+    const bounds = [0, ...realCuts, dur].sort((a, b) => a - b);
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const a = bounds[i]!;
+      const b = bounds[i + 1]!;
+      if (b - a > 0.05) mids.push(round((a + b) / 2));
+    }
   }
   if (mids.length <= max) return mids;
   // Downsample evenly to `max`.
