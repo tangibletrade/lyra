@@ -1,5 +1,6 @@
 import type { Project } from "@lyra/timeline";
 import type { AssetMeta } from "../db/repo.js";
+import type { Shot } from "./shots.js";
 import { rhythmFromCuts, type Rhythm } from "./rhythm.js";
 import { cosine } from "./pipelines.js";
 import { visionFramesUsable } from "./vision.js";
@@ -48,22 +49,6 @@ export interface Storyboard {
   rhythm: Rhythm;
 }
 
-/**
- * A per-shot record, IF an upstream analysis stage ever lands one on the
- * asset. Nothing in the codebase produces this yet — `buildStoryboard` reads
- * it structurally (an optional field probed at runtime, not imported from
- * db/repo.ts) so this module ships and typechecks whether or not that stage
- * exists, and starts using real per-shot embeddings/tags/motion the moment it
- * does, with no call-site change required.
- */
-interface ShotRecordLike {
-  start: number;
-  end: number;
-  embedding?: number[];
-  tags?: string[];
-  motion?: number;
-}
-
 export class ReferenceDraftError extends Error {
   constructor(
     readonly code: "NO_REFERENCE_RHYTHM" | "NO_FOOTAGE" | "NOTHING_TO_PLACE",
@@ -77,12 +62,19 @@ export class ReferenceDraftError extends Error {
 /**
  * Turn a reference asset into an ordered list of target shots.
  *
- * Prefers a `shots` array on the asset (structural — see `ShotRecordLike`)
- * when one is present, since real per-shot embeddings/tags/motion score far
- * better than the fallback below. Otherwise derives shots the same way
- * `rhythmFromCuts` does — `sceneCuts` split the duration into shots — and
- * approximates each shot's embedding with the nearest sampled CLIP frame
- * (`clipFrames`), which exist today and need no new analysis stage.
+ * Prefers `reference.shots` (ai/shots.ts) when present, since real per-shot
+ * tags/motion score far better than the fallback below. `Shot` stores
+ * `clipFrame` — an INDEX into `reference.clipFrames`, not an embedding of its
+ * own (shots.ts joins against whatever the vision stage already sampled
+ * rather than re-embedding) — so the embedding for shot i is
+ * `reference.clipFrames[shot.clipFrame]`, resolved here. A prior version of
+ * this function read a nonexistent `s.embedding` field, which meant every
+ * storyboard shot silently scored visual=0 downstream.
+ *
+ * Otherwise derives shots the same way `rhythmFromCuts` does — `sceneCuts`
+ * split the duration into shots — and approximates each shot's embedding with
+ * the nearest sampled CLIP frame (`clipFrames`), which exist today and need no
+ * new analysis stage.
  */
 export function buildStoryboard(reference: AssetMeta): Storyboard {
   const rhythm = rhythmFromCuts(reference.sceneCuts, reference.duration);
@@ -93,8 +85,9 @@ export function buildStoryboard(reference: AssetMeta): Storyboard {
     );
   }
 
-  const shotRecords = (reference as unknown as { shots?: ShotRecordLike[] }).shots;
+  const shotRecords: Shot[] | undefined = reference.shots;
   if (Array.isArray(shotRecords) && shotRecords.length > 0) {
+    const refFrames = reference.clipFrames ?? [];
     return {
       rhythm,
       shots: shotRecords.map((s, i) => ({
@@ -102,8 +95,8 @@ export function buildStoryboard(reference: AssetMeta): Storyboard {
         start: s.start,
         end: s.end,
         length: s.end - s.start,
-        embedding: s.embedding,
-        tags: s.tags ?? reference.tags,
+        embedding: s.clipFrame >= 0 ? refFrames[s.clipFrame]?.embedding : undefined,
+        tags: s.tags.length > 0 ? s.tags : reference.tags,
         motion: s.motion ?? reference.motion,
       })),
     };
@@ -168,9 +161,21 @@ export interface ReferenceDraftAssignment {
   targetLength: number;
   assetId: string;
   filename: string;
+  /** Emitted item type — "image" stills carry no trimStart/trimEnd (see op
+   * emission below), so callers need this to interpret trimStart/trimEnd. */
+  type: "video" | "image";
   trimStart: number;
   trimEnd: number;
   score: number;
+  /** Blend breakdown behind `score`, so a caller (or a human debugging a bad
+   * pick) can see WHY — e.g. confirm visual similarity is actually engaged
+   * rather than the assignment riding on tag/motion alone. */
+  signals: { visual: number; tag: number; motion: number };
+  /** True when this span is shorter than the shot's targetLength — either a
+   * deliberate 0.6x-or-better trim (see MIN_LENGTH_RATIO) or, if `note` is
+   * set, a sign no footage on the project could cover the beat adequately. */
+  truncated: boolean;
+  note?: string;
 }
 
 export interface ReferenceDraftPlan {
@@ -187,6 +192,13 @@ const W_TAG = 0.2;
 const W_MOTION = 0.1;
 /** Motion figures within this band count as "close enough" (full credit at 0). */
 const MOTION_BAND = 0.2;
+/**
+ * A pick shorter than this fraction of its target length is a last resort —
+ * used only when NO unused span anywhere on the project reaches it. Below
+ * this the cut stops reading as "the same shot, trimmed" and starts reading
+ * as a different, much shorter shot.
+ */
+const MIN_LENGTH_RATIO = 0.6;
 
 export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDraftPlan {
   const { assets, reference } = input;
@@ -200,13 +212,16 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
 
   // Candidate footage: the user's own clips, never the reference (or any other
   // style reference) — those guide the look, they are not material to cut.
-  const footage = assets.filter(
-    (a) =>
-      a.id !== reference.id &&
-      !a.isReference &&
-      (a.kind === "video" || a.kind === "image") &&
-      (a.duration ?? 0) > 0.04,
-  );
+  // Images get no duration floor: a still has no fixed playback length of its
+  // own, so it can cover a beat of any size (unlike a 0.04s-duration photo
+  // literally being too short to fill a multi-second beat, which is why they
+  // were previously unselectable — see assetDurationFor below).
+  const footage = assets.filter((a) => {
+    if (a.id === reference.id || a.isReference) return false;
+    if (a.kind === "video") return (a.duration ?? 0) > 0.04;
+    if (a.kind === "image") return true;
+    return false;
+  });
   if (footage.length === 0) {
     throw new ReferenceDraftError(
       "NO_FOOTAGE",
@@ -219,44 +234,62 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
   // global optimum (e.g. Hungarian matching) would need a fixed candidate set
   // per shot; ours is continuous (any start time), so greedy is the practical
   // choice and matches how `suggestBroll` already scores continuous footage.
+  //
+  // Images are "used" for their entire (infinite) span in one shot — a still
+  // has no sub-ranges to carve up, so once picked it is fully retired rather
+  // than left partially available.
   const used: Array<{ assetId: string; start: number; end: number }> = [];
   const overlapsUsed = (assetId: string, start: number, end: number): boolean =>
     used.some((u) => u.assetId === assetId && start < u.end && end > u.start);
 
   const assignments: ReferenceDraftAssignment[] = [];
   for (const shot of storyboard.shots) {
-    let best: { asset: AssetMeta; start: number; end: number; score: number } | null = null;
-
-    // Rotate the starting asset per shot so that, when every candidate scores
-    // equally (no embeddings/tags/motion to go on — the common case for
-    // freshly-uploaded footage), assignment still spreads across the user's
-    // clips instead of exhausting the first one before ever touching the rest.
-    for (let k = 0; k < footage.length; k++) {
-      const asset = footage[(shot.index + k) % footage.length]!;
-      const dur = asset.duration!;
-      const len = Math.min(shot.length, dur);
-      if (len <= 0.04) continue;
-
-      for (const t of candidateMidpoints(asset, len)) {
-        const start = clamp(t - len / 2, 0, dur - len);
-        const end = start + len;
-        if (overlapsUsed(asset.id, start, end)) continue;
-
-        const score = scoreCandidate(shot, asset, start, end);
-        if (!best || score > best.score) best = { asset, start, end, score };
+    // Prefer a FULL-length placement first — otherwise a short clip that
+    // merely scores well on tags/motion can beat a longer clip with a lower
+    // but real visual score, leaving multi-second beats covered by
+    // barely-there footage even when plenty of long-enough footage exists.
+    // Only relax the length requirement when nothing on the project can
+    // cover the beat at that length. Within each length tier, also prefer an
+    // asset no earlier shot has already picked — a rough draft cut from 11
+    // different clips reads as a sequence; one clip winning three shots
+    // because it happens to be long and on-topic reads as a mistake. Only
+    // fall back to reusing an asset when no untouched one can cover the beat.
+    const usedAssetIds = new Set(assignments.map((a) => a.assetId));
+    let best: CandidateResult | null = null;
+    let truncated = false;
+    let note: string | undefined;
+    for (const minLenRatio of [1, MIN_LENGTH_RATIO, 0]) {
+      best =
+        bestCandidate(shot, footage, used, overlapsUsed, minLenRatio, usedAssetIds) ??
+        bestCandidate(shot, footage, used, overlapsUsed, minLenRatio, null);
+      if (best) {
+        truncated = minLenRatio < 1;
+        if (minLenRatio === 0) {
+          note = "no unused footage span on the project was long enough to cover this shot";
+        }
+        break;
       }
     }
-
     if (!best) continue; // every candidate on every asset was already used up
-    used.push({ assetId: best.asset.id, start: best.start, end: best.end });
+
+    const isImage = best.asset.kind === "image";
+    used.push({
+      assetId: best.asset.id,
+      start: isImage ? 0 : best.start,
+      end: isImage ? Infinity : best.end, // retire the whole still, not just this span
+    });
     assignments.push({
       shotIndex: shot.index,
       targetLength: round(shot.length),
       assetId: best.asset.id,
       filename: best.asset.filename,
+      type: isImage ? "image" : "video",
       trimStart: round(best.start),
       trimEnd: round(best.end),
       score: round(best.score),
+      signals: { visual: round(best.visual), tag: round(best.tag), motion: round(best.motion) },
+      truncated,
+      note,
     });
   }
 
@@ -273,20 +306,19 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
   let cursor = 0;
   for (const a of assignments) {
     const length = round(a.trimEnd - a.trimStart);
-    ops.push({
-      op: "addItem",
-      args: {
-        item: {
-          type: "video",
-          assetId: a.assetId,
-          start: round(cursor),
-          end: round(cursor + length),
-          trimStart: a.trimStart,
-          trimEnd: a.trimEnd,
-        },
-        trackId: input.trackId,
-      },
-    });
+    const item: Record<string, unknown> = {
+      type: a.type,
+      assetId: a.assetId,
+      start: round(cursor),
+      end: round(cursor + length),
+    };
+    // ImageItem has no trimStart/trimEnd (a still isn't "trimmed" out of a
+    // longer source) — only attach them for video.
+    if (a.type === "video") {
+      item.trimStart = a.trimStart;
+      item.trimEnd = a.trimEnd;
+    }
+    ops.push({ op: "addItem", args: { item, trackId: input.trackId } });
     cursor += length;
   }
 
@@ -298,13 +330,103 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
   };
 }
 
+/** Effective source length for placement purposes. Videos are bounded by
+ * their real duration; a still image has none — it can be held for exactly
+ * as long as a beat needs. */
+function assetDurationFor(asset: AssetMeta): number {
+  if (asset.kind === "image") return Infinity;
+  return asset.duration ?? 0;
+}
+
+/** The unused spans of `asset` after subtracting everything already placed
+ * from it (sorted, merged). */
+function freeIntervals(
+  dur: number,
+  usedForAsset: Array<{ start: number; end: number }>,
+): Array<{ start: number; end: number }> {
+  const sorted = [...usedForAsset].sort((a, b) => a.start - b.start);
+  const free: Array<{ start: number; end: number }> = [];
+  let cursor = 0;
+  for (const r of sorted) {
+    if (r.start > cursor) free.push({ start: cursor, end: r.start });
+    cursor = Math.max(cursor, r.end);
+  }
+  if (cursor < dur) free.push({ start: cursor, end: dur });
+  return free;
+}
+
+interface CandidateResult {
+  asset: AssetMeta;
+  start: number;
+  end: number;
+  score: number;
+  visual: number;
+  tag: number;
+  motion: number;
+}
+
+/**
+ * Best-scoring UNUSED span across all footage for this shot, restricted to
+ * candidates whose length is at least `minLenRatio * shot.length`. Called up
+ * to three times per shot with progressively looser ratios (1, then
+ * MIN_LENGTH_RATIO, then 0) so the planner only ever shortens a pick as far
+ * as it has to.
+ */
+function bestCandidate(
+  shot: StoryboardShot,
+  footage: AssetMeta[],
+  used: Array<{ assetId: string; start: number; end: number }>,
+  overlapsUsed: (assetId: string, start: number, end: number) => boolean,
+  minLenRatio: number,
+  excludeAssetIds: Set<string> | null,
+): CandidateResult | null {
+  let best: CandidateResult | null = null;
+
+  // Rotate the starting asset per shot so that, when every candidate scores
+  // equally (no embeddings/tags/motion to go on — the common case for
+  // freshly-uploaded footage), assignment still spreads across the user's
+  // clips instead of exhausting the first one before ever touching the rest.
+  for (let k = 0; k < footage.length; k++) {
+    const asset = footage[(shot.index + k) % footage.length]!;
+    if (excludeAssetIds?.has(asset.id)) continue;
+    const dur = assetDurationFor(asset);
+    if (dur <= 0.04) continue;
+
+    const usedForAsset = used.filter((u) => u.assetId === asset.id);
+    const free = freeIntervals(dur, usedForAsset);
+    const maxFree = free.reduce((m, iv) => Math.max(m, iv.end - iv.start), 0);
+    const len = Math.min(shot.length, maxFree);
+    if (len <= 0.04 || len < shot.length * minLenRatio) continue;
+
+    for (const t of candidateMidpoints(asset, len)) {
+      const hi = Number.isFinite(dur) ? dur - len : t; // an image's "duration" is unbounded
+      const start = clamp(t - len / 2, 0, hi);
+      const end = start + len;
+      if (overlapsUsed(asset.id, start, end)) continue;
+
+      const s = scoreCandidate(shot, asset, start, end);
+      if (!best || s.total > best.score) {
+        best = { asset, start, end, score: s.total, visual: s.visual, tag: s.tag, motion: s.motion };
+      }
+    }
+  }
+  return best;
+}
+
+interface ScoreBreakdown {
+  visual: number;
+  tag: number;
+  motion: number;
+  total: number;
+}
+
 /** Blended score for placing footage span [start,end) at this reference shot. */
 function scoreCandidate(
   shot: StoryboardShot,
   asset: AssetMeta,
   start: number,
   end: number,
-): number {
+): ScoreBreakdown {
   let visual = 0;
   if (shot.embedding && visionFramesUsable(asset)) {
     for (const f of asset.clipFrames ?? []) {
@@ -318,7 +440,7 @@ function scoreCandidate(
     shot.motion != null && asset.motion != null
       ? Math.max(0, 1 - Math.abs(shot.motion - asset.motion) / MOTION_BAND)
       : 0;
-  return W_VISUAL * visual + W_TAG * tag + W_MOTION * motion;
+  return { visual, tag, motion, total: W_VISUAL * visual + W_TAG * tag + W_MOTION * motion };
 }
 
 /** Fraction of the shot's tags also present on the candidate asset. */
@@ -335,12 +457,15 @@ function tagOverlap(shotTags: string[] | undefined, assetTags: string[] | undefi
  * Sampled CLIP frame times when usable (they mark WHERE the interesting
  * content actually is), else an even grid across the duration — coarse but
  * enough to give every shot several non-overlapping options to fall back on.
+ * A still image has exactly one "position" (there is no timeline to slide
+ * along), so it short-circuits to a single candidate at 0.
  */
 function candidateMidpoints(asset: AssetMeta, len: number): number[] {
   if (visionFramesUsable(asset)) {
     const times = (asset.clipFrames ?? []).map((f) => f.t);
     if (times.length > 0) return times;
   }
+  if (asset.kind === "image") return [0];
   const dur = asset.duration!;
   const step = Math.max(len, dur / 8);
   const times: number[] = [];
