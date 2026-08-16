@@ -241,7 +241,18 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
                 transform,
                 opacity: sliding ? slideT : undefined,
                 display: v || sliding ? "inline-block" : undefined,
-                transition: "color 80ms linear",
+                // No CSS transition here (was `transition: "color 80ms linear"`).
+                // Remotion's server renderer paints each export frame in
+                // isolation with no previous frame to ease from, so the
+                // transition was a silent no-op in export while the browser
+                // preview eased color over 80ms — preview and export
+                // disagreed. Reimplementing the ease as per-frame
+                // interpolation was the other option, but activeIdx flips
+                // discretely per word with no continuous "time since this
+                // word became active" easing window worth adding (the word
+                // is either the active one or it isn't, for its whole span);
+                // dropping the transition instead makes preview snap exactly
+                // like export always did, with zero export-visible change.
               }}
             >
               {text}
