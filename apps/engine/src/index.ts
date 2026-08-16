@@ -34,6 +34,7 @@ import { loadOptionalToolModules } from "./mcp/tools.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
 import { resumeAnalysisJobs } from "./ai/analyze.js";
+import { reapInterruptedExports } from "./render/queue.js";
 
 /**
  * Lyra engine — Node (Hono) on :3333. Single source of truth for the timeline
@@ -237,6 +238,20 @@ async function main(): Promise<void> {
   // silently drops the backlog and assets are left un-analyzed with no error.
   // Best-effort and non-blocking: boot must not depend on it.
   resumeAnalysisJobs().catch(() => {});
+
+  // Exports get the opposite treatment: fail them rather than resume them. A
+  // render is expensive and the user may no longer want it, so a row left
+  // "rendering" by a restart becomes an explicit error they can re-run — not a
+  // ghost that shows a spinner forever with no process behind it.
+  reapInterruptedExports()
+    .then((n) => {
+      if (n > 0) {
+        console.log(
+          `[lyra-engine] failed ${n} export(s) interrupted by a restart`,
+        );
+      }
+    })
+    .catch(() => {});
 }
 
 main().catch((err) => {

@@ -13,6 +13,7 @@ import {
   getProject,
   type ExportRow,
 } from "../db/repo.js";
+import { getClient } from "../db/client.js";
 import { broadcast } from "../ws.js";
 import { getServeUrl } from "./bundle.js";
 import { CHROMIUM_OPTIONS } from "./chromium.js";
@@ -25,6 +26,32 @@ import {
 /** Remotion's inputProps type wants a Record; our props are structurally ok. */
 function asProps(p: RenderInputProps): Record<string, unknown> {
   return p as unknown as Record<string, unknown>;
+}
+
+/**
+ * Fail any export left mid-flight by a restart. Call once at boot, after initDb.
+ *
+ * The queue is in-memory, so a restart drops the worker and every queued job
+ * with it — but the `exports` rows stay exactly as they were. A job that was
+ * "rendering" therefore stays "rendering" forever, with no process behind it:
+ * the activity feed shows a render in progress, the UI shows a spinner, and
+ * `getExportStatus` never resolves. Under `tsx watch` that happens on any file
+ * save, so ghost rows accumulate quietly and read as CPU contention that isn't
+ * there.
+ *
+ * Unlike analysis (see resumeAnalysisJobs) these are NOT re-queued. A render is
+ * expensive, the user may no longer want it, and silently restarting minutes of
+ * encoding on every save is worse than telling them it stopped. They get an
+ * explicit error and can re-export.
+ */
+export async function reapInterruptedExports(): Promise<number> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `UPDATE exports SET status = 'error', error = ?
+          WHERE status IN ('queued', 'rendering')`,
+    args: ["Interrupted by an engine restart — re-run the export."],
+  });
+  return res.rowsAffected ?? 0;
 }
 
 /**
