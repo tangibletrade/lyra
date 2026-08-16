@@ -262,6 +262,31 @@ const CLOSER_SNAP_MAX = 2;
  */
 const MIN_LENGTH_RATIO = 0.6;
 
+/**
+ * How much a contain-fitted source must grow for its short axis to reach the
+ * canvas edge — i.e. object-fit: cover expressed as a transform.scale.
+ *
+ * Returns null when the source's dimensions are unknown (nothing to compute
+ * from) or it already fills the frame, so the caller can leave transform off
+ * entirely rather than writing a redundant scale of 1.
+ */
+function coverScale(
+  asset: AssetMeta | undefined,
+  canvasW: number,
+  canvasH: number,
+): number | null {
+  const w = asset?.width;
+  const h = asset?.height;
+  if (!w || !h || !canvasW || !canvasH) return null;
+  const srcAspect = w / h;
+  const canvasAspect = canvasW / canvasH;
+  // contain: the source touches the canvas on its LONG axis first.
+  const containedW = srcAspect > canvasAspect ? canvasW : canvasH * srcAspect;
+  const containedH = srcAspect > canvasAspect ? canvasW / srcAspect : canvasH;
+  if (containedW <= 0 || containedH <= 0) return null;
+  return Math.max(canvasW / containedW, canvasH / containedH);
+}
+
 export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDraftPlan {
   const { assets, reference } = input;
   const storyboard = buildStoryboard(reference);
@@ -419,6 +444,30 @@ export function planReferenceDraft(input: ReferenceDraftPlanInput): ReferenceDra
     if (a.type === "video") {
       item.trimStart = a.trimStart;
       item.trimEnd = a.trimEnd;
+    }
+    /*
+     * Fill the frame rather than letterbox into it.
+     *
+     * Items render object-fit: contain inside a box that is the canvas scaled
+     * by transform.scale, so at the default scale of 1 any source whose aspect
+     * differs from the canvas gets bars. Cutting landscape footage into a 9:16
+     * reference — the single most common case this feature exists for —
+     * therefore produced a draft with black bars on most clips, which reads as
+     * unfinished no matter how well the rhythm matches.
+     *
+     * The cover factor is how much the contain-fit has to grow for its short
+     * axis to reach the canvas. Cropping is the correct default here: a rough
+     * draft that fills the frame can be nudged per clip afterwards, whereas one
+     * that letterboxes has to be re-transformed everywhere before it is
+     * watchable. Subject-aware framing is autoReframe's job, not this step's.
+     */
+    const scale = coverScale(
+      assets.find((x) => x.id === a.assetId),
+      input.project.width,
+      input.project.height,
+    );
+    if (scale != null && scale > 1.001) {
+      item.transform = { x: 0, y: 0, scale: round(scale), rotation: 0, opacity: 1 };
     }
     ops.push({ op: "addItem", args: { item, trackId: input.trackId } });
     cursor += length;
