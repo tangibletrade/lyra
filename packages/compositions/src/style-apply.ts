@@ -73,12 +73,55 @@ export function resolveCaptionStyle(
   };
 }
 
-/** Accent color for motion presets: explicit prop > style.accent > default. */
+/**
+ * True when `v` is something CSS will actually accept as a color.
+ *
+ * Uses the real parser (CSS.supports) where there is one — preview and export
+ * both run in Chromium — and falls back to a conservative pattern for
+ * non-browser callers. The fallback only has to be right about *rejecting*
+ * junk: a valid color it fails to recognise degrades to the theme accent, which
+ * is a visible, sensible color either way.
+ */
+function isCssColor(v: string): boolean {
+  const s = v.trim();
+  if (!s) return false;
+  const g = globalThis as { CSS?: { supports?: (p: string, v: string) => boolean } };
+  if (typeof g.CSS?.supports === "function") {
+    try {
+      return g.CSS.supports("color", s);
+    } catch {
+      /* fall through to the pattern check */
+    }
+  }
+  return (
+    /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ||
+    /^(?:rgb|hsl|hwb|lab|lch|oklab|oklch|color)a?\(/i.test(s) ||
+    // Named colors and keywords are a single word — never a phrase.
+    /^[a-z]+$/i.test(s)
+  );
+}
+
+/**
+ * Accent color for motion presets: explicit prop > style.accent > default.
+ *
+ * The explicit prop is validated rather than trusted. An unparseable value is
+ * not a harmless no-op: the browser silently drops the whole declaration, the
+ * element keeps its inherited color, and on these presets' dark canvas that
+ * renders the accent-colored content black on black — present in the DOM,
+ * invisible on screen, and silent in every log. A progressBar seeded with
+ * accentColor "Progress Bar" rendered an empty track with no fill and no
+ * percentage; the identical item with "#7C5CFF" rendered both.
+ *
+ * That matters most for the agent surface: addMotionGraphic takes free-form
+ * props, so a model filling accentColor with a label string is an ordinary
+ * mistake, and the documented contract is that bad input surfaces visibly
+ * rather than vanishing.
+ */
 export function resolvePresetAccent(
   explicit: string | undefined,
   style: LyraProjectStyle | undefined,
 ): string {
-  if (explicit) return explicit;
+  if (explicit && isCssColor(explicit)) return explicit;
   if (style) return style.colors.accent;
   return PRESET_DEFAULT_ACCENT;
 }

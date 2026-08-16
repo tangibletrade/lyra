@@ -14,6 +14,7 @@ export default defineConfig({
     include: [
       "src/__tests__/caption-overlap.test.ts",
       "src/__tests__/caption-render-modes.test.ts",
+      "src/__tests__/preset-accent.test.ts",
     ],
   },
 });
