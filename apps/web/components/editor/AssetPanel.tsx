@@ -546,14 +546,31 @@ function AssetCard({
   const analysisState = asset.analysis?.state;
   const analysing =
     !processing && !failed && (analysisState === "queued" || analysisState === "running");
+  // Name the stage actually running rather than always saying "transcribing".
+  // Analysis is several stages and any of them can be the slow one — a re-index
+  // after a vision-model change re-embeds frames and transcribes nothing, so a
+  // fixed label there is simply untrue. Whichever stage is "pending" is the one
+  // in flight; stages that never ran have no marker at all.
+  const runningStage = ((): string => {
+    const a = asset.analysis;
+    if (!a) return "analysing";
+    if (a.transcription === "pending") return "transcribing";
+    if (a.vision === "pending") return "tagging frames";
+    if (a.motion === "pending") return "reading motion";
+    if (a.palette === "pending") return "sampling colour";
+    if (a.beats === "pending") return "finding beats";
+    if (a.diarization === "pending") return "separating speakers";
+    if (a.scenes === "pending") return "detecting cuts";
+    return "analysing";
+  })();
   const statusTitle = failed
     ? (asset.error ?? "Processing failed")
     : processing
       ? "Processing…"
       : analysisState === "queued"
-        ? "Queued for transcription/tagging"
+        ? "Queued for AI analysis"
         : analysisState === "running"
-          ? "Transcribing / tagging…"
+          ? `${runningStage.charAt(0).toUpperCase()}${runningStage.slice(1)}…`
           : "Click to add at playhead";
   return (
     <div
@@ -594,7 +611,7 @@ function AssetCard({
           ) : analysing ? (
             <span className="flex items-center gap-1 text-ink-2">
               <Loader2 className="h-3 w-3 animate-spin" />
-              {analysisState === "queued" ? "queued for analysis" : "transcribing…"}
+              {analysisState === "queued" ? "queued for analysis" : `${runningStage}…`}
             </span>
           ) : (
             <>
