@@ -27,6 +27,8 @@ interface ExportBody {
   fps?: number;
   codec?: string;
   crf?: number;
+  /** Pin this job's frame-worker count (see ExportOpts.concurrency). */
+  concurrency?: number;
 }
 
 exportsRoute.post("/projects/:id/export", async (c) => {
@@ -46,6 +48,7 @@ exportsRoute.post("/projects/:id/export", async (c) => {
     height: body.height,
     fps: body.fps,
     crf: body.crf,
+    concurrency: body.concurrency,
   });
   return c.json({ jobId });
 });

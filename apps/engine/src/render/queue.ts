@@ -4,7 +4,7 @@ import {
   renderMedia,
 } from "@remotion/renderer";
 import { resolve, join } from "node:path";
-import { cpus, tmpdir } from "node:os";
+import { cpus, tmpdir, freemem } from "node:os";
 import { readdir, stat, rm } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { nanoid } from "nanoid";
