@@ -19,7 +19,7 @@ import {
 import { getClient } from "../db/client.js";
 import { broadcast } from "../ws.js";
 import { getServeUrl } from "./bundle.js";
-import { CHROMIUM_OPTIONS } from "./chromium.js";
+import { withSoftwareGlFallback } from "./chromium.js";
 import {
   buildInputProps,
   type CanvasOverrides,
@@ -384,24 +384,31 @@ async function runJob(job: QueuedJob): Promise<void> {
     await ensureBrowser();
     const serveUrl = await getServeUrl();
 
-    const composition = await selectComposition({
-      serveUrl,
-      id: "Timeline",
-      inputProps: asProps(inputProps),
-      chromiumOptions: CHROMIUM_OPTIONS,
-    });
+    // One backend decision for the whole job: selectComposition and renderMedia
+    // must agree, and the fallback has to cover both (the GPU failure shows up
+    // in whichever runs first).
+    const composition = await withSoftwareGlFallback(
+      (chromiumOptions) =>
+        selectComposition({
+          serveUrl,
+          id: "Timeline",
+          inputProps: asProps(inputProps),
+          chromiumOptions,
+        }),
+      `export ${jobId} selectComposition`,
+    );
 
     const outputLocation = outputPathFor(jobId);
     let lastBroadcast = 0;
 
-    await renderMedia({
+    await withSoftwareGlFallback((chromiumOptions) => renderMedia({
       composition,
       serveUrl,
       codec: "h264",
       crf: opts.crf ?? 20,
       outputLocation,
       inputProps: asProps(inputProps),
-      chromiumOptions: CHROMIUM_OPTIONS,
+      chromiumOptions,
       concurrency: preflightMemory(
         composition.width,
         composition.height,
@@ -451,7 +458,7 @@ async function runJob(job: QueuedJob): Promise<void> {
           progress,
         });
       },
-    });
+    }), `export ${jobId} renderMedia`);
 
     row = await setStatus(row, {
       status: "done",

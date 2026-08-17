@@ -10,9 +10,98 @@ import { ensureBrowser } from "@remotion/renderer";
  * GL backend keeps Chromium alive and renders deterministically. This is also
  * Remotion's recommended backend for headless/CI/server rendering.
  */
+export type GlBackend =
+  | "swiftshader"
+  | "angle"
+  | "angle-egl"
+  | "egl"
+  | "vulkan";
+
+/** Software rasteriser: correct everywhere, and the fallback when the GPU fails. */
+export const SOFTWARE_GL: GlBackend = "swiftshader";
+
+/**
+ * GPU rasterisation, with `swiftshader` kept as an automatic fallback.
+ *
+ * This used to force `swiftshader` unconditionally because the hardware backend
+ * crashed the GPU process on this host ("Exiting GPU process due to errors
+ * during initialization" -> "Target closed"). That is no longer reproducible:
+ * probing both backends here, `angle` boots in ~1.7s and reports a real device
+ * (`ANGLE (Intel, Intel(R) UHD Graphics, D3D11)`), while `swiftshader` takes
+ * ~8.3s and reports `SwiftShader driver`. The crash was real when it was
+ * written; the 2025-11 driver appears to have fixed it.
+ *
+ * That matters because with swiftshader EVERY pixel of every frame is painted on
+ * the CPU — a 1080x1920 frame is 2 megapixels, 30 times per second of output —
+ * which is most of what makes an export slow while the discrete GPU sits idle.
+ *
+ * Caveat worth keeping in mind: ANGLE selects the INTEGRATED GPU here, not the
+ * discrete RTX 3080. Remotion exposes only `gl`, not arbitrary Chromium flags,
+ * so choosing the discrete device is an OS-level decision — point Windows
+ * Settings > System > Display > Graphics at
+ *   node_modules/.remotion/chrome-headless-shell/win64/chrome-headless-shell-win64/chrome-headless-shell.exe
+ * and set it to High performance.
+ *
+ * LYRA_CHROMIUM_GL overrides the backend (set it to `swiftshader` to go back to
+ * software everywhere). Renders additionally fall back on their own — see
+ * isGpuInitFailure/withSoftwareGlFallback below — so a GPU that breaks on a
+ * particular driver or machine costs a retry, never the render.
+ */
 export const CHROMIUM_OPTIONS = {
-  gl: "swiftshader",
+  gl: (process.env.LYRA_CHROMIUM_GL ?? "angle") as GlBackend,
 } as const;
+
+/** Software-GL variant of CHROMIUM_OPTIONS, for the fallback retry. */
+export const SOFTWARE_CHROMIUM_OPTIONS = { gl: SOFTWARE_GL } as const;
+
+/**
+ * True when an error looks like Chromium's GPU stack failing to come up, rather
+ * than a genuine problem with the composition.
+ *
+ * Deliberately broad: the observed signature was a GPU-process init error that
+ * surfaced only as "Target closed" from Puppeteer, so matching narrowly would
+ * miss the very case this exists for. A false positive costs one software retry.
+ */
+export function isGpuInitFailure(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes("target closed") ||
+    msg.includes("gpu process") ||
+    msg.includes("gl context") ||
+    msg.includes("angle") ||
+    msg.includes("swiftshader") ||
+    msg.includes("session closed") ||
+    msg.includes("browser has disconnected")
+  );
+}
+
+/**
+ * Run `attempt` on the configured backend; if it fails in a way that looks like
+ * the GPU, run it once more on software GL.
+ *
+ * Skips the retry when already on software (nothing to fall back to) or when the
+ * backend was pinned via LYRA_CHROMIUM_GL — an explicit choice should not be
+ * silently overridden.
+ */
+export async function withSoftwareGlFallback<T>(
+  attempt: (options: { gl: GlBackend }) => Promise<T>,
+  label: string,
+): Promise<T> {
+  const pinned = process.env.LYRA_CHROMIUM_GL != null;
+  try {
+    return await attempt(CHROMIUM_OPTIONS);
+  } catch (err) {
+    if (CHROMIUM_OPTIONS.gl === SOFTWARE_GL || pinned || !isGpuInitFailure(err)) {
+      throw err;
+    }
+    console.log(
+      `[lyra-engine] ${label}: GPU backend "${CHROMIUM_OPTIONS.gl}" failed ` +
+        `(${err instanceof Error ? err.message.slice(0, 120) : String(err).slice(0, 120)}) ` +
+        `— retrying on ${SOFTWARE_GL}`,
+    );
+    return await attempt(SOFTWARE_CHROMIUM_OPTIONS);
+  }
+}
 
 /*
  * ensureBrowser() lazily downloads and boots a headless Chrome the FIRST time

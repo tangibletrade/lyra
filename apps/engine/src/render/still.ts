@@ -5,7 +5,11 @@ import { readFile, unlink, mkdir } from "node:fs/promises";
 import { nanoid } from "nanoid";
 import { RENDERS_DIR } from "../paths.js";
 import { getServeUrl } from "./bundle.js";
-import { CHROMIUM_OPTIONS, ensureBrowserBounded, withTimeout } from "./chromium.js";
+import {
+  ensureBrowserBounded,
+  withSoftwareGlFallback,
+  withTimeout,
+} from "./chromium.js";
 import {
   buildInputProps,
   type RenderInputProps,
@@ -56,15 +60,19 @@ export async function renderStillFrame(
   await ensureBrowserBounded();
   const serveUrl = await getServeUrl();
 
-  const composition = await withTimeout(
-    selectComposition({
-      serveUrl,
-      id: "Timeline",
-      inputProps: asProps(inputProps),
-      chromiumOptions: CHROMIUM_OPTIONS,
-    }),
-    SELECT_COMPOSITION_TIMEOUT_MS,
-    "selectComposition",
+  const composition = await withSoftwareGlFallback(
+    (chromiumOptions) =>
+      withTimeout(
+        selectComposition({
+          serveUrl,
+          id: "Timeline",
+          inputProps: asProps(inputProps),
+          chromiumOptions,
+        }),
+        SELECT_COMPOSITION_TIMEOUT_MS,
+        "selectComposition",
+      ),
+    "still selectComposition",
   );
 
   const fps = inputProps.project.fps;
@@ -79,19 +87,23 @@ export async function renderStillFrame(
   const outPath = resolve(STILL_DIR, `still_${nanoid(8)}.png`);
 
   try {
-    await withTimeout(
-      renderStill({
-        composition,
-        serveUrl,
-        frame,
-        output: outPath,
-        inputProps: asProps(inputProps),
-        chromiumOptions: CHROMIUM_OPTIONS,
-        imageFormat: "png",
-        timeoutInMilliseconds: DELAY_RENDER_TIMEOUT_MS,
-      }),
-      RENDER_STILL_TIMEOUT_MS,
-      "renderStill",
+    await withSoftwareGlFallback(
+      (chromiumOptions) =>
+        withTimeout(
+          renderStill({
+            composition,
+            serveUrl,
+            frame,
+            output: outPath,
+            inputProps: asProps(inputProps),
+            chromiumOptions,
+            imageFormat: "png",
+            timeoutInMilliseconds: DELAY_RENDER_TIMEOUT_MS,
+          }),
+          RENDER_STILL_TIMEOUT_MS,
+          "renderStill",
+        ),
+      "still renderStill",
     );
     return await readFile(outPath);
   } finally {
@@ -120,15 +132,19 @@ export async function renderDocStill(
 
   const inputProps: RenderInputProps = { project: doc, assets };
 
-  const composition = await withTimeout(
-    selectComposition({
-      serveUrl,
-      id: "Timeline",
-      inputProps: asProps(inputProps),
-      chromiumOptions: CHROMIUM_OPTIONS,
-    }),
-    SELECT_COMPOSITION_TIMEOUT_MS,
-    "selectComposition",
+  const composition = await withSoftwareGlFallback(
+    (chromiumOptions) =>
+      withTimeout(
+        selectComposition({
+          serveUrl,
+          id: "Timeline",
+          inputProps: asProps(inputProps),
+          chromiumOptions,
+        }),
+        SELECT_COMPOSITION_TIMEOUT_MS,
+        "selectComposition",
+      ),
+    "still selectComposition",
   );
 
   const clampedFrame = Math.min(
@@ -141,20 +157,24 @@ export async function renderDocStill(
   const outPath = resolve(STILL_DIR, `thumb_${nanoid(8)}.png`);
 
   try {
-    await withTimeout(
-      renderStill({
-        composition,
-        serveUrl,
-        frame: clampedFrame,
-        output: outPath,
-        inputProps: asProps(inputProps),
-        chromiumOptions: CHROMIUM_OPTIONS,
-        imageFormat: "png",
-        scale: clampedScale,
-        timeoutInMilliseconds: DELAY_RENDER_TIMEOUT_MS,
-      }),
-      RENDER_STILL_TIMEOUT_MS,
-      "renderStill",
+    await withSoftwareGlFallback(
+      (chromiumOptions) =>
+        withTimeout(
+          renderStill({
+            composition,
+            serveUrl,
+            frame: clampedFrame,
+            output: outPath,
+            inputProps: asProps(inputProps),
+            chromiumOptions,
+            imageFormat: "png",
+            scale: clampedScale,
+            timeoutInMilliseconds: DELAY_RENDER_TIMEOUT_MS,
+          }),
+          RENDER_STILL_TIMEOUT_MS,
+          "renderStill",
+        ),
+      "thumbnail renderStill",
     );
     return await readFile(outPath);
   } finally {
