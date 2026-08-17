@@ -69,10 +69,26 @@ export const VideoItemView: React.FC<{
     },
   };
 
+  // Remount the player whenever the AUDIO WIRING changes, never reuse it.
+  //
+  // A browser lets you call createMediaElementSource() on a given
+  // <video>/<audio> element exactly once, ever. Remotion builds that node to
+  // apply gain, so when `useFixedAudio` is toggled on a live item the tree goes
+  // from a bare <Video> to <Video muted> + sibling <Audio>, React keeps the same
+  // DOM node, Remotion's audio effect re-runs against it, and the second
+  // construction throws:
+  //   InvalidStateError: Failed to construct 'MediaElementAudioSourceNode':
+  //   HTMLMediaElement already connected previously to a different
+  //   MediaElementSourceNode
+  // which surfaces as an unhandled runtime error and takes the preview down.
+  // Keying on the wiring gives React a different element identity, so the old
+  // node is discarded with its source node and a clean one is mounted.
+  const videoKey = `${asset.src}|${useFixed ? "fixed-audio" : "own-audio"}`;
+
   const videoEl = isRendering ? (
-    <OffthreadVideo {...common} />
+    <OffthreadVideo key={videoKey} {...common} />
   ) : (
-    <Video {...common} pauseWhenBuffering />
+    <Video key={videoKey} {...common} pauseWhenBuffering />
   );
 
   if (!useFixed) return videoEl;

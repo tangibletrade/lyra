@@ -55,7 +55,12 @@ export const AudioItemView: React.FC<{
     : base;
 
   return (
+    // Keyed on src for the same reason VideoItemView keys on its audio wiring:
+    // toggling `useFixedAudio` swaps the media source under a live element, and
+    // a reused HTMLMediaElement can only ever have one MediaElementSourceNode.
+    // A fresh element per source keeps that invariant trivially true.
     <Audio
+      key={src}
       src={src}
       startFrom={startFrom}
       endAt={endAt}
