@@ -56,6 +56,100 @@ function exportConcurrency(): number {
 }
 
 /**
+ * Rough memory a render needs, in bytes, for one frame size and worker count.
+ *
+ * HEURISTIC, calibrated on this box rather than derived — a decoded frame is
+ * only the visible part of the cost (Chromium tab, swiftshader raster surfaces,
+ * the decoder's own buffers, the encoder pipeline all scale with frame area
+ * too). Two measured points anchor it:
+ *
+ *   1080x1920 (2.07MP) FAILED with ~0.95GB free, even at concurrency 1
+ *    720x1280 (0.92MP) SUCCEEDED with ~0.95GB free
+ *
+ * and the same 1920x1440 (2.76MP) footage exported fine hours earlier when the
+ * machine had room — so this is a moving environmental limit, not a codec or
+ * file property. The multiplier puts the cutoff between those two points.
+ */
+function estimateRenderMemoryBytes(
+  width: number,
+  height: number,
+  concurrency: number,
+): number {
+  const frameBytes = Math.max(1, width) * Math.max(1, height) * 4;
+  const BASE = 350 * 1024 * 1024; // browser + encoder, independent of size
+  const PER_WORKER_FRAMES = 64; // in-flight + decoder + raster surfaces
+  return BASE + frameBytes * PER_WORKER_FRAMES * Math.max(1, concurrency);
+}
+
+/**
+ * Refuse a render that cannot fit in free memory, with an error that says so.
+ *
+ * Without this the failure surfaces from the compositor as
+ *
+ *   Compositor error: No frame found at position 36352 for source …
+ *
+ * which reads as a corrupt, unseekable, or wrong-codec file. It is none of
+ * those: the frame exists and the file is fine, the allocation for it just
+ * failed. That message cost a long investigation down through keyframe density,
+ * worker concurrency, container timebases and audio streams before free memory
+ * turned out to be the whole story — so the point of this guard is diagnostic
+ * honesty, not cleverness. Returns the concurrency to use (reduced to fit when
+ * that is enough) and throws only when even a single worker cannot fit.
+ *
+ * Set LYRA_SKIP_MEMORY_PREFLIGHT=1 to bypass — the estimate is a heuristic and
+ * should never be the reason a render that WOULD have worked is refused.
+ */
+function preflightMemory(
+  width: number,
+  height: number,
+  requested: number,
+): number {
+  if (process.env.LYRA_SKIP_MEMORY_PREFLIGHT === "1") return requested;
+  const free = freemem();
+  if (!Number.isFinite(free) || free <= 0) return requested;
+  for (let c = requested; c >= 1; c--) {
+    if (estimateRenderMemoryBytes(width, height, c) <= free) {
+      if (c < requested) {
+        console.log(
+          `[lyra-engine] render memory tight (${mb(free)} free): concurrency ${requested} -> ${c}`,
+        );
+      }
+      return c;
+    }
+  }
+  const need = estimateRenderMemoryBytes(width, height, 1);
+  throw new Error(
+    `NOT_ENOUGH_MEMORY: rendering ${width}x${height} needs roughly ${mb(need)} ` +
+      `but only ${mb(free)} is free. The frames are fine — the machine cannot ` +
+      `hold them. Close some applications and retry, export a smaller size, or ` +
+      `set LYRA_SKIP_MEMORY_PREFLIGHT=1 to try anyway.`,
+  );
+}
+
+function mb(bytes: number): string {
+  return `${Math.round(bytes / 1024 / 1024)}MB`;
+}
+
+/**
+ * Ceiling for Remotion's decoded-frame cache, in bytes.
+ *
+ * Sized against FREE memory rather than installed memory, because installed is
+ * not what the render gets. Falls back to a conservative fixed budget when the
+ * OS figure is unavailable, and is env-overridable for a dedicated render host
+ * where a much larger cache is a straight speed win.
+ */
+function offthreadCacheBytes(): number {
+  const env = Number(process.env.LYRA_OFFTHREAD_CACHE_MB);
+  if (Number.isFinite(env) && env >= 32) return Math.floor(env) * 1024 * 1024;
+  const freeBytes = freemem();
+  // Half of what is free, clamped to [128MB, 1GB]. Half leaves room for the
+  // Chromium workers themselves, which are the other big consumer.
+  const half = Number.isFinite(freeBytes) && freeBytes > 0 ? freeBytes / 2 : 0;
+  const clamped = Math.min(1024 * 1024 * 1024, Math.max(128 * 1024 * 1024, half));
+  return Math.floor(clamped);
+}
+
+/**
  * Fail any export left mid-flight by a restart. Call once at boot, after initDb.
  *
  * The queue is in-memory, so a restart drops the worker and every queued job
@@ -164,6 +258,15 @@ async function dirSize(dir: string): Promise<number> {
 
 export interface ExportOpts extends CanvasOverrides {
   crf?: number;
+  /**
+   * Override the frame-render worker count for this job (see
+   * exportConcurrency). Exposed because concurrency is the prime suspect
+   * whenever the compositor reports "No frame found at position": every worker
+   * seeks into the same source file independently, and a project built from one
+   * long clip concentrates all of that on a single file. Being able to pin a
+   * single export to 1 turns that from a guess into a measurement.
+   */
+  concurrency?: number;
   // Inherits `docOverride?: Project` from CanvasOverrides (15-P2 export matrix):
   // when set, the queued job renders that in-memory doc verbatim (already
   // resized + reframed to the target aspect) instead of loading the stored
@@ -299,13 +402,35 @@ async function runJob(job: QueuedJob): Promise<void> {
       outputLocation,
       inputProps: asProps(inputProps),
       chromiumOptions: CHROMIUM_OPTIONS,
-      concurrency: exportConcurrency(),
+      concurrency: preflightMemory(
+        composition.width,
+        composition.height,
+        opts.concurrency ?? exportConcurrency(),
+      ),
       // Frames go straight into the encoder, so the intermediate format only
       // affects how fast Chromium can hand each frame over. JPEG encodes
       // markedly faster than PNG and its lossiness is invisible ahead of an
       // h264 pass that is about to quantise far harder than this does.
       imageFormat: "jpeg",
       jpegQuality: 90,
+      // Bound the compositor's decoded-frame cache.
+      //
+      // Left unset, Remotion sizes this against total system memory, which is
+      // the wrong quantity on a workstation that is already swapping: this box
+      // has 31.7GB installed but has been observed with 0.78GB actually free
+      // and 61GB committed. When the cache cannot get the memory it assumed, a
+      // frame that plainly exists in the file goes missing and the render dies
+      // with
+      //
+      //   Compositor error: No frame found at position 10752 for source …
+      //
+      // which reads as a corrupt or unseekable file and is nothing of the kind.
+      // Measured on a 13s 1080x1920 clip: failed at 0.70s and 1.03s — the very
+      // start of the video — while single-frame stills of the same composition
+      // always succeeded, because one frame is a trivial allocation. Sparse
+      // keyframes and worker concurrency were both ruled out first; it still
+      // failed at 1 worker against a CFR re-encode with a keyframe every second.
+      offthreadVideoCacheSizeInBytes: offthreadCacheBytes(),
       // BACKSTOP, not the fix: the real fix is input-props.ts serving the
       // smaller generated proxy for video so OffthreadVideo's one-time
       // full-file download rarely gets close to a timeout at all. This raises
