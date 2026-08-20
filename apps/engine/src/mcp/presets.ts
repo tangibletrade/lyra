@@ -126,6 +126,14 @@ export const MOTION_PRESETS: PresetDef[] = [
     durationHint: 4,
     props: ["handle", "name"],
   },
+  {
+    name: "nameTag",
+    title: "Name Tag",
+    category: "lower-thirds",
+    description: "A heavy all-caps nametag slams onto an accent slab — built for freeze-frame cast intros.",
+    durationHint: 2,
+    props: ["name", "role", "index", "total", "accentColor"],
+  },
 
   /* ---- info-cards ---- */
   {

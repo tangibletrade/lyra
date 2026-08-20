@@ -152,6 +152,15 @@ export const PRESET_REGISTRY: PresetDef[] = [
     durationHint: 4,
     previewFrame: 24,
   },
+  {
+    name: "nameTag",
+    title: "Name Tag",
+    category: "lower-thirds",
+    description: "A heavy all-caps nametag slams onto an accent slab — built for freeze-frame cast intros.",
+    defaultProps: { preset: "nameTag", name: "THE HOST", role: "", index: 0, total: 1 },
+    durationHint: 2,
+    previewFrame: 14,
+  },
 
   /* ---- info-cards ---- */
   {

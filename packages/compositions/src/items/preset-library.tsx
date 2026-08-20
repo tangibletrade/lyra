@@ -722,6 +722,114 @@ const LowerThirdSocial: React.FC<{ props: Props }> = ({ props }) => {
   );
 };
 
+
+/**
+ * nameTag — the cast-intro nametag (freeze-frame cast intro).
+ *
+ * Designed to be read in well under a second while the picture is frozen, so
+ * everything about it is loud: an all-caps heavy name on a solid accent slab
+ * that SLAMS in from the side (`useEnter(0, "slam")` — the overshoot spring) and
+ * settles under a hairline rule. During the hold nothing else on screen moves,
+ * so the slam has to carry the whole beat.
+ *
+ * Placement is canvas-agnostic and derived from the live `useVideoConfig()`
+ * aspect rather than a baked-in 16:9 assumption, because one planned cast intro
+ * gets rendered into 9:16, 1:1 and 16:9 drafts alike:
+ *   - portrait (aspect < 1): lower third, 22% up from the bottom
+ *   - landscape/square (aspect >= 1): lower-LEFT, 12% up from the bottom
+ *
+ * `index`/`total` let several tags coexist during one hold: each tag stacks a
+ * slot higher than the last and the type shrinks once there are three or more
+ * people, so a three-hander never collides or overflows the safe area.
+ */
+const NameTag: React.FC<{ props: Props }> = ({ props }) => {
+  const p = usePalette(props);
+  const { fps, width, height } = useVideoConfig();
+  const name = str(props, "name", str(props, "title", "THE HOST"));
+  const role = str(props, "role", str(props, "subtitle", ""));
+  const total = Math.max(1, Math.min(8, Math.round(num(props, "total", 1))));
+  const index = Math.max(0, Math.min(total - 1, Math.round(num(props, "index", 0))));
+
+  const e = useEnter(0, "slam");
+  const eRule = useEnter(d(0.12, fps), "smooth");
+  const eRole = useEnter(d(0.18, fps), "slide");
+
+  const portrait = width / height < 1;
+  // Shrink once the cast is a crowd so three stacked tags still fit.
+  const k = total >= 3 ? 0.78 : total === 2 ? 0.9 : 1;
+  const nameSize = Math.round((portrait ? 74 : 92) * k);
+  const roleSize = Math.round((portrait ? 26 : 30) * k);
+  // One stacked slot per person, measured off the name so it scales with `k`.
+  const slot = Math.round(nameSize * 1.85);
+  const onAccent = luminance(p.accent) > 0.55 ? "#0a0a0e" : "#ffffff";
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: portrait ? "7%" : "8%",
+        bottom: `calc(${portrait ? 22 : 12}% + ${index * slot}px)`,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "flex-start",
+        // The slam: in from the left, past the mark, back. The skew unwinds with it.
+        transform: `translateX(${ease(e, [0, 1], [-140, 0])}px) skewX(${ease(e, [0, 1], [-14, 0])}deg)`,
+        opacity: ease(e, [0, 0.28], [0, 1]),
+      }}
+    >
+      <div
+        style={{
+          background: p.accent,
+          padding: `${Math.round(nameSize * 0.14)}px ${Math.round(nameSize * 0.3)}px`,
+          borderRadius: 8,
+          boxShadow: accentGlow(p.accent),
+          transform: `scale(${ease(e, [0, 1], [1.1, 1])})`,
+          transformOrigin: "left center",
+        }}
+      >
+        <div
+          style={{
+            fontFamily: p.heading,
+            fontWeight: 900,
+            fontSize: nameSize,
+            lineHeight: 1,
+            letterSpacing: -Math.max(1, nameSize * 0.02),
+            textTransform: "uppercase",
+            // Punch out of the accent slab — the slab is the loud surface here.
+            color: onAccent,
+            whiteSpace: "nowrap",
+            textShadow: SHADOW.text,
+          }}
+        >
+          {name}
+        </div>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <DrawRule progress={eRule} color={p.text} width={Math.round(nameSize * 2.2)} height={3} />
+      </div>
+      {role && (
+        <div
+          style={{
+            marginTop: 10,
+            fontFamily: p.body,
+            fontSize: roleSize,
+            fontWeight: 700,
+            letterSpacing: capsTracking(roleSize),
+            textTransform: "uppercase",
+            color: p.text,
+            opacity: eRole,
+            transform: `translateY(${ease(eRole, [0, 1], [12, 0])}px)`,
+            textShadow: SHADOW.text,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {role}
+        </div>
+      )}
+    </div>
+  );
+};
+
 /* ========================================================================== */
 /* INFO CARDS                                                                 */
 /* ========================================================================== */
@@ -1783,6 +1891,7 @@ export const PRESET_COMPONENTS: Record<string, PresetComponent> = {
   lowerThirdMinimal: LowerThirdMinimal,
   lowerThirdBadge: LowerThirdBadge,
   lowerThirdSocial: LowerThirdSocial,
+  nameTag: NameTag,
   // info-cards
   slideUpPanel: SlideUpPanel,
   statCounter: StatCounter,

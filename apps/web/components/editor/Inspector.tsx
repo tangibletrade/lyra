@@ -1674,6 +1674,13 @@ const MG_FIELDS: Record<string, MgField[]> = {
     { key: "handle", label: "@handle", type: "text" },
     { key: "name", label: "Name", type: "text" },
   ],
+  nameTag: [
+    { key: "name", label: "Name", type: "text" },
+    { key: "role", label: "Role", type: "text" },
+    { key: "index", label: "Stack slot", type: "number" },
+    { key: "total", label: "Cast size", type: "number" },
+    { key: "accentColor", label: "Accent", type: "color" },
+  ],
   /* info-cards */
   slideUpPanel: [
     { key: "title", label: "Title", type: "text" },
