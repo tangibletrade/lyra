@@ -20,6 +20,7 @@ import { getClient } from "../db/client.js";
 import { broadcast } from "../ws.js";
 import { getServeUrl } from "./bundle.js";
 import { withSoftwareGlFallback } from "./chromium.js";
+import { applyMasterBusInPlace } from "./master-bus.js";
 import {
   buildInputProps,
   type CanvasOverrides,
@@ -459,6 +460,25 @@ async function runJob(job: QueuedJob): Promise<void> {
         });
       },
     }), `export ${jobId} renderMedia`);
+
+    // Programme limiter — the only thing that runs after renderMedia's
+    // server-side audio mix, and therefore the only place a ceiling can be
+    // enforced on what actually ships. Writes `<jobId>.master.mp4` and renames
+    // it over `<jobId>.mp4`, so `outputPathFor(jobId)` remains the contract and
+    // a crash mid-pass leaves the unlimited render in place. Never throws: a
+    // limiter must not be able to fail an export that already rendered.
+    const master = await applyMasterBusInPlace(
+      outputLocation,
+      resolve(RENDERS_DIR, `${jobId}.master.mp4`),
+    );
+    if (master.applied) {
+      // eslint-disable-next-line no-console
+      console.log(
+        `[lyra-render] export ${jobId} master bus: true peak ` +
+          `${master.truePeakDb?.toFixed(2) ?? "?"} dBTP, ` +
+          `${master.lufs?.toFixed(2) ?? "?"} LUFS`,
+      );
+    }
 
     row = await setStatus(row, {
       status: "done",
