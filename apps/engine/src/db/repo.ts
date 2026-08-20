@@ -56,6 +56,26 @@ export interface AssetMeta {
   hasAudio?: boolean;
   originalUrl: string;
   proxyUrl?: string;
+  /**
+   * Full-resolution constant-frame-rate copy with a keyframe every second,
+   * built at ingest ONLY for sources that probe sparse (media/keyframes.ts).
+   * The renderer prefers it over the original because it seeks accurately;
+   * it is not a proxy and not a resolution downgrade.
+   */
+  mezzanineUrl?: string;
+  /** Keyframe spacing measured at ingest; presence means "already probed". */
+  keyframeStats?: {
+    count: number;
+    meanGap: number;
+    maxGap: number;
+    probedSeconds: number;
+  };
+  /**
+   * Set when this asset IS a library sound effect (meme/sfx.ts), naming which
+   * one. The sound-design pass ingests each SFX once per project and reuses the
+   * asset; without this marker every placed click would create a duplicate row.
+   */
+  sfxName?: string;
   thumbUrl?: string;
   stripUrl?: string;
   waveformUrl?: string;

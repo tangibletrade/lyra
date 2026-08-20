@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { runFfmpeg, probe, FFPROBE_PATH } from "./ffmpeg.js";
+import { probeKeyframeGap, needsMezzanine, buildMezzanine } from "./keyframes.js";
 import { mediaQueue } from "./queue.js";
 import { getAsset, updateAsset, type AssetMeta } from "../db/repo.js";
 import { toAssetJson } from "./asset-json.js";
@@ -273,6 +274,39 @@ async function buildVideoDerivatives(
   proxyArgs.push(proxyPath);
   await runFfmpeg(proxyArgs);
   asset.proxyUrl = mediaUrl(projectId, assetId, "proxy.mp4");
+
+  // Render-safe mezzanine, but ONLY for sources that actually seek badly.
+  //
+  // Phone HEVC typically carries a keyframe every 3-4 seconds; Remotion seeks
+  // per frame, so those sources decode a long way forward for every frame it
+  // composites. A full-resolution CFR copy with a keyframe every second fixes
+  // that — at the cost of a second full-size file on disk, which is why the
+  // earlier unconditional version of this was reverted. Probing first means
+  // most footage pays nothing. See media/keyframes.ts for the measurements and
+  // for what this is explicitly NOT a fix for (the memory bug).
+  //
+  // Best-effort throughout: a probe or encode failure leaves the asset
+  // perfectly usable via its original, so it must never fail ingest.
+  const mezzMode = (process.env.LYRA_MEZZANINE ?? "auto").toLowerCase();
+  if (mezzMode !== "off") {
+    try {
+      const stats = asset.keyframeStats ?? (await probeKeyframeGap(input));
+      asset.keyframeStats = stats;
+      if (mezzMode === "force" || needsMezzanine(stats)) {
+        const mezzPath = resolve(dir, "mezzanine.mp4");
+        await buildMezzanine(input, mezzPath, hasAudio, asset.fps ?? 30);
+        asset.mezzanineUrl = mediaUrl(projectId, assetId, "mezzanine.mp4");
+        console.log(
+          `[mezzanine] ${assetId}: keyframe gap ${stats.maxGap.toFixed(2)}s max / ` +
+            `${stats.meanGap.toFixed(2)}s mean over ${stats.probedSeconds.toFixed(1)}s — built`,
+        );
+      }
+    } catch (err) {
+      console.warn(
+        `[mezzanine] ${assetId}: skipped — ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 
   // Thumbnail at 25% duration, 320w. Nice-to-have: swallow failures.
   const seek = asset.duration != null ? asset.duration * 0.25 : 0;

@@ -46,6 +46,17 @@ export interface AssetJson {
   analysis?: Record<string, string>;
   /** Short summary of the transcript (first ~200 chars) for quick scanning. */
   transcriptSummary?: string;
+  /** Render-safe CFR intermediate, present only for sparse-keyframe sources. */
+  mezzanineUrl?: string;
+  /** Keyframe spacing measured at ingest. */
+  keyframeStats?: {
+    count: number;
+    meanGap: number;
+    maxGap: number;
+    probedSeconds: number;
+  };
+  /** Names the library sound effect this asset is a copy of, if any. */
+  sfxName?: string;
   /** Wave 5: style/inspiration reference flag. */
   isReference?: boolean;
   /** Wave 5: derived transparent PNG URL after background removal. */
@@ -126,6 +137,9 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     speakerNames: a.speakerNames,
     analysis: a.analysis,
     transcriptSummary: transcriptSummary(a.transcript),
+    mezzanineUrl: a.mezzanineUrl,
+    keyframeStats: a.keyframeStats,
+    sfxName: a.sfxName,
     isReference: a.isReference,
     backgroundRemoved: a.backgroundRemoved,
     audioFixedUrl: a.audioFixedUrl,

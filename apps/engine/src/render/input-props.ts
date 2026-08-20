@@ -12,9 +12,13 @@ import { PORT } from "../paths.js";
  * itself over http://localhost:<PORT>/media/... — the engine is up during the
  * render, and OffthreadVideo/Img in headless Chrome fetch these over HTTP.
  *
- * CONTRACT: export uses `originalUrl` — full source resolution, as the README
- * promises. `preferProxy` opts a single render down to the 720p proxy for
- * draft speed; it is never the default.
+ * CONTRACT: export uses full source resolution, as the README promises —
+ * `originalUrl`, or `mezzanineUrl` when the source probed sparse at ingest.
+ * The mezzanine is NOT a downgrade: it is the same pixel dimensions, re-encoded
+ * constant-frame-rate with a keyframe every second so per-frame seeking is
+ * accurate (media/keyframes.ts explains why phone HEVC needs it). `preferProxy`
+ * is the only thing that lowers resolution — it opts a single render down to
+ * the 720p proxy for draft speed, and it is never the default.
  *
  * Why that needs saying: the export-reliability investigation found a real
  * problem here and proposed swapping to the proxy wholesale. That does fix the
@@ -109,7 +113,12 @@ async function buildAssetMap(
     const src = absoluteMediaUrl(
       preferProxy && a.kind === "video" && a.proxyUrl
         ? a.proxyUrl
-        : a.originalUrl,
+        : // Prefer the mezzanine when one exists: same resolution as the
+          // original, but a keyframe every second instead of every 3-4, so
+          // OffthreadVideo's per-frame seeks land accurately. Only sparse
+          // sources have one (media/keyframes.ts), so most assets fall through
+          // to the original exactly as before.
+          (a.kind === "video" && a.mezzanineUrl) || a.originalUrl,
     );
     assets[a.id] = {
       src,
