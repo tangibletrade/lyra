@@ -1,8 +1,5 @@
-import { resolve } from "node:path";
 import { findItem, type Project } from "@lyra/timeline";
-import { MEDIA_DIR } from "../paths.js";
-import { decodeAudio22k } from "../ai/beats.js";
-import { timelineWords } from "../ai/transcript-map.js";
+import { rankWordsByLoudness } from "../ai/cue-points.js";
 import { extractFrame } from "../services/thumbnails.js";
 import { prepareAddSfx } from "./sfx.js";
 import type { AssetMeta } from "../db/repo.js";
@@ -45,13 +42,6 @@ function requireItem(project: Project, itemId: string) {
 /** Clamp an item-local time into [0, duration]. */
 function clampLocal(t: number, duration: number): number {
   return Math.max(0, Math.min(t, duration));
-}
-
-function originalPathFor(asset: AssetMeta): string | null {
-  const url = asset.originalUrl;
-  const prefix = "/media/";
-  if (!url.startsWith(prefix)) return null;
-  return resolve(MEDIA_DIR, url.slice(prefix.length));
 }
 
 /* -------------------------------- crashZoom ------------------------------- */
@@ -359,11 +349,15 @@ export async function planEmphasisZooms(
     return { ops: [], summary: "emphasisZooms: memeIntensity 0 — no zooms.", words: [] };
   }
 
-  // Words for this item, on the timeline clock.
-  const words = timelineWords(project, assets, {}).filter(
-    (w) => w.itemId === args.itemId,
-  );
-  if (words.length === 0) {
+  // Words for this item, scored by the SHARED loudness ranker (ai/cue-points.ts)
+  // — the same one `collectCuePoints` feeds to retention punch-ins, so "the
+  // loudest words" means one thing across the whole pipeline. It handles the
+  // decode, the trim/speed mapping and the per-asset PCM cache.
+  const { words: scored, hasAudio } = await rankWordsByLoudness(project, assets, {
+    itemId: args.itemId,
+    minChars: 3, // skip tiny filler words
+  });
+  if (scored.length === 0) {
     return {
       ops: [],
       summary: "emphasisZooms: no transcript words on this item.",
@@ -371,44 +365,9 @@ export async function planEmphasisZooms(
     };
   }
 
-  // Decode the backing asset's audio once for RMS analysis.
-  const asset = assets.find((a) => a.id === (item as { assetId: string }).assetId);
-  const input = asset ? originalPathFor(asset) : null;
-  let pcm: Float32Array | null = null;
-  if (input) {
-    try {
-      pcm = await decodeAudio22k(input);
-    } catch {
-      pcm = null;
-    }
-  }
-  const SR = 22050;
-  const trimStart = (item as { trimStart: number }).trimStart;
-  const speed =
-    "timeRemap" in item && (item as { timeRemap?: { speed: number } }).timeRemap
-      ? (item as { timeRemap: { speed: number } }).timeRemap.speed
-      : 1;
-
-  const rmsAt = (timelineStart: number, timelineEnd: number): number => {
-    if (!pcm) return 0;
-    // Map timeline time back to source seconds → PCM sample index.
-    const srcStart = trimStart + (timelineStart - item.start) * speed;
-    const srcEnd = trimStart + (timelineEnd - item.start) * speed;
-    const i0 = Math.max(0, Math.floor(srcStart * SR));
-    const i1 = Math.min(pcm.length, Math.ceil(srcEnd * SR));
-    if (i1 <= i0) return 0;
-    let sum = 0;
-    for (let i = i0; i < i1; i++) sum += pcm[i]! * pcm[i]!;
-    return Math.sqrt(sum / (i1 - i0));
-  };
-
-  const scored = words
-    .map((w) => ({ text: w.text, atSeconds: (w.start + w.end) / 2, start: w.start, end: w.end, rms: rmsAt(w.start, w.end) }))
-    .filter((w) => w.text.trim().length >= 3); // skip tiny filler words
-
   // If we have loudness, pick the loudest; otherwise fall back to evenly spaced.
   let picks: typeof scored;
-  if (pcm) {
+  if (hasAudio) {
     picks = [...scored].sort((a, b) => b.rms - a.rms).slice(0, cap);
   } else {
     const stride = Math.max(1, Math.floor(scored.length / cap));
@@ -424,21 +383,27 @@ export async function planEmphasisZooms(
   }
 
   const itemDur = item.end - item.start;
+  // Base scale respected, exactly as `crashZoom` does. Hardcoding 1 here used to
+  // snap the item back to an absolute 1.0 at every zoom, which silently undid
+  // the cover-fit crop a reference draft writes (`transform.scale > 1`) for
+  // landscape footage on a vertical canvas — the shot letterboxed mid-zoom.
+  const baseScale = item.transform.scale ?? 1;
+  const popScale = baseScale * 1.15;
   const ops: OpSpecLite[] = [];
   for (const p of spaced) {
     const center = clampLocal(p.atSeconds - item.start, itemDur);
     const half = 0.1;
     const kfs = [
-      { property: "transform.scale", time: clampLocal(center - half, itemDur), value: 1, easing: "easeOut" as const },
-      { property: "transform.scale", time: center, value: 1.15, easing: "easeInOut" as const },
-      { property: "transform.scale", time: clampLocal(center + half, itemDur), value: 1, easing: "easeIn" as const },
+      { property: "transform.scale", time: clampLocal(center - half, itemDur), value: baseScale, easing: "easeOut" as const },
+      { property: "transform.scale", time: center, value: popScale, easing: "easeInOut" as const },
+      { property: "transform.scale", time: clampLocal(center + half, itemDur), value: baseScale, easing: "easeIn" as const },
     ].filter((k, i, arr) => i === 0 || k.time > arr[i - 1]!.time);
     ops.push({ op: "writeKeyframes", args: { itemId: args.itemId, keyframes: kfs, mode: "merge" } });
   }
 
   return {
     ops,
-    summary: `Placed ${spaced.length} emphasis zoom(s) on ${args.itemId}${pcm ? " at the loudest words" : " (evenly spaced — no audio)"}, capped by meme intensity ${intensity}.`,
+    summary: `Placed ${spaced.length} emphasis zoom(s) on ${args.itemId}${hasAudio ? " at the loudest words" : " (evenly spaced — no audio)"}, capped by meme intensity ${intensity}.`,
     words: spaced.map((p) => ({ text: p.text, atSeconds: p.atSeconds, rms: Math.round(p.rms * 1000) / 1000 })),
   };
 }
