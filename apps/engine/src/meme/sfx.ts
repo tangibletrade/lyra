@@ -264,7 +264,7 @@ export async function ensureSfxAsset(projectId: string, name: string): Promise<A
   const existing = await findSfxAsset(projectId, name);
   if (existing) return existing;
 
-  const key = `${projectId} ${name}`;
+  const key = `${projectId}\u0000${name}`;
   const pending = inflight.get(key);
   if (pending) return pending;
 

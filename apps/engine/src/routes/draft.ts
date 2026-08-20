@@ -7,6 +7,10 @@ import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import { planGradeMatch, GradeError } from "../ai/grade-ops.js";
 import { planAudioFixOps } from "../ai/audio-ops.js";
 import { planDuckOps } from "../ai/ducking.js";
+import { planCastIntro, CastIntroError } from "../ai/cast-intro.js";
+import { planRetentionPunchIns, PunchInError, type PunchInSnap } from "../meme/punch-ins.js";
+import { planSoundDesign, SoundDesignError } from "../ai/sound-design.js";
+import { collectCuePoints, type CuePoints } from "../ai/cue-points.js";
 import { applyOps, type OpSpec } from "../services/apply-ops.js";
 import { applyOp } from "../ops-registry.js";
 
@@ -53,6 +57,14 @@ export interface DraftBuildOptions {
   masterLoudness?: boolean;
   /** Mutation-log label; defaults to "draft/build". */
   label?: string;
+  /**
+   * The three creative stages. Default ON for /draft/auto and the autoEdit
+   * MCP tool, OFF for /draft/build — so the reference-matching path keeps
+   * behaving exactly as it did before these existed.
+   */
+  castIntro?: boolean;
+  punchIns?: boolean;
+  soundDesign?: boolean;
 }
 
 /** Thrown with a stable HTTP-shaped code so both REST and MCP can map it. */
@@ -296,6 +308,59 @@ export async function planAutoEdit(
   }
 
   /* -------------------------------------------------------------------- */
+  /* Stage 3b: cast intro — the ~2s freeze with nametags.                   */
+  /*                                                                        */
+  /* Runs AFTER captions and BEFORE everything that reasons in timeline     */
+  /* seconds, because it is the one stage that changes the time base: it    */
+  /* splits at the hook, ripples every track by the hold and drops the      */
+  /* frozen frame into the gap. Captions must already be real items so they */
+  /* ripple with everything else; punch-ins and sound design must come      */
+  /* after so their cue times are the final ones.                           */
+  /* -------------------------------------------------------------------- */
+  let dingCues: number[] = [];
+  if (opts.castIntro) {
+    try {
+      const intro = await planCastIntro(projectId, doc, assets, {
+        replace: opts.replace,
+      });
+      if (fold(intro.ops, "castIntro")) {
+        dingCues = intro.dingCues;
+        const named = intro.cast.filter((c) => c.fromUser).length;
+        stages.push({
+          stage: "castIntro",
+          status: "applied",
+          message:
+            `Froze ${intro.hold.toFixed(1)}s at ${intro.at.toFixed(1)}s to introduce ` +
+            `${intro.cast.map((c) => c.label).join(", ")}` +
+            (named < intro.cast.length
+              ? ` (${intro.cast.length - named} unnamed — set speakerNames to label them).`
+              : "."),
+        });
+      }
+    } catch (err) {
+      // A creative stage must never take the build down. CastIntroError covers
+      // the preconditions it knows about, but frame extraction shells out to
+      // ffmpeg and throws plain Errors (ASSET_PATH_UNRESOLVED, a missing file,
+      // a decode failure) — those degrade this stage to "skipped" too, exactly
+      // as the audio stage has always done.
+      const typed = err instanceof CastIntroError;
+      stages.push({
+        stage: "castIntro",
+        status: "skipped",
+        message: err instanceof Error ? err.message : "Cast intro failed unexpectedly.",
+        code: typed ? (err as InstanceType<typeof CastIntroError>).code : "CAST_INTRO_ERROR",
+      });
+    }
+  } else {
+    stages.push({
+      stage: "castIntro",
+      status: "skipped",
+      message: "castIntro not requested.",
+      code: "NOT_REQUESTED",
+    });
+  }
+
+  /* -------------------------------------------------------------------- */
   /* Stage 4: grade                                                        */
   /* -------------------------------------------------------------------- */
   if (!reference) {
@@ -325,6 +390,92 @@ export async function planAutoEdit(
   }
 
   /* -------------------------------------------------------------------- */
+  /* Stage 4b: punch-ins — retention framing snaps.                         */
+  /*                                                                        */
+  /* After grade (which is timing-neutral) and after the cast intro, so the */
+  /* snap times are final. Shares its cut/clause/keyword analysis with the  */
+  /* sound design stage below via `cues`, so the two agree on where the     */
+  /* cuts are by construction rather than by coincidence.                   */
+  /* -------------------------------------------------------------------- */
+  let cues: CuePoints | undefined;
+  let snaps: PunchInSnap[] = [];
+  if (opts.punchIns) {
+    try {
+      cues = await collectCuePoints(projectId, doc, assets);
+      const plan = await planRetentionPunchIns(projectId, doc, assets, {});
+      if (fold(plan.ops, "punchIns")) {
+        snaps = plan.snaps;
+        const tight = plan.snaps.filter((s) => s.to === "tight").length;
+        stages.push({
+          stage: "punchIns",
+          status: "applied",
+          message: `${plan.snaps.length} framing snap(s) — ${tight} in, ${plan.snaps.length - tight} out.`,
+        });
+      }
+    } catch (err) {
+      const typed = err instanceof PunchInError;
+      stages.push({
+        stage: "punchIns",
+        status: "skipped",
+        message: err instanceof Error ? err.message : "Punch-ins failed unexpectedly.",
+        code: typed ? (err as InstanceType<typeof PunchInError>).code : "PUNCH_IN_ERROR",
+      });
+    }
+  } else {
+    stages.push({
+      stage: "punchIns",
+      status: "skipped",
+      message: "punchIns not requested.",
+      code: "NOT_REQUESTED",
+    });
+  }
+
+  /* -------------------------------------------------------------------- */
+  /* Stage 4c: sound design — the only writer of SFX.                       */
+  /*                                                                        */
+  /* Consumes the cast intro's ding cues and the punch-in snap times, which */
+  /* is why it has to be last of the creative stages. Its asset ids are     */
+  /* handed to the audio stage below so the duck does not lower the clicks  */
+  /* and dings under the voice they exist to punctuate.                     */
+  /* -------------------------------------------------------------------- */
+  let sfxAssetIds: string[] = [];
+  if (opts.soundDesign) {
+    try {
+      const plan = await planSoundDesign(projectId, doc, assets, {
+        snaps,
+        dingCues,
+        cuePoints: cues,
+      });
+      if (fold(plan.ops, "soundDesign")) {
+        sfxAssetIds = plan.sfxAssetIds;
+        const byReason = new Map<string, number>();
+        for (const p of plan.placements) byReason.set(p.reason, (byReason.get(p.reason) ?? 0) + 1);
+        const breakdown = [...byReason.entries()].map(([r, n]) => `${n} ${r}`).join(", ");
+        stages.push({
+          stage: "soundDesign",
+          status: "applied",
+          message: `${plan.placements.length} sound(s) on the ${plan.trackName} track — ${breakdown}.`,
+        });
+      }
+    } catch (err) {
+      const typed = err instanceof SoundDesignError;
+      stages.push({
+        stage: "soundDesign",
+        status: "skipped",
+        message: err instanceof Error ? err.message : "Sound design failed unexpectedly.",
+        code: typed ? (err as InstanceType<typeof SoundDesignError>).code : "SOUND_DESIGN_ERROR",
+      });
+    }
+  } else {
+    stages.push({
+      stage: "soundDesign",
+      status: "skipped",
+      message: "soundDesign not requested.",
+      code: "NOT_REQUESTED",
+    });
+  }
+
+  /* -------------------------------------------------------------------- */
   /* Stage 5: audio — clean/normalize the placed clips' own audio, then    */
   /* duck any remaining bed under speech. 11 clips off 11 different        */
   /* cameras otherwise play back at whatever level each one recorded at.   */
@@ -343,7 +494,15 @@ export async function planAutoEdit(
     // returns ops rather than applying them, so the duck lands in this batch
     // instead of being a second mutation. It is always safe to call, returning
     // no ops when there are no speech spans rather than throwing.
-    const duck = planDuckOps(doc, assets, {});
+    // excludeItemIds keeps the sound-design layer's clicks and dings out of
+    // the duck. The default policy ducks every non-speech audio item, which
+    // would quietly lower the exact sounds that were placed to punctuate the
+    // voice — the opposite of the intent.
+    const sfxItemIds = doc.tracks
+      .flatMap((t) => t.items)
+      .filter((i) => i.type === "audio" && sfxAssetIds.includes((i as { assetId?: string }).assetId ?? ""))
+      .map((i) => i.id);
+    const duck = planDuckOps(doc, assets, { excludeItemIds: sfxItemIds });
     fold(duck.ops, "audio");
 
     const duckedCount = duck.results.length;
@@ -478,6 +637,21 @@ draftRoute.post("/:id/draft/build", async (c) => {
   }
 });
 
+
+/**
+ * The auto-edit path turns the three creative stages on unless the caller says
+ * otherwise; /draft/build leaves them off so the reference-matching flow keeps
+ * behaving exactly as it did before they existed.
+ */
+function withAutoDefaults(body: DraftBuildOptions): DraftBuildOptions {
+  return {
+    castIntro: true,
+    punchIns: true,
+    soundDesign: true,
+    ...body,
+  };
+}
+
 /**
  * Plan the auto-edit WITHOUT a reference requirement and WITHOUT applying it.
  * Returns `{ops, stages, referenceFilename?}` so the editor can post the ops
@@ -495,7 +669,7 @@ draftRoute.post("/:id/draft/auto/plan", async (c) => {
     .catch(() => ({}) as Record<string, never>);
 
   try {
-    const plan = await planAutoEdit(projectId, body);
+    const plan = await planAutoEdit(projectId, withAutoDefaults(body));
     return c.json(plan);
   } catch (err) {
     if (err instanceof DraftBuildRequestError) {
@@ -516,7 +690,10 @@ draftRoute.post("/:id/draft/auto", async (c) => {
     .catch(() => ({}) as Record<string, never>);
 
   try {
-    const result = await buildReferenceDraft(projectId, { ...body, label: "draft/auto" });
+    const result = await buildReferenceDraft(projectId, {
+      ...withAutoDefaults(body),
+      label: "draft/auto",
+    });
     return c.json(result);
   } catch (err) {
     if (err instanceof DraftBuildRequestError) {

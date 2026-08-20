@@ -2625,7 +2625,14 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
       guard(async () => {
         const id = await resolveProjectId(projectId);
         try {
-          const result = await buildReferenceDraft(id, { trackId, replace, label: "autoEdit" });
+          const result = await buildReferenceDraft(id, {
+            trackId,
+            replace,
+            castIntro: true,
+            punchIns: true,
+            soundDesign: true,
+            label: "autoEdit",
+          });
           return jsonContent(result);
         } catch (err) {
           if (err instanceof DraftBuildRequestError) {
