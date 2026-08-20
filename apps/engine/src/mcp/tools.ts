@@ -2578,7 +2578,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
     "buildReferenceDraft",
     {
       description:
-        "One call, whole rough draft: place shot-matched footage to reproduce the reference video's shot count/order/durations (ai/reference-draft.ts), then chain pacing (matchReferencePacing), captions, and colour grade on top — each applied through the normal mutation path, so every stage lands as its own undo step and the editor updates live. On an empty timeline this is the difference between 'planned' and 'built'. Each stage after placement is best-effort: a stage whose precondition doesn't hold (no transcript, nothing to tighten, already within grade tolerance) is reported skipped with its reason, and stages already applied are NOT undone. Re-running on an already-populated timeline no-ops the placement stage (reports 'skipped') unless replace:true, which clears the previously-placed clips first — it never doubles them. Requires an analysed reference (setReferenceVideo + scene detection) and at least one non-reference video/image asset — errors NO_REFERENCE / NO_FOOTAGE / NOTHING_TO_PLACE name the specific reason placement couldn't run.",
+        "One call, whole rough draft: place shot-matched footage to reproduce the reference video's shot count/order/durations (ai/reference-draft.ts), then chain pacing (matchReferencePacing), captions, colour grade and audio levelling/ducking on top. The WHOLE build lands as a SINGLE undo step (one applyOps, one version bump) — it is not one undo per stage. On an empty timeline this is the difference between 'planned' and 'built'. Each stage is best-effort: a stage whose precondition doesn't hold (no transcript, nothing to tighten, already within grade tolerance) is reported skipped with its reason, and the other stages' ops still land. Re-running on an already-populated timeline no-ops the placement stage (reports 'skipped') unless replace:true, which clears the previously-placed clips first — it never doubles them. A reference is OPTIONAL: without one, the three stages that need it (place, pacing, grade) report skipped with code NO_REFERENCE and captions + audio still run — use autoEdit for that case, it is the same builder under a clearer name.",
       inputSchema: {
         ...projectIdParam,
         assetId: z
@@ -2597,6 +2597,35 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
         const id = await resolveProjectId(projectId);
         try {
           const result = await buildReferenceDraft(id, { assetId, trackId, replace });
+          return jsonContent(result);
+        } catch (err) {
+          if (err instanceof DraftBuildRequestError) {
+            throw new Error(`${err.code}: ${err.message}`);
+          }
+          throw err;
+        }
+      }),
+  );
+
+  server.registerTool(
+    "autoEdit",
+    {
+      description:
+        "Auto-edit the project WITHOUT needing a reference video — the fast path from raw footage to a watchable cut. Runs the same staged builder as buildReferenceDraft (captions from the footage's own transcript, audio levelling, ducking; plus place/pacing/grade when a reference happens to exist) and lands the whole thing as ONE undo step. Use this whenever the user says 'edit this', 'make it punchy', 'clean this up' and has not supplied something to imitate; use buildReferenceDraft when they explicitly want a specific reference video matched. Every stage is best-effort and reports applied/skipped with a reason, so a project with no transcript still gets whatever else could run rather than an error.",
+      inputSchema: {
+        ...projectIdParam,
+        trackId: z.string().optional().describe("Target track for any placed clips."),
+        replace: z
+          .boolean()
+          .optional()
+          .describe("Rebuild the placed clips even if the timeline already has some (default false = no-op)."),
+      },
+    },
+    async ({ projectId, trackId, replace }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        try {
+          const result = await buildReferenceDraft(id, { trackId, replace, label: "autoEdit" });
           return jsonContent(result);
         } catch (err) {
           if (err instanceof DraftBuildRequestError) {

@@ -1022,12 +1022,11 @@ export const engine = {
    * `planCaptions`/`planPacing`, so the editor posts them through a single
    * `postOpsBatch`/`runOps` call for one undo step.
    *
-   * Deliberately calls `/draft/plan`, not the newer `/draft/build` (which
-   * applies place+pacing+captions+grade server-side): `/draft/build` runs
-   * each stage through its own `applyOps` call, so it lands as multiple undo
-   * snapshots, not one — see services/apply-ops.ts's per-call
-   * `pushUndoSnapshot`. `/draft/plan` stays the only path that satisfies the
-   * single-undo contract this wrapper shares with its neighbours.
+   * Calls `/draft/plan` — placement only, and it requires a reference. For the
+   * full staged edit use `planAutoEdit` below, which returns the whole batch
+   * unapplied and does not require a reference. (Both satisfy the single-undo
+   * contract this wrapper shares with its neighbours; so does the server-side
+   * `/draft/build` now, but planning client-side keeps the undo entry local.)
    *
    * Throws EngineError with code NO_REFERENCE (no analyzed reference set),
    * NO_REFERENCE_RHYTHM (reference has no scene-cut data), or
@@ -1050,6 +1049,35 @@ export const engine = {
       }>;
       referenceFilename: string;
     }>(`/api/projects/${encodeURIComponent(id)}/draft/plan`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  /**
+   * Plan the full auto-edit and return the ops UNAPPLIED, so the editor lands
+   * the whole thing as one undo via `runOps` — same contract as `planCaptions`
+   * / `planPacing` / `planDraft`.
+   *
+   * Unlike `planDraft`, a reference video is optional: the stages that need one
+   * (place, pacing, grade) come back `status: "skipped"` with code
+   * NO_REFERENCE, and captions + audio still run off the footage's own
+   * transcript. `stages` is the per-stage report to surface in the UI — a
+   * skipped stage is normal, not an error.
+   */
+  planAutoEdit: (
+    id: string,
+    opts?: { assetId?: string; trackId?: string; replace?: boolean; masterLoudness?: boolean },
+  ) =>
+    req<{
+      ops: Array<{ op: string; args: Record<string, unknown> }>;
+      stages: Array<{
+        stage: string;
+        status: "applied" | "skipped";
+        message: string;
+        code?: string;
+      }>;
+      referenceFilename?: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/draft/auto/plan`, {
       method: "POST",
       body: JSON.stringify(opts ?? {}),
     }),

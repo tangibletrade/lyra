@@ -1,5 +1,5 @@
 import type { Project } from "@lyra/timeline";
-import { listAssets } from "../db/repo.js";
+import { listAssets, type AssetMeta } from "../db/repo.js";
 import { loadProject } from "../mcp/helpers.js";
 import { applyOps, type OpSpec, type MutationSource } from "../services/apply-ops.js";
 import { createCheckpoint } from "../services/checkpoints.js";
@@ -233,25 +233,39 @@ export function computeDuckKeyframes(
 
 /* ------------------------------ orchestration ----------------------------- */
 
+export interface DuckPlan {
+  ops: OpSpec[];
+  duckTo: number;
+  padding: number;
+  speechSpans: DuckSpan[];
+  results: DuckedItemResult[];
+  skipped: Array<{ itemId: string; reason: string }>;
+}
+
 /**
- * Duck music/audio under speech across a project. Returns the ducking plan +
- * the version after the ops land. `targetItemIds` limits which items get
- * ducked; by default every audio item that is NOT itself a speech source and
- * overlaps a speech span is ducked.
+ * Pure planner: work out the ducking ops for an in-memory project without
+ * touching the database. `duckProject` below is this plus a checkpoint and one
+ * applyOps; the auto-edit pipeline (routes/draft.ts) folds these ops into its
+ * own single-undo batch instead, which is why the planning half has to be
+ * callable on a doc that hasn't been saved yet.
+ *
+ * `targetItemIds` limits which items get ducked; by default every audio item
+ * that is NOT itself a speech source and overlaps a speech span is ducked.
+ * `excludeItemIds` subtracts from whichever set that produces — the sound
+ * design layer passes its own SFX item ids so the clicks and dings it just
+ * placed are never ducked under the voice they are meant to punctuate.
  */
-export async function duckProject(
-  projectId: string,
+export function planDuckOps(
+  project: Project,
+  assets: AssetMeta[],
   params: {
     targetItemIds?: string[];
+    excludeItemIds?: string[];
     duckTo?: number;
     padding?: number;
     restoreGap?: number;
-    source?: MutationSource;
   } = {},
-): Promise<DuckResult> {
-  const project = await loadProject(projectId);
-  const assets = await listAssets(projectId);
-
+): DuckPlan {
   const duckTo = clamp01(params.duckTo ?? DEFAULT_DUCK_TO);
   const padding = Math.max(0, params.padding ?? DEFAULT_PADDING);
   const restoreGap = Math.max(0, params.restoreGap ?? DEFAULT_RESTORE_GAP);
@@ -263,6 +277,10 @@ export async function duckProject(
     params.targetItemIds && params.targetItemIds.length
       ? new Set(params.targetItemIds)
       : null;
+  const excludeIds =
+    params.excludeItemIds && params.excludeItemIds.length
+      ? new Set(params.excludeItemIds)
+      : null;
 
   const skipped: Array<{ itemId: string; reason: string }> = [];
   const results: DuckedItemResult[] = [];
@@ -270,8 +288,7 @@ export async function duckProject(
 
   if (speechSpans.length === 0) {
     return {
-      version: project.version,
-      checkpointId: null,
+      ops: [],
       duckTo,
       padding,
       speechSpans: [],
@@ -281,6 +298,10 @@ export async function duckProject(
   }
 
   for (const item of audibleItems(project)) {
+    if (excludeIds?.has(item.id)) {
+      skipped.push({ itemId: item.id, reason: "explicitly excluded" });
+      continue;
+    }
     if (wantIds) {
       if (!wantIds.has(item.id)) continue;
     } else {
@@ -314,36 +335,64 @@ export async function duckProject(
     });
   }
 
-  if (ops.length === 0) {
+  return { ops, duckTo, padding, speechSpans, results, skipped };
+}
+
+/**
+ * Duck music/audio under speech across a project: plan, checkpoint, apply.
+ * Returns the ducking plan + the version after the ops land. Callers that need
+ * the ops folded into a larger batch should use `planDuckOps` instead.
+ */
+export async function duckProject(
+  projectId: string,
+  params: {
+    targetItemIds?: string[];
+    excludeItemIds?: string[];
+    duckTo?: number;
+    padding?: number;
+    restoreGap?: number;
+    source?: MutationSource;
+  } = {},
+): Promise<DuckResult> {
+  const project = await loadProject(projectId);
+  const assets = await listAssets(projectId);
+
+  const plan = planDuckOps(project, assets, params);
+
+  if (plan.ops.length === 0) {
     return {
       version: project.version,
       checkpointId: null,
-      duckTo,
-      padding,
-      speechSpans,
+      duckTo: plan.duckTo,
+      padding: plan.padding,
+      speechSpans: plan.speechSpans,
       results: [],
-      skipped,
+      skipped: plan.skipped,
     };
   }
 
   const checkpoint = await createCheckpoint(projectId, "Before auto-ducking");
 
-  const { version } = await applyOps(projectId, ops, {
+  const { version } = await applyOps(projectId, plan.ops, {
     source:
       params.source ??
-      { kind: "ui", label: `auto-duck (${ops.length} item${ops.length === 1 ? "" : "s"})` },
+      {
+        kind: "ui",
+        label: `auto-duck (${plan.ops.length} item${plan.ops.length === 1 ? "" : "s"})`,
+      },
   });
 
   return {
     version,
     checkpointId: checkpoint?.id ?? null,
-    duckTo,
-    padding,
-    speechSpans,
-    results,
-    skipped,
+    duckTo: plan.duckTo,
+    padding: plan.padding,
+    speechSpans: plan.speechSpans,
+    results: plan.results,
+    skipped: plan.skipped,
   };
 }
+
 
 function clamp01(n: number): number {
   if (!Number.isFinite(n)) return DEFAULT_DUCK_TO;
