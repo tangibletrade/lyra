@@ -1684,6 +1684,7 @@ const MG_FIELDS: Record<string, MgField[]> = {
     { key: "prefix", label: "Prefix", type: "text" },
     { key: "suffix", label: "Suffix", type: "text" },
     { key: "label", label: "Label", type: "text" },
+    { key: "source", label: "Source", type: "text" },
     { key: "accentColor", label: "Accent", type: "color" },
   ],
   statRow: [
@@ -1693,6 +1694,7 @@ const MG_FIELDS: Record<string, MgField[]> = {
     { key: "label2", label: "Label 2", type: "text" },
     { key: "value3", label: "Value 3", type: "number" },
     { key: "label3", label: "Label 3", type: "text" },
+    { key: "source", label: "Source", type: "text" },
   ],
   checklistCard: [
     { key: "title", label: "Title", type: "text" },

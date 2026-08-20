@@ -1,4 +1,5 @@
 import type { LyraProjectStyle } from "./lyra-context.js";
+import { resolveLoadedFamily } from "./fonts.js";
 
 /**
  * Project-style application rules (WAVE5-SPEC.md "How style is APPLIED").
@@ -131,6 +132,10 @@ export function resolvePresetFont(
   style: LyraProjectStyle | undefined,
   heading = false,
 ): string {
-  if (!style) return PRESET_DEFAULT_FONT;
-  return heading ? style.headingFont : style.bodyFont;
+  // ProjectStyle fonts are CSS stacks of SYSTEM faces by contract
+  // (style-presets.ts). resolveLoadedFamily appends a loaded family of matching
+  // character so a host missing Impact lands on Anton rather than a wide
+  // generic — see fonts.ts for why that is not merely cosmetic.
+  if (!style) return resolveLoadedFamily(PRESET_DEFAULT_FONT);
+  return resolveLoadedFamily(heading ? style.headingFont : style.bodyFont);
 }

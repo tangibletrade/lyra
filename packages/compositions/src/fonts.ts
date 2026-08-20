@@ -33,3 +33,82 @@ export const VIDEO_FONTS = [
   baloo2.fontFamily,
   nunito.fontFamily,
 ] as const;
+
+/* -------------------------------------------------------------------------- */
+/* Fallback resolution                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Only Anton, Baloo 2 and Nunito are actually LOADED (above). Everything else
+ * a font stack names — Impact, Arial Black, Georgia, Courier New — is a system
+ * font that may or may not exist on the machine doing the rendering.
+ *
+ * That asymmetry is the bug this guards. `ProjectStyle.headingFont` is a CSS
+ * stack by contract (style-presets.ts), and `CaptionStyle.fontFamily` accepts
+ * any string at all (schema.ts defaults it to "Inter", which is not loaded).
+ * On the Windows box someone previews on, `Impact, 'Arial Black', …` resolves
+ * to Impact and looks correctly condensed. On a headless Linux render host it
+ * resolves to none of them and Chromium substitutes a generic — so the export
+ * comes back in a WIDE face and nothing anywhere reports a problem. That is
+ * exactly the "captions in a wide fallback instead of the condensed font"
+ * failure the render-safety check looks for.
+ *
+ * The fix is deliberately conservative: APPEND a loaded family to the end of
+ * the stack rather than replace what the author asked for. A machine that has
+ * Impact still uses Impact; a machine that doesn't now lands on Anton, which
+ * has the same condensed character, instead of on whatever the OS picks.
+ *
+ * Serif, script and monospace stacks are left alone — we have no loaded face in
+ * those genres, and their generic keywords (`serif`, `cursive`, `monospace`)
+ * always resolve to *something* of the right character, which is the best
+ * available answer. Substituting Anton there would be worse than the fallback.
+ */
+
+/** Families we have actually loaded, lowercased for matching. */
+const LOADED = new Set(VIDEO_FONTS.map((f) => f.toLowerCase()));
+
+/** Faces whose whole point is being narrow — a wide fallback destroys them. */
+const CONDENSED_HINTS = [
+  "impact",
+  "anton",
+  "haettenschweiler",
+  "arial narrow",
+  "oswald",
+  "bebas",
+  "condensed",
+  "compressed",
+];
+
+/** Genres we have no loaded face for; their generic keyword is the best answer. */
+const LEAVE_ALONE_HINTS = ["serif", "cursive", "script", "mono", "courier", "consolas", "georgia", "times"];
+
+function stackMentions(stack: string, hints: string[]): boolean {
+  const lower = stack.toLowerCase();
+  return hints.some((h) => lower.includes(h));
+}
+
+/**
+ * Ensure a font stack ends at a family that is guaranteed to render, picked to
+ * match the stack's own character. Idempotent: a stack that already contains a
+ * loaded family is returned unchanged.
+ */
+export function resolveLoadedFamily(stack: string): string {
+  const trimmed = (stack ?? "").trim();
+  if (!trimmed) return anton.fontFamily;
+
+  // Already guaranteed — either it names a loaded face, or it is one.
+  const families = trimmed.split(",").map((f) => f.trim().replace(/^['"]|['"]$/g, "").toLowerCase());
+  if (families.some((f) => LOADED.has(f))) return trimmed;
+
+  // `serif` on its own is a genre keyword; `sans-serif` is not, so check the
+  // genre hints before the generic-sans case below.
+  if (stackMentions(trimmed, LEAVE_ALONE_HINTS) && !trimmed.toLowerCase().includes("sans-serif")) {
+    return trimmed;
+  }
+  if (stackMentions(trimmed, ["serif", "cursive", "mono"]) && !trimmed.toLowerCase().includes("sans-serif")) {
+    return trimmed;
+  }
+
+  const fallback = stackMentions(trimmed, CONDENSED_HINTS) ? anton.fontFamily : nunito.fontFamily;
+  return `${trimmed}, ${fallback}`;
+}

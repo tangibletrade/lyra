@@ -15,6 +15,8 @@ export default defineConfig({
       "src/__tests__/caption-overlap.test.ts",
       "src/__tests__/caption-render-modes.test.ts",
       "src/__tests__/preset-accent.test.ts",
+      "src/__tests__/preset-parity.test.ts",
+      "src/__tests__/font-fallback.test.ts",
     ],
   },
 });

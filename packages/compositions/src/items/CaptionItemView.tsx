@@ -3,6 +3,7 @@ import { useCurrentFrame, useVideoConfig } from "remotion";
 import { detectCaptionEmphasis, type CaptionItem } from "@lyra/timeline";
 import { useProjectStyle } from "../lyra-context.js";
 import { resolveCaptionStyle } from "../style-apply.js";
+import { resolveLoadedFamily } from "../fonts.js";
 
 /**
  * Karaoke-style caption renderer. Word times in CaptionWord are absolute
@@ -146,7 +147,10 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
           flexWrap: "wrap",
           gap: "0.35em",
           justifyContent: justify,
-          fontFamily: resolved.fontFamily,
+          // Guarded: a stack naming only system fonts (the schema default
+          // is "Inter", which is not loaded) would silently rasterise in
+          // whatever the render host substitutes — see fonts.ts.
+          fontFamily: resolveLoadedFamily(resolved.fontFamily),
           fontSize: s.fontSize,
           textAlign: s.align,
           background: s.background ?? undefined,
@@ -227,7 +231,7 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
               key={i}
               style={{
                 color,
-                fontFamily: wordFont ?? undefined,
+                fontFamily: wordFont ? resolveLoadedFamily(wordFont) : undefined,
                 fontSize: v
                   ? `${sizeMul}em`
                   : isEmphasized

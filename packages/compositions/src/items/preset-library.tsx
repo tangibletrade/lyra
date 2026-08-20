@@ -815,14 +815,23 @@ const NumberedRow: React.FC<{
   );
 };
 
-/** statCounter (restyled) — one big count-up number + label. */
+/**
+ * statCounter (restyled) — one big count-up number + label, with an optional
+ * `source` citation beneath. A number on screen with no provenance reads as
+ * invented; the line is small and low-contrast on purpose so it substantiates
+ * the stat without competing with it.
+ */
 const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
   const p = usePalette(props);
+  const { fps } = useVideoConfig();
   const target = num(props, "value", 100);
   const prefix = str(props, "prefix", "");
   const suffix = str(props, "suffix", "");
   const label = str(props, "label", "customers");
+  const source = str(props, "source", "");
   const e = useEnter(0, "smooth");
+  // Trails the headline so the eye lands on the number first.
+  const eSource = useEnter(d(0.35, fps), "smooth");
   const current = useCountUp(target);
   return (
     <Center pad="8%">
@@ -859,6 +868,21 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
           {label}
         </div>
       )}
+      {source && (
+        <div
+          style={{
+            marginTop: 14,
+            fontFamily: p.body,
+            fontSize: "clamp(12px, 1.4vw, 22px)",
+            fontWeight: 500,
+            letterSpacing: capsTracking(8),
+            color: hexA(p.muted, 0.75),
+            opacity: eSource,
+          }}
+        >
+          {source}
+        </div>
+      )}
     </Center>
   );
 };
@@ -873,6 +897,7 @@ const StatRow: React.FC<{ props: Props }> = ({ props }) => {
     str(props, "label3", "Awards"),
   ];
   const suffixes = [str(props, "suffix1", ""), str(props, "suffix2", "%"), str(props, "suffix3", "")];
+  const source = str(props, "source", "");
   const eCard = useEnter(0, "slide");
   return (
     <div
@@ -885,28 +910,52 @@ const StatRow: React.FC<{ props: Props }> = ({ props }) => {
         padding: "6%",
       }}
     >
-      <Card
-        accent={p.accent}
-        glow
+      <div
         style={{
           display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
           width: "min(940px, 92%)",
-          opacity: eCard,
-          transform: `translateY(${ease(eCard, [0, 1], [40, 0])}px)`,
         }}
       >
-        {values.map((v, i) => (
-          <StatCell
-            key={i}
-            value={v}
-            suffix={suffixes[i] ?? ""}
-            label={labels[i] ?? ""}
-            palette={p}
-            index={i}
-            divider={i > 0}
-          />
-        ))}
-      </Card>
+        <Card
+          accent={p.accent}
+          glow
+          style={{
+            display: "flex",
+            width: "100%",
+            opacity: eCard,
+            transform: `translateY(${ease(eCard, [0, 1], [40, 0])}px)`,
+          }}
+        >
+          {values.map((v, i) => (
+            <StatCell
+              key={i}
+              value={v}
+              suffix={suffixes[i] ?? ""}
+              label={labels[i] ?? ""}
+              palette={p}
+              index={i}
+              divider={i > 0}
+            />
+          ))}
+        </Card>
+        {source && (
+          <div
+            style={{
+              marginTop: 14,
+              fontFamily: p.body,
+              fontSize: "clamp(12px, 1.3vw, 20px)",
+              fontWeight: 500,
+              letterSpacing: capsTracking(8),
+              color: hexA(p.muted, 0.75),
+              opacity: eCard,
+            }}
+          >
+            {source}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
