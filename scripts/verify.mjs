@@ -25,6 +25,15 @@ const gates = [
   ["tsc: web", ["npx", "tsc", "--noEmit", "-p", "apps/web"]],
   ["timeline tests", ["npm", "test", "-w", "@lyra/timeline"]],
   ["compositions tests", ["npm", "test", "-w", "@lyra/compositions"]],
+  ["engine tests", ["npm", "test", "-w", "engine"]],
+  // The collision geometry has its own scoped config (it aliases @lyra/timeline
+  // to source so it runs without a build). It lived outside this board until
+  // the rect core was extracted for the render-safety check — a refactor of
+  // shared geometry that nothing gates is exactly the wrong trade.
+  [
+    "collision tests",
+    ["npx", "vitest", "run", "-c", "apps/web/components/preview-overlays/vitest.collision.config.ts"],
+  ],
 ];
 // The web build gets its own output dir: it otherwise shares `.next` with a
 // running dev server, which holds `.next/trace` open and makes the build die

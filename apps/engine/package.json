@@ -8,6 +8,7 @@
     "start": "tsx src/index.ts",
     "mcp:stdio": "tsx src/mcp/stdio.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
     "test:isolation": "node ../../scripts/isolation-test.mjs"
   },
   "dependencies": {
