@@ -16,6 +16,42 @@ Living index of what's shipped and what's planned. Spec files hold the detail.
 - **Hosting H1** — multi-user auth + per-user ownership + strict isolation
   (31/31 isolation test), `LYRA_CLOUD` dual-mode. (HOSTING-SPEC.md)
 
+## Auto-edit (2026-08-20) — the video-editor-agent features
+`References/video-editor-agent.txt` (shared 2026-08-17) was compared against
+Lyra and all seven ideas approved, then the session that was meant to build them
+got consumed by an export bug — the real cause turned out to be RAM, not frame
+seeking — and none of them landed. Built now, on `main`:
+
+- **Auto-edit without a reference** — the unlock. `pickReference` used to throw
+  NO_REFERENCE (422) before any stage ran, so "drop in footage, get a cut" was
+  impossible. place/pacing/grade now skip themselves; captions, cast intro,
+  punch-ins, sound design and audio run off the footage's own transcript.
+  `POST /draft/auto[/plan]` + the `autoEdit` MCP tool. The whole build is ONE
+  undo now, not one per stage.
+- **Retention punch-ins** — framing hard-snaps tight↔loose on cuts, clause
+  starts and stressed keywords, on a cadence floor (the doc's "snap on every
+  cut" strobes at our cut densities). Fixed the same base-scale bug in
+  `planEmphasisZooms`, which hardcoded scale 1 and so undid cover-fit crops.
+- **Freeze-frame cast intro** — a REAL held frame with a silent gap (split +
+  per-track ripple), nametags that slam in, names from diarization +
+  `speakerNames`, never invented. `freezeScratch` is a different thing (an
+  overlay that doesn't stop the timeline) and both now exist.
+- **Sound design** — clicks on caption cuts and punch-ins, dings on stat cards,
+  the freeze reveal and the climax. 11 SFX all peak-normalised to −1 dBFS,
+  assets deduped per project, and a real programme limiter after the render
+  (`alimiter` needs `level=disabled` or it normalises back up to clipping).
+- **Stat card citations** + a **preset parity test** for the registry↔MCP mirror
+  the SYNC CONTRACT comment admitted was unenforced.
+- **Font fallback guard** — only Anton/Baloo2/Nunito are loaded, so
+  `Impact, 'Arial Black', …` silently became a wide generic on a render host.
+  `resolveLoadedFamily` appends a loaded family of matching character.
+- **Conditional mezzanine** — full-res CFR copy with 1s keyframes, but only for
+  sources that probe sparse (4 of 32 clips in the test project). The earlier
+  unconditional version was reverted for costing a second copy of everything.
+
+Not built, deliberately: **active-speaker detection** ("whose mouth moves") —
+CPU-bound, same class as SAM2 propagation.
+
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud
   gating; Docker cloud compose + Caddy + DEPLOY.md; deploy to GCP VM alongside
