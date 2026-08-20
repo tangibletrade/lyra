@@ -8,7 +8,7 @@ import { listAssets } from "../db/repo.js";
 import { applyOps, type OpSpec, type MutationSource } from "../services/apply-ops.js";
 import { createCheckpoint } from "../services/checkpoints.js";
 import { applyOp } from "../ops-registry.js";
-import type { Project } from "@lyra/timeline";
+import type { NormBox, Project } from "@lyra/timeline";
 import { MEDIA_DIR } from "../paths.js";
 
 /**
@@ -194,27 +194,114 @@ interface Center {
   v: number | null;
 }
 
+/**
+ * A detected object with its box kept, not thrown away. `box` is normalized to
+ * the frame (0..1, top-left origin) — the detector is always called with
+ * `percentage: true`, so its xmin/ymin/xmax/ymax already are fractions.
+ */
+export interface SubjectDetection {
+  /** COCO class name, e.g. "person". */
+  label: string;
+  /** Detector confidence, 0..1. */
+  score: number;
+  box: NormBox;
+}
+
+/**
+ * Normalize one raw detection's box to {x0,y0,x1,y1}. Returns null when the
+ * detection is below the score floor, carries no box, or the box is degenerate.
+ * Factored out of `bestBox` so the box survives: reframe only ever wanted the
+ * CENTER, but occlusion checking needs the extent.
+ */
+function boxOf(d: { label: string; score: number; box: any } | null | undefined): NormBox | null {
+  if (!d || !d.box) return null;
+  if (!(d.score >= DET_SCORE_FLOOR)) return null;
+  const b = d.box;
+  const x0 = Number(b.xmin);
+  const y0 = Number(b.ymin);
+  const x1 = Number(b.xmax);
+  const y1 = Number(b.ymax);
+  if (![x0, y0, x1, y1].every((n) => Number.isFinite(n))) return null;
+  // Inverted boxes are dropped; ZERO-area ones are kept, because `bestBox`
+  // historically accepted them (area 0 → rank 0, still selectable when it is
+  // the only detection) and this refactor must not change what it picks.
+  if (x1 < x0 || y1 < y0) return null;
+  return { x0, y0, x1, y1 };
+}
+
+/** Rank detections best-first: people beat objects, then bigger × more confident. */
+function rankDetections(
+  detections: Array<{ label: string; score: number; box: any }>,
+): Array<{ det: SubjectDetection; rank: number }> {
+  if (!detections || detections.length === 0) return [];
+  return detections
+    .map((d) => {
+      const box = boxOf(d);
+      if (!box) return null;
+      const area = (box.x1 - box.x0) * (box.y1 - box.y0);
+      const isPerson = /person/i.test(d.label);
+      // Prioritize people; among people (or among all) prefer bigger + confident.
+      const rank = (isPerson ? 1e6 : 0) + area * d.score;
+      return { det: { label: d.label, score: d.score, box }, rank };
+    })
+    .filter((x): x is { det: SubjectDetection; rank: number } => x !== null)
+    .sort((a, b) => b.rank - a.rank);
+}
+
 /** Pick the best subject box → normalized center. Prioritize `person`. */
 function bestBox(
   detections: Array<{ label: string; score: number; box: any }>,
 ): Center {
-  if (!detections || detections.length === 0) return { u: null, v: null };
-  const scored = detections
-    .filter((d) => d.score >= DET_SCORE_FLOOR && d.box)
-    .map((d) => {
-      const b = d.box;
-      const w = (b.xmax - b.xmin) || 0;
-      const h = (b.ymax - b.ymin) || 0;
-      const area = Math.max(0, w) * Math.max(0, h);
-      const isPerson = /person/i.test(d.label);
-      // Prioritize people; among people (or among all) prefer bigger + confident.
-      const rank = (isPerson ? 1e6 : 0) + area * d.score;
-      return { d, rank, cx: (b.xmin + b.xmax) / 2, cy: (b.ymin + b.ymax) / 2 };
-    })
-    .sort((a, b) => b.rank - a.rank);
+  const scored = rankDetections(detections);
   if (scored.length === 0) return { u: null, v: null };
-  const top = scored[0]!;
-  return { u: top.cx, v: top.cy };
+  const { box } = scored[0]!.det;
+  return { u: (box.x0 + box.x1) / 2, v: (box.y0 + box.y1) / 2 };
+}
+
+/**
+ * Report which object detector is available WITHOUT running one, so a caller
+ * can distinguish "the model is not downloaded on this box" from "the model ran
+ * and found nobody". Returns the detector's model id, or null when none loads.
+ *
+ * Loading a model is not free, but `getDetector()` memoizes, so a caller that
+ * asks this and then calls `detectSubjectBoxes` pays once in total.
+ */
+export async function subjectDetectorName(): Promise<string | null> {
+  if (process.env.LYRA_REFRAME_FALLBACK === "1") return null;
+  try {
+    const det = await getDetector();
+    return det?.name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Detect objects in a still image and return their boxes, normalized to 0..1,
+ * ranked best-first (people before objects, then bigger × more confident).
+ *
+ * Returns [] both when nothing is detected AND when no detector could be
+ * loaded — the two are NOT distinguishable from this return value alone. Call
+ * `subjectDetectorName()` first if you need to tell them apart (a verification
+ * harness must, or a machine without the model silently "passes").
+ */
+export async function detectSubjectBoxes(
+  imagePath: string,
+): Promise<SubjectDetection[]> {
+  if (process.env.LYRA_REFRAME_FALLBACK === "1") return [];
+  const detector = await getDetector().catch(() => null);
+  if (!detector) return [];
+  try {
+    const mod = await getTransformers();
+    const image = await mod.RawImage.read(imagePath);
+    const dets = await detector.pipe(image, {
+      threshold: DET_SCORE_FLOOR,
+      percentage: true,
+    });
+    return rankDetections(dets as any[]).map((x) => x.det);
+  } catch {
+    return [];
+  }
 }
 
 /**

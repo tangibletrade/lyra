@@ -47,12 +47,20 @@ const RENDER_STILL_TIMEOUT_MS = 60_000;
  * Render a single frame of a project at `tSeconds` and return the PNG bytes.
  * Used by GET /api/projects/:id/frame and (via render/index) the MCP
  * captureFrame tool. `tSeconds` is clamped to [0, duration).
+ *
+ * `docOverride` renders an in-memory document instead of the stored one,
+ * leaving the project untouched — buildInputProps has supported this since the
+ * export matrix (input-props.ts) and this just forwards it. It exists so a
+ * diagnostic can render the same frame under a hypothetical change (e.g. the
+ * render-safety check's font A/B) WITHOUT writing to the user's project and
+ * relying on a restore that a crash could skip.
  */
 export async function renderStillFrame(
   projectId: string,
   tSeconds: number,
+  docOverride?: Project,
 ): Promise<Buffer> {
-  const inputProps = await buildInputProps(projectId);
+  const inputProps = await buildInputProps(projectId, { docOverride });
   if (!inputProps) {
     throw new Error(`project not found: ${projectId}`);
   }
