@@ -27,6 +27,12 @@ interface EditorState {
   /** Wave 12B: when on, playhead/drag snapping includes audio beat grids. */
   snapToBeats: boolean;
   lastAgentAt: number;
+  /**
+   * True while an MCP agent is attached to this project — driven by the
+   * server's `agent:presence` signal, sticky across idle gaps. Distinct from
+   * `lastAgentAt`, which is the short-lived "just edited" flash.
+   */
+  agentConnected: boolean;
   agentSource: PresenceSource | null;
   agentOps: PresenceOp[];
   agentItemIds: string[];
@@ -60,6 +66,7 @@ interface EditorState {
   ) => void;
   applyAssetUpdate: (asset: EngineAsset) => void;
   setWsStatus: (s: WsStatus) => void;
+  setAgentConnected: (connected: boolean) => void;
   setAssets: (assets: EngineAsset[]) => void;
 
   // local view state
@@ -121,6 +128,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   followClaude: initialFollowClaude(),
   snapToBeats: initialSnapToBeats(),
   lastAgentAt: 0,
+  agentConnected: false,
   agentSource: null,
   agentOps: [],
   agentItemIds: [],
@@ -171,6 +179,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       selection: [],
       playhead: 0,
       lastAgentAt: 0,
+      agentConnected: false,
       agentSource: null,
       agentOps: [],
       agentItemIds: [],
@@ -187,6 +196,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       selection: [],
       playhead: 0,
       lastAgentAt: 0,
+      agentConnected: false,
       agentSource: null,
       agentOps: [],
       agentItemIds: [],
@@ -211,6 +221,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const label = friendlyOpsLabel(ops, source);
       set((s) => ({
         lastAgentAt: at,
+        agentConnected: true,
         agentSource: source,
         agentOps: ops,
         agentItemIds: itemIds,
@@ -238,6 +249,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setWsStatus: (wsStatus) => set({ wsStatus }),
+  setAgentConnected: (agentConnected) => set({ agentConnected }),
   setAssets: (assets) => set({ assets }),
 
   setPlayhead: (t) => set({ playhead: Math.max(0, t) }),

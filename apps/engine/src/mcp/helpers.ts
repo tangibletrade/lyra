@@ -1,6 +1,7 @@
 import { Project } from "@lyra/timeline";
 import { getContext, findItem } from "@lyra/timeline";
 import { getProject, listProjects } from "../db/repo.js";
+import { markMcpActivity } from "../services/presence.js";
 
 /**
  * Shared MCP helpers: project binding resolution, active-project state, the
@@ -14,6 +15,9 @@ let activeProjectId: string | null = null;
 
 export function setActiveProject(id: string | null): void {
   activeProjectId = id;
+  // Opening/creating a project is a strong "an agent is here" signal — mark
+  // presence even though this path doesn't go through resolveProjectId.
+  if (id) markMcpActivity(id);
 }
 
 export function getActiveProject(): string | null {
@@ -30,10 +34,19 @@ export function getActiveProject(): string | null {
  * Throws an Error whose message lists candidates when ambiguous.
  */
 export async function resolveProjectId(explicit?: string): Promise<string> {
-  if (explicit) return explicit;
-  if (activeProjectId) return activeProjectId;
+  if (explicit) {
+    markMcpActivity(explicit);
+    return explicit;
+  }
+  if (activeProjectId) {
+    markMcpActivity(activeProjectId);
+    return activeProjectId;
+  }
   const all = await listProjects();
-  if (all.length === 1) return all[0]!.id;
+  if (all.length === 1) {
+    markMcpActivity(all[0]!.id);
+    return all[0]!.id;
+  }
   if (all.length === 0) {
     throw new Error(
       "NO_PROJECT: No projects exist. Call createProject first.",

@@ -41,6 +41,7 @@ export function Editor({
   const applyRemoteProject = useEditorStore((s) => s.applyRemoteProject);
   const applyAssetUpdate = useEditorStore((s) => s.applyAssetUpdate);
   const setWsStatus = useEditorStore((s) => s.setWsStatus);
+  const setAgentConnected = useEditorStore((s) => s.setAgentConnected);
   const upsertReviewComment = useEditorStore((s) => s.upsertReviewComment);
   const loadReviewComments = useEditorStore((s) => s.loadReviewComments);
 
@@ -80,7 +81,13 @@ export function Editor({
           toast.message(`New comment from ${comment.author || "a reviewer"}`);
         }
       },
-      onStatus: (s) => setWsStatus(s),
+      onAgentPresence: ({ connected }) => setAgentConnected(connected),
+      onStatus: (s) => {
+        setWsStatus(s);
+        // A dropped socket means we can no longer trust the presence signal —
+        // clear it so the button doesn't lie while we're disconnected.
+        if (s === "closed") setAgentConnected(false);
+      },
     });
     ws.connect();
     return () => ws.close();

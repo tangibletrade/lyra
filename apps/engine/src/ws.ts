@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "node:http";
 import { URL } from "node:url";
+import { isAgentConnected } from "./services/presence.js";
 
 /**
  * WebSocket hub. Attaches a `ws` server to the same Node HTTP server on the
@@ -72,6 +73,17 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
     socket.on("error", () => clients.delete(client));
 
     safeSend(socket, { type: "connected", projectId });
+    // Tell a freshly-opened tab whether an MCP agent is already attached to
+    // this project, so it renders the connected state without waiting for the
+    // next presence change.
+    if (projectId && isAgentConnected(projectId)) {
+      safeSend(socket, {
+        type: "agent:presence",
+        projectId,
+        connected: true,
+        at: Date.now(),
+      });
+    }
   });
 
   return wss;

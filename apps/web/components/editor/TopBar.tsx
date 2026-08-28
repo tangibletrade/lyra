@@ -47,6 +47,7 @@ export function TopBar() {
   const followClaude = useEditorStore((s) => s.followClaude);
   const setFollowClaude = useEditorStore((s) => s.setFollowClaude);
   const lastAgentAt = useEditorStore((s) => s.lastAgentAt);
+  const agentConnected = useEditorStore((s) => s.agentConnected);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [pickerOpen, setPickerOpen] = React.useState(false);
@@ -111,7 +112,9 @@ export function TopBar() {
   const activePersona = personas.find((p) => p.id === personaId);
   const brandKitId = (project as { brandKitId?: string }).brandKitId;
   const activeBrand = brandKits.find((b) => b.id === brandKitId);
-  const agentActive = followClaude && lastAgentAt > 0 && now - lastAgentAt < 3000;
+  // The "editing…" flash fires whenever an agent just mutated the timeline —
+  // independent of the Follow-Claude preference (which only controls auto-pan).
+  const agentActive = lastAgentAt > 0 && now - lastAgentAt < 3000;
 
   const resize = (w: number, h: number) => {
     void runOp("resizeCanvas", { width: w, height: h }).catch((e) =>
@@ -336,9 +339,23 @@ export function TopBar() {
 
       {/* ── Cluster 5: connect · export primary ────────────────────────── */}
       <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)} className="h-9">
-          <Plug className="h-3.5 w-3.5" /> Connect Claude
-        </Button>
+        {agentConnected ? (
+          <button
+            onClick={() => setConnectOpen(true)}
+            title="Claude is connected to this project over MCP. Click for connection details."
+            className="flex h-9 items-center gap-1.5 rounded-control border border-ai bg-ai-dim px-3 text-[12.5px] font-medium text-ai transition-colors duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] hover:bg-ai/15"
+          >
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-ai opacity-60" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-ai" />
+            </span>
+            Claude connected
+          </button>
+        ) : (
+          <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)} className="h-9">
+            <Plug className="h-3.5 w-3.5" /> Connect Claude
+          </Button>
+        )}
         <button
           onClick={() => setExportOpen(true)}
           className="btn-accent flex h-9 items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] active:translate-y-px"

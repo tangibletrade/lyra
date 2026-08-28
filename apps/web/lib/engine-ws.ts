@@ -38,6 +38,8 @@ export interface WsHandlers {
   }) => void;
   /** Wave 13V: a new/updated review comment arrived on this project. */
   onReviewComment?: (msg: { comment: ReviewComment; updated: boolean }) => void;
+  /** An MCP agent connected to / disconnected from this project. */
+  onAgentPresence?: (msg: { connected: boolean }) => void;
   onStatus?: (status: WsStatus) => void;
 }
 
@@ -113,6 +115,11 @@ export class EngineWs {
           this.handlers.onReviewComment?.({
             comment: msg.comment as ReviewComment,
             updated: true,
+          });
+          break;
+        case "agent:presence":
+          this.handlers.onAgentPresence?.({
+            connected: Boolean(msg.connected),
           });
           break;
         case "presets:update":
