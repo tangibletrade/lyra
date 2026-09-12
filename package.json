@@ -14,7 +14,8 @@
     "mcp:stdio": "npm run mcp:stdio -w engine",
     "mcp:bundle": "node scripts/build-mcpb.mjs",
     "verify": "node scripts/verify.mjs",
-    "verify:fast": "node scripts/verify.mjs --fast"
+    "verify:fast": "node scripts/verify.mjs --fast",
+    "e2e": "node scripts/e2e-vlog.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

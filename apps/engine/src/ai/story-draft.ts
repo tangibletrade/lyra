@@ -269,23 +269,36 @@ function talkingBeats(
 }
 
 /** Short silent beats cut on the clip's own scene changes. */
-function brollBeats(asset: AssetMeta, sourceOrder: number): Candidate[] {
+function brollBeats(
+  asset: AssetMeta,
+  sourceOrder: number,
+  perSource: number = MAX_BROLL_PER_SOURCE,
+): Candidate[] {
   const dur = asset.duration ?? 0;
   if (dur < MIN_BEAT) return [];
   const len = Math.min(BROLL_BEAT, dur);
   const cuts = Array.isArray(asset.sceneCuts) ? asset.sceneCuts.filter((t) => t > 0 && t < dur) : [];
   const bounds = [0, ...cuts, dur];
   // Prefer the middle of each shot — the settled part, not the cut itself.
-  const mids: number[] = [];
+  let mids: number[] = [];
   for (let i = 1; i < bounds.length; i++) {
     const s = bounds[i - 1]!;
     const e = bounds[i]!;
     if (e - s >= len) mids.push((s + e) / 2);
   }
   if (mids.length === 0) mids.push(dur / 2);
+  // A montage (see collect) wants more picks than the clip has shots: fall
+  // back to evenly spaced, non-overlapping windows across the whole clip.
+  if (mids.length < perSource) {
+    const n = Math.min(perSource, Math.floor(dur / len));
+    if (n > mids.length) {
+      const seg = dur / n;
+      mids = Array.from({ length: n }, (_, i) => i * seg + seg / 2);
+    }
+  }
   // Spread picks across the clip rather than stacking the first shots.
-  const step = Math.max(1, Math.floor(mids.length / MAX_BROLL_PER_SOURCE));
-  const chosen = mids.filter((_, i) => i % step === 0).slice(0, MAX_BROLL_PER_SOURCE);
+  const step = Math.max(1, Math.floor(mids.length / perSource));
+  const chosen = mids.filter((_, i) => i % step === 0).slice(0, perSource);
   return chosen.map((mid) => {
     const start = clamp(mid - len / 2, 0, dur - len);
     const motion = asset.motion ?? 0.5;
@@ -446,6 +459,25 @@ function collect(input: StoryDraftInput): Collected {
     if (broll.length > 0) candidates.push(...broll);
     else skipped.push({ assetId: asset.id, filename: asset.filename, reason: "too short for a beat" });
   });
+  // Montage: when NOTHING talks (scenic footage, or every transcription
+  // failed) the b-roll cap below would leave a 30s ask at ~7s. With no
+  // speech to protect, silent footage IS the story: re-cut it densely enough
+  // to fill the target, spread across every clip.
+  const anySpeech = candidates.some((c) => c.utterances.length > 0);
+  if (!anySpeech) {
+    const videos = footage.filter((a) => a.kind !== "image");
+    if (videos.length > 0) {
+      const perSource = clamp(Math.ceil(targetSeconds / BROLL_BEAT / videos.length) + 1, MAX_BROLL_PER_SOURCE, 8);
+      const stills = candidates.filter((c) => c.type === "image");
+      const dense: Candidate[] = [];
+      footage.forEach((asset, order) => {
+        if (asset.kind === "image") return;
+        dense.push(...brollBeats(asset, order, perSource));
+      });
+      candidates.length = 0;
+      candidates.push(...stills, ...dense);
+    }
+  }
   if (candidates.length === 0) {
     throw new StoryDraftError("NOTHING_TO_PLACE", "No usable beat could be cut from the footage.");
   }
@@ -554,7 +586,10 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
   // Greedy by score with diminishing returns per source, so the middle draws
   // from across the day. B-roll is capped so a silent clip cannot crowd out
   // speech. Laid down in shot order afterwards.
-  let brollBudget = targetSeconds * MAX_BROLL_FRACTION;
+  // A montage (no speech anywhere, see collect) has nothing to protect the
+  // budget for, so b-roll may fill the whole target.
+  const montage = !candidates.some((c) => c.utterances.length > 0);
+  let brollBudget = montage ? targetSeconds : targetSeconds * MAX_BROLL_FRACTION;
   const perSource = new Map<string, number>();
   for (const c of chosen) perSource.set(c.assetId, (perSource.get(c.assetId) ?? 0) + 1);
 

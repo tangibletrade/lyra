@@ -224,9 +224,23 @@ of the clip's edges and of the cast intro's cues, and the existing
 freeze-scratch move places the held frame on a `t_moves` overlay track with
 the record scratch. Sound design pins its bright ding to the same instant.
 
+**Loop iteration 13.** End-to-end smoke test, in-process
+(`apps/engine/src/__tests__/e2e-vlog.test.ts`, `npm run e2e`). Four
+ffmpeg-generated clips (three landscape, one vertical, each with a tone) go
+through the real ingest, the real processing and analysis queues with the
+AI models offline, the real vlog build with every stage on, and the final
+check; assertions cover ready assets, a complete cut that fills the target,
+framing and check applied, no folded-op failures, and no gaps repaired
+after the fact. `LYRA_E2E_EXPORT=1` adds a real export plus inspection.
+Writing it surfaced a planner gap, now fixed: footage with no speech at all
+(scenic clips, or every transcription failed) was capped at the b-roll
+fraction meant for mixed footage and came out at a quarter of the ask. The
+planner now recognises a montage and fills the target from silent footage
+spread across every clip.
+
 Still open, in priority order: on-device triage + transcription in the phone
-browser so only the cut's spans upload, and an end-to-end run on real
-footage through upload → export.
+browser so only the cut's spans upload, and a run on real talking footage
+with models present (the smoke test covers everything but the speech path).
 
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud
