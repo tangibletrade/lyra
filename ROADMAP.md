@@ -82,6 +82,19 @@ Built, on this branch:
   the rail's Thumbnail button composes + saves on that frame; the studio
   stays for tweaking.
 
+**Large uploads (2026-09-12, follow-up).** A 10 GB day of footage broke before
+the cut: uploads were buffered whole in memory (multipart), transcription
+decoded through a 64 MB stdout buffer (a ~17-minute cap that silently
+turned the longest clips into b-roll), every clip re-encoded a full-res
+mezzanine at ingest, and the AI queue finished every stage of clip 1 before
+touching clip 40. Now: `PUT /assets/stream` pipes to disk (the web client
+uploads one streamed file per request); audio decodes to a temp file with
+no cap; `ai/speech-regions.ts` runs silencedetect first and only the speech
+regions reach Whisper (times mapped back); the queue runs every clip's
+speech pass before any picture pass; scene detection scores a 320px copy;
+mezzanines build at export for placed clips only; Make vlog waits for
+speech, not for frame tagging.
+
 Still open, in priority order: music selection (no library or provider is
 wired into the draft), a real render-inspect-repair pass before "done", and
 an end-to-end run on real footage through upload → export.

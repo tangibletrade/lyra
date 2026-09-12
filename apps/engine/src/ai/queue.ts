@@ -20,6 +20,13 @@ type Task = () => Promise<void>;
 export interface AiJobOptions {
   /** Give up waiting on the job after this long. Default AI_JOB_TIMEOUT_MS. */
   timeoutMs?: number;
+  /**
+   * Lower runs first (default 1). The analysis orchestrator queues each
+   * asset's speech pass at 0 and its picture pass at 1, so on a forty-clip
+   * upload every transcript exists before any frame is embedded — the cut
+   * needs the words; the thumbnail can wait.
+   */
+  priority?: number;
   /** Called once if the deadline passes before the task settles. */
   onTimeout?: () => void | Promise<void>;
 }
@@ -28,6 +35,9 @@ interface Entry {
   task: Task;
   label: string;
   timeoutMs: number;
+  priority: number;
+  /** Insertion order, so equal priorities stay FIFO. */
+  seq: number;
   onTimeout?: AiJobOptions["onTimeout"];
   /** ms epoch when this entry started running; undefined while queued. */
   startedAt?: number;
@@ -57,6 +67,7 @@ export class AiQueue {
   private queue: Entry[] = [];
   private activeEntries = new Set<Entry>();
   private timedOutCount = 0;
+  private seq = 0;
   constructor(
     private readonly concurrency: number,
     private readonly defaultTimeoutMs = AI_JOB_TIMEOUT_MS,
@@ -74,7 +85,10 @@ export class AiQueue {
       label,
       timeoutMs: opts.timeoutMs ?? this.defaultTimeoutMs,
       onTimeout: opts.onTimeout,
+      priority: opts.priority ?? 1,
+      seq: this.seq++,
     });
+    this.queue.sort((a, b) => a.priority - b.priority || a.seq - b.seq);
     this.pump();
   }
 

@@ -57,3 +57,21 @@ describe("AiQueue deadline", () => {
     expect(timedOut).toBe(1);
   });
 });
+
+describe("AiQueue priority", () => {
+  it("runs lower-priority numbers first, FIFO within a priority", async () => {
+    const q = new AiQueue(1, 1000);
+    const order: string[] = [];
+    // Block the queue so everything below is queued, not started.
+    let release!: () => void;
+    q.push(() => new Promise<void>((r) => (release = r)), "gate");
+    q.push(async () => void order.push("picture-a"), "a", { priority: 1 });
+    q.push(async () => void order.push("speech-a"), "a", { priority: 0 });
+    q.push(async () => void order.push("picture-b"), "b", { priority: 1 });
+    q.push(async () => void order.push("speech-b"), "b", { priority: 0 });
+    expect(q.snapshot().queued).toEqual(["a", "b", "a", "b"]);
+    release();
+    await tick(30);
+    expect(order).toEqual(["speech-a", "speech-b", "picture-a", "picture-b"]);
+  });
+});

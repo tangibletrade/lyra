@@ -21,6 +21,7 @@ import { broadcast } from "../ws.js";
 import { getServeUrl } from "./bundle.js";
 import { withSoftwareGlFallback } from "./chromium.js";
 import { applyMasterBusInPlace } from "./master-bus.js";
+import { ensureMezzaninesForProject } from "../media/process.js";
 import {
   buildInputProps,
   type CanvasOverrides,
@@ -373,6 +374,11 @@ async function runJob(job: QueuedJob): Promise<void> {
 
   try {
     row = await setStatus(row, { status: "rendering", progress: 0 });
+
+    // Render-safe copies for the clips in the cut only (media/process.ts).
+    // Deferred from ingest so a 10 GB upload is not re-encoded whole before
+    // anyone has chosen a clip.
+    await ensureMezzaninesForProject(projectId, opts.docOverride as never).catch(() => []);
 
     const inputProps = await buildInputProps(projectId, {
       width: opts.width,

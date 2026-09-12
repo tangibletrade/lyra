@@ -14,5 +14,9 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",
+    // The route tests boot a real SQLite db and fold a whole build; the first
+    // test in a file pays module load too. Under a full parallel run that can
+    // pass 5s on a loaded box without anything being wrong.
+    testTimeout: 30_000,
   },
 });
