@@ -2684,9 +2684,13 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
           .boolean()
           .optional()
           .describe("Suggest a music bed matched to the cut's tempo and mood, laying it when a library track fits (default true)."),
+        framing: z
+          .boolean()
+          .optional()
+          .describe("Subject-aware reframe of clips whose aspect differs from the canvas (default true)."),
       },
     },
-    async ({ projectId, targetSeconds, trackId, replace, waitForAnalysis, styleNotes, judge, music }) =>
+    async ({ projectId, targetSeconds, trackId, replace, waitForAnalysis, styleNotes, judge, music, framing }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         try {
@@ -2700,6 +2704,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
             soundDesign: true,
             music: music ?? true,
             broll: true,
+            framing: framing ?? true,
             judge,
             styleNotes,
             useHouseStyle: true,

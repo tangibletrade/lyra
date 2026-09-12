@@ -17,6 +17,7 @@ import { planCastIntro, CastIntroError } from "../ai/cast-intro.js";
 import { planRetentionPunchIns, PunchInError, type PunchInSnap } from "../meme/punch-ins.js";
 import { planSoundDesign, SoundDesignError } from "../ai/sound-design.js";
 import { planBrollOverlay, type BrollOverlay } from "../ai/broll-overlay.js";
+import { planFraming, type FramingReport } from "../ai/framing.js";
 import { checkDraft, type CheckFinding, type DraftCheckResult } from "../ai/draft-check.js";
 import { collectCuePoints, stressCutoff, type CuePoints } from "../ai/cue-points.js";
 import { resolveHouseStyle } from "../ai/house-style.js";
@@ -29,6 +30,7 @@ export interface DraftStageReport {
   stage:
     | "analysis"
     | "place"
+    | "framing"
     | "pacing"
     | "captions"
     | "castIntro"
@@ -90,6 +92,8 @@ export interface DraftBuildResult {
   house?: HouseStyleReport;
   /** Findings from the final pass over the assembled timeline (see ai/draft-check.ts). */
   checks?: CheckFinding[];
+  /** Subject-aware reframe of freshly-placed clips whose aspect doesn't match the canvas. */
+  framing?: FramingReport;
 }
 
 /** What `planAutoEdit` returns: the batch, unapplied. */
@@ -107,6 +111,8 @@ export interface AutoEditPlan {
   house?: HouseStyleReport;
   /** Findings from the final pass over the assembled timeline (see ai/draft-check.ts). */
   checks?: CheckFinding[];
+  /** Subject-aware reframe of freshly-placed clips whose aspect doesn't match the canvas. */
+  framing?: FramingReport;
 }
 
 /**
@@ -139,6 +145,14 @@ export interface DraftBuildOptions {
   castIntro?: boolean;
   punchIns?: boolean;
   soundDesign?: boolean;
+  /**
+   * Subject-aware reframe (ai/framing.ts, built on ai/reframe.ts's
+   * subject-following pan/scale math) of freshly-placed clips whose aspect
+   * doesn't match the canvas — replacing the place stage's dead-center crop
+   * with one that tracks the subject. Runs right after place, before pacing/
+   * captions/castIntro/punchIns. Default true for the auto-edit path.
+   */
+  framing?: boolean;
   /**
    * Length of the finished piece in seconds. With no reference this is what
    * turns the build from "decorate whatever is on the timeline" into "cut the
@@ -215,6 +229,7 @@ const PROBLEM_CODES = new Set([
   "NOTHING_TO_PLACE",
   "BROLL_ERROR",
   "CHECK_ERROR",
+  "FRAMING_ERROR",
 ]);
 
 /**
@@ -455,6 +470,7 @@ export async function planAutoEdit(
   let story: AutoEditPlan["story"];
   let music: MusicSuggestion | undefined;
   let broll: { overlays: BrollOverlay[]; coveredSeconds: number } | undefined;
+  let framing: FramingReport | undefined;
 
   /**
    * Fold one stage's ops into the in-memory doc and queue them for the batch.
@@ -663,6 +679,63 @@ export async function planAutoEdit(
         });
       }
     }
+  }
+
+  /* -------------------------------------------------------------------- */
+  /* Stage 1b: framing — subject-aware pan/scale on clips whose aspect      */
+  /* doesn't match the canvas (ai/framing.ts, built on ai/reframe.ts's      */
+  /* subject-following math). Runs right after placement, restricted to    */
+  /* the beats this call just placed when it placed any (else every video  */
+  /* item), and BEFORE pacing/captions/castIntro/punchIns — punch-ins in    */
+  /* particular reads the item's base transform.scale as its "loose" rest  */
+  /* value and merges only transform.scale keyframes, so the x/y pan       */
+  /* framing writes here must already be in place by the time it runs.     */
+  /* -------------------------------------------------------------------- */
+  if (opts.framing) {
+    try {
+      const itemIds = beatItems.length > 0 ? beatItems.map((b) => b.itemId) : undefined;
+      const { ops, report } = await planFraming(doc, assets, { itemIds });
+      framing = report;
+      if (report.reframed === 0) {
+        if (report.skipped.length > 0) {
+          stages.push({
+            stage: "framing",
+            status: "skipped",
+            message: `${report.skipped.length} clip(s) needed reframing but could not be: ${report.skipped[0]!.reason}.`,
+            code: "FRAMING_SKIPPED",
+          });
+        } else {
+          stages.push({
+            stage: "framing",
+            status: "applied",
+            message: "Every clip already matches the canvas aspect.",
+          });
+        }
+      } else if (fold(ops, "framing")) {
+        stages.push({
+          stage: "framing",
+          status: "applied",
+          message:
+            `Reframed ${report.reframed} clip(s) to keep the subject in frame` +
+            (report.detector ? ` (${report.detector})` : "") +
+            (report.skipped.length > 0 ? `; ${report.skipped.length} skipped.` : "."),
+        });
+      }
+    } catch (err) {
+      stages.push({
+        stage: "framing",
+        status: "skipped",
+        message: err instanceof Error ? err.message : "Framing failed unexpectedly.",
+        code: "FRAMING_ERROR",
+      });
+    }
+  } else {
+    stages.push({
+      stage: "framing",
+      status: "skipped",
+      message: "framing not requested.",
+      code: "NOT_REQUESTED",
+    });
   }
 
   /* -------------------------------------------------------------------- */
@@ -1207,6 +1280,7 @@ export async function planAutoEdit(
     broll,
     house: houseReport,
     checks: checkResult?.findings,
+    framing,
   };
 }
 
@@ -1241,6 +1315,7 @@ export async function buildReferenceDraft(
       broll: plan.broll,
       house: plan.house,
       checks: plan.checks,
+      framing: plan.framing,
     };
   }
 
@@ -1260,6 +1335,7 @@ export async function buildReferenceDraft(
     broll: plan.broll,
     house: plan.house,
     checks: plan.checks,
+    framing: plan.framing,
   };
 }
 
@@ -1372,6 +1448,7 @@ function withAutoDefaults(body: DraftBuildOptions): DraftBuildOptions {
     soundDesign: true,
     music: true,
     broll: true,
+    framing: true,
     ...body,
   };
 }

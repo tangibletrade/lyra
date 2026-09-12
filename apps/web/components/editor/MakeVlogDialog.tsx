@@ -32,6 +32,7 @@ const LENGTHS = [
 const STAGE_LABEL: Record<string, string> = {
   analysis: "Read footage",
   place: "Cut the story",
+  framing: "Framing",
   pacing: "Pacing",
   captions: "Captions",
   castIntro: "Cast intro",

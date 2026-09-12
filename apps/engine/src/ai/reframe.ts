@@ -638,6 +638,26 @@ function pathForMediaUrl(url: string | undefined): string | null {
   return resolve(MEDIA_DIR, url.slice(prefix.length));
 }
 
+/**
+ * Whether a clip's own aspect diverges enough from the canvas to be worth
+ * reframing at all — the gate the `framing` build stage (ai/framing.ts) uses
+ * to decide which freshly-placed items to run `collectReframeOps` on, and
+ * skip entirely (no model load, no ffmpeg) when nothing needs it.
+ */
+export function needsReframe(
+  asset: { width?: number | null; height?: number | null } | undefined,
+  canvasW: number,
+  canvasH: number,
+): boolean {
+  const sw = asset?.width;
+  const sh = asset?.height;
+  if (!sw || !sh || !canvasW || !canvasH) return false;
+  const srcAspect = sw / sh;
+  const canvasAspect = canvasW / canvasH;
+  if (!Number.isFinite(srcAspect) || !Number.isFinite(canvasAspect) || canvasAspect === 0) return false;
+  return Math.abs(srcAspect / canvasAspect - 1) > 0.02;
+}
+
 export interface ReframeItemResult {
   itemId: string;
   assetId: string;
@@ -667,7 +687,7 @@ export interface ReframeResult {
  * export matrix), so both produce byte-identical crop math. Returns the ops
  * plus per-item results and skips; does NOT persist anything.
  */
-async function collectReframeOps(
+export async function collectReframeOps(
   project: Project,
   assets: Awaited<ReturnType<typeof listAssets>>,
   params: { targetWidth: number; targetHeight: number; itemIds?: string[]; forceFallback?: boolean },

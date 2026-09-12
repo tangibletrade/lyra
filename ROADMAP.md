@@ -156,6 +156,15 @@ with no sound) as `summary.warnings`, separate from `summary.problems`. The
 Make vlog report shows the warnings under "Heads up" and a one-line
 "Auto-fixed" note.
 
+**Loop iteration 6.** Subject-aware framing at placement (`ai/framing.ts`).
+A clip whose aspect differs from the canvas by more than 2% (a landscape
+phone clip on a vertical vlog) no longer gets a centre crop: right after
+the place stage, the same subject-following pan math the export matrix
+uses (`collectReframeOps`) writes a cover scale plus x/y keyframes that keep
+the person in frame. Clips that already match the canvas cost nothing. Runs
+before punch-ins, which read the cover scale as their loose rest value and
+leave the pan keyframes alone. Off with `framing:false`.
+
 Still open, in priority order: on-device triage + transcription in the phone
 browser so only the cut's spans upload, a post-render inspection of the
 exported file (loudness, true peak, black frames), and an end-to-end run on

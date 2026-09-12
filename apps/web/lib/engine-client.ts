@@ -83,6 +83,13 @@ export interface AutoEditPlanResult {
     }>;
     note?: string;
   };
+  /** Subject-aware reframe of freshly-placed clips whose aspect doesn't match the canvas. */
+  framing?: {
+    reframed: number;
+    skipped: Array<{ itemId: string; reason: string }>;
+    detector?: string;
+    itemIds: string[];
+  };
 }
 
 export interface EngineAsset {
