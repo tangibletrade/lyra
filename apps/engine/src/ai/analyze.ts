@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { getAsset, updateAsset, type AssetMeta } from "../db/repo.js";
+import { getAsset, updateAsset, listAssets, type AssetMeta } from "../db/repo.js";
 import { getClient } from "../db/client.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { broadcast } from "../ws.js";
@@ -177,30 +177,67 @@ async function failTimedOutJob(
   log(`analysis of ${assetId} timed out after ${Math.round(timeoutMs / 1000)}s — marked failed, queue released`);
 }
 
-/** Push the actual work onto the in-memory queue (does NOT write ai_jobs). */
+/** The two halves of analysis, queued separately (see pushJob). */
+export type AnalysisPhase = "speech" | "picture" | "all";
+
+const SPEECH_STAGES = new Set(["transcription", "diarization"]);
+
+/**
+ * Push the actual work onto the in-memory queue (does NOT write ai_jobs).
+ *
+ * Two entries per asset, not one. The speech pass (transcription +
+ * diarization) goes in at priority 0 and the picture pass (beats, scenes,
+ * motion, palette, vision, shots) at priority 1, so on a forty-clip upload
+ * every clip is transcribed before any clip's frames are embedded. The cut
+ * needs the words; the thumbnail and b-roll scoring can catch up after. With
+ * one entry per asset the last clip's transcript arrived only after every
+ * other clip had finished everything.
+ */
 function pushJob(projectId: string, assetId: string, ownerId: string): void {
-  const deadline: Deadline = { expired: false };
   const timeoutMs = AI_JOB_TIMEOUT_MS;
+
+  const runPhase = async (phase: AnalysisPhase, deadline: Deadline): Promise<void> => {
+    await runWithUser(ownerId, () => analyzeAsset(projectId, assetId, deadline, phase));
+    // One automatic retry for stages that failed in this phase. `stageComplete`
+    // skips everything that already has output, so this re-runs only the
+    // failed stages — a transient model-download hiccup or a decoder blip
+    // should not leave a clip captionless until someone notices.
+    if (deadline.expired) return;
+    const after = await runWithUser(ownerId, () => getAsset(projectId, assetId));
+    const failed = (after ? failedStages(after) : []).filter((k) =>
+      phase === "all" ? true : phase === "speech" ? SPEECH_STAGES.has(k) : !SPEECH_STAGES.has(k),
+    );
+    if (failed.length > 0) {
+      log(`retrying ${failed.join(", ")} for ${assetId} once`);
+      await runWithUser(ownerId, () => analyzeAsset(projectId, assetId, deadline, phase));
+    }
+  };
+
+  const speechDeadline: Deadline = { expired: false };
   aiQueue.push(
     async () => {
       await markJobRunning(projectId, assetId).catch(() => {});
       await setAnalysisState(projectId, assetId, "running").catch(() => {});
+      await runPhase("speech", speechDeadline);
+    },
+    `Transcribing ${assetId}`,
+    {
+      timeoutMs,
+      priority: 0,
+      onTimeout: async () => {
+        speechDeadline.expired = true;
+        await failTimedOutJob(projectId, assetId, ownerId, timeoutMs);
+      },
+    },
+  );
+
+  const pictureDeadline: Deadline = { expired: false };
+  aiQueue.push(
+    async () => {
       try {
-        await runWithUser(ownerId, () => analyzeAsset(projectId, assetId, deadline));
-        // One automatic retry for stages that failed. `stageComplete` skips
-        // everything that already has output, so this re-runs only the
-        // failed stages — a transient model-download hiccup or a decoder
-        // blip should not leave a clip captionless until someone notices.
-        if (!deadline.expired) {
-          const after = await runWithUser(ownerId, () => getAsset(projectId, assetId));
-          const failed = after ? failedStages(after) : [];
-          if (failed.length > 0) {
-            log(`retrying ${failed.join(", ")} for ${assetId} once`);
-            await runWithUser(ownerId, () => analyzeAsset(projectId, assetId, deadline));
-          }
-        }
+        await runPhase("picture", pictureDeadline);
       } finally {
-        if (!deadline.expired) {
+        if (!pictureDeadline.expired) {
           await setAnalysisState(projectId, assetId, undefined).catch(() => {});
           // Drop the record either way: analyzeAsset already persists per-stage
           // "failed" markers, so a retained row would re-run on every boot forever.
@@ -211,24 +248,42 @@ function pushJob(projectId: string, assetId: string, ownerId: string): void {
     `Analyzing ${assetId}`,
     {
       timeoutMs,
+      priority: 1,
       onTimeout: async () => {
-        deadline.expired = true;
+        pictureDeadline.expired = true;
         await failTimedOutJob(projectId, assetId, ownerId, timeoutMs);
       },
     },
   );
 }
 
+/** Has the speech half of analysis settled for this asset (done, failed, or n/a)? */
+export function speechSettled(a: AssetMeta): boolean {
+  if (a.status === "error") return true;
+  if (a.status === "processing") return false; // not even probed yet
+  const wantsSpeech = (a.kind === "video" && a.hasAudio !== false) || a.kind === "audio";
+  if (!wantsSpeech) return true;
+  const t = a.analysis?.transcription;
+  if (t === "done" || t === "failed" || t === "skipped") return true;
+  // Legacy rows analysed before the markers existed still carry a transcript.
+  if (t == null && a.transcript != null) return true;
+  return false;
+}
+
 /**
- * Block until no analysis job for `projectId` is queued or running, or until
- * `timeoutMs` passes. Reads the durable `ai_jobs` table rather than the
- * in-memory queue, so it is correct across the restart-resume path too.
- * Resolves with what is still outstanding; never throws — a build that asked
- * to wait and ran out of patience reports the pending clips, it does not fail.
+ * Block until analysis for `projectId` has reached `phase`, or until
+ * `timeoutMs` passes. "speech" (the default for the vlog build) waits only for
+ * every footage clip's transcript to settle — the story planner needs the
+ * words, and waiting for frame embedding too would hold a cut hostage to the
+ * slowest, least necessary stage. "all" reads the durable `ai_jobs` table and
+ * waits for everything. Resolves with what is still outstanding; never
+ * throws — a build that asked to wait and ran out of patience reports the
+ * pending clips, it does not fail.
  */
 export async function waitForAnalysis(
   projectId: string,
   timeoutMs: number,
+  phase: "speech" | "all" = "speech",
   pollMs = 1000,
 ): Promise<{ waitedMs: number; remaining: number }> {
   const db = getClient();
@@ -236,11 +291,18 @@ export async function waitForAnalysis(
   for (;;) {
     let remaining = 0;
     try {
-      const res = await db.execute({
-        sql: `SELECT COUNT(*) AS n FROM ai_jobs WHERE project_id = ?`,
-        args: [projectId],
-      });
-      remaining = Number(res.rows[0]?.n ?? 0);
+      if (phase === "speech") {
+        const assets = await listAssets(projectId);
+        remaining = assets.filter(
+          (a) => (a.kind === "video" || a.kind === "audio") && !a.isReference && !a.sfxName && !speechSettled(a),
+        ).length;
+      } else {
+        const res = await db.execute({
+          sql: `SELECT COUNT(*) AS n FROM ai_jobs WHERE project_id = ?`,
+          args: [projectId],
+        });
+        remaining = Number(res.rows[0]?.n ?? 0);
+      }
     } catch {
       remaining = 0;
     }
@@ -255,8 +317,10 @@ export interface AnalysisReport {
   analysed: number;
   /** Clips with a transcript. */
   transcribed: number;
-  /** Filenames still queued/running. */
+  /** Filenames whose SPEECH pass has not settled — the cut cannot read them yet. */
   pending: string[];
+  /** Clips transcribed but still waiting on the picture pass (vision, shots). Informational. */
+  picturePending: number;
   /** Clips with at least one failed stage, or never analysed at all. */
   failed: Array<{ assetId: string; filename: string; stages: string[] }>;
 }
@@ -277,13 +341,15 @@ export function analysisReport(assets: AssetMeta[]): AnalysisReport {
       !a.sfxName &&
       a.status === "ready",
   );
-  const report: AnalysisReport = { analysed: 0, transcribed: 0, pending: [], failed: [] };
+  const report: AnalysisReport = { analysed: 0, transcribed: 0, pending: [], picturePending: 0, failed: [] };
   for (const a of footage) {
     const an = a.analysis ?? {};
-    if (an.state === "queued" || an.state === "running") {
+    const inFlight = an.state === "queued" || an.state === "running";
+    if (inFlight && !speechSettled(a)) {
       report.pending.push(a.filename);
       continue;
     }
+    if (inFlight) report.picturePending++;
     const hasTranscript =
       a.transcript != null && Array.isArray((a.transcript as { words?: unknown }).words);
     const stages = failedStages(a);
@@ -384,6 +450,7 @@ async function analyzeAsset(
   projectId: string,
   assetId: string,
   deadline: Deadline = { expired: false },
+  phase: AnalysisPhase = "all",
 ): Promise<void> {
   const asset = await getAsset(projectId, assetId);
   if (!asset) return;
@@ -399,7 +466,9 @@ async function analyzeAsset(
   const wantsSpeech =
     (asset.kind === "video" && asset.hasAudio !== false) ||
     asset.kind === "audio";
-  if (wantsSpeech) {
+  if (phase === "picture") {
+    /* speech ran (or is running) in its own queue entry — leave its markers alone */
+  } else if (wantsSpeech) {
     let transcript: Transcript | undefined =
       stageComplete(asset, "transcription", asset.transcript != null)
         ? (asset.transcript as Transcript)
@@ -412,7 +481,13 @@ async function analyzeAsset(
       await push(asset).catch(() => {});
       const t0 = Date.now();
       try {
-        transcript = await transcribeFile(input);
+        transcript = await transcribeFile(input, {
+          durationHint: asset.duration,
+          onTriage: (t) =>
+            log(
+              `speech triage for ${assetId}: ${t.speechSeconds.toFixed(0)}s of speech in ${t.duration.toFixed(0)}s across ${t.regions} region(s) — transcribing ${((100 * t.speechSeconds) / Math.max(1, t.duration)).toFixed(0)}%`,
+            ),
+        });
         asset.transcript = transcript;
         if (transcript.language) asset.language = transcript.language;
         // Embed utterances for semantic (spoken-word) search.
@@ -486,6 +561,7 @@ async function analyzeAsset(
     asset.analysis.diarization = "skipped";
   }
 
+  if (phase === "speech") return;
   if (deadline.expired) return;
   /* ------------------------------ beat grid ------------------------------- */
   // Wave 12B: onset/beat detection for anything with audio (music without

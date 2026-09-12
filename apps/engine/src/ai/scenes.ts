@@ -15,7 +15,10 @@ export async function detectSceneCuts(inputPath: string): Promise<number[]> {
     "-i",
     inputPath,
     "-filter:v",
-    `select='gt(scene,${SCENE_THRESHOLD})',showinfo`,
+    // Score scene change on a 320px-wide copy: the metric is a normalized frame
+    // difference, so the result is the same to within noise, and decoding 4K
+    // phone footage at full size was the slowest pass in analysis.
+    `scale=320:-2,select='gt(scene,${SCENE_THRESHOLD})',showinfo`,
     "-f",
     "null",
     "-",

@@ -29,7 +29,7 @@ import {
   getExport,
 } from "../db/repo.js";
 import { toAssetJson } from "../media/asset-json.js";
-import { ingestAssetBytes } from "../media/assets.js";
+import { ingestAssetFromPath, ingestAssetBytes } from "../media/assets.js";
 import { applyOps } from "../services/apply-ops.js";
 import { DATA_DIR } from "../paths.js";
 import { AGENT_OVERVIEW } from "./overview.js";
@@ -2741,8 +2741,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
         const skipped: string[] = [];
         for (const file of files) {
           try {
-            const buf = await readFile(file);
-            const asset = await ingestAssetBytes(id, basename(file), buf);
+            const asset = await ingestAssetFromPath(id, basename(file), file);
             imported.push(toAssetJson(asset));
           } catch {
             skipped.push(basename(file));

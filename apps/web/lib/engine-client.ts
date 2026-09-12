@@ -871,13 +871,38 @@ export const engine = {
       { method: "POST", body: JSON.stringify({}) },
     ),
 
-  uploadAssets: (id: string, files: File[]) => {
-    const form = new FormData();
-    for (const f of files) form.append("file", f);
-    return req<EngineAsset[]>(`/api/projects/${encodeURIComponent(id)}/assets`, {
-      method: "POST",
-      body: form,
-    });
+  /**
+   * Upload files one per request as a raw streamed body (PUT /assets/stream).
+   * A multipart POST of a day's footage buffered every file in the browser and
+   * again in the engine; fetch streams a File body, and the engine pipes it to
+   * disk, so a 3 GB clip costs no memory on either side. Files go up
+   * sequentially so a slow link does not open ten parallel multi-GB bodies.
+   * `onProgress` fires as each file lands (per-byte progress needs XHR; the
+   * asset row's own processing/analysis state covers the rest).
+   */
+  uploadAssets: async (
+    id: string,
+    files: File[],
+    onProgress?: (done: number, total: number, current: File) => void,
+  ) => {
+    const created: EngineAsset[] = [];
+    for (const f of files) {
+      onProgress?.(created.length, files.length, f);
+      const asset = await req<EngineAsset>(
+        `/api/projects/${encodeURIComponent(id)}/assets/stream`,
+        {
+          method: "PUT",
+          body: f,
+          headers: {
+            "x-filename": encodeURIComponent(f.name),
+            "content-type": f.type || "application/octet-stream",
+          },
+        },
+      );
+      created.push(asset);
+    }
+    onProgress?.(created.length, files.length, files[files.length - 1]!);
+    return created;
   },
 
   deleteAsset: (id: string, assetId: string) =>

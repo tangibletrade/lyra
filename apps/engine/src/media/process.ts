@@ -8,6 +8,8 @@ import {
   getAsset,
   updateAsset,
   listProcessingAssetsUnscoped,
+  listAssetsUnscoped,
+  getProjectUnscoped,
   type AssetMeta,
 } from "../db/repo.js";
 import { toAssetJson } from "./asset-json.js";
@@ -334,23 +336,26 @@ async function buildVideoDerivatives(
   //
   // Best-effort throughout: a probe or encode failure leaves the asset
   // perfectly usable via its original, so it must never fail ingest.
+  // Probe keyframe spacing now (cheap: packet flags, no decode) but build the
+  // copy LATER, at export, and only for clips that made the cut. Phone HEVC
+  // almost always probes sparse, so building at ingest meant a full-resolution
+  // re-encode of most of a 10 GB upload before the user had picked a single
+  // clip — the slowest thing in ingest, spent mostly on footage that never
+  // reaches the timeline. See ensureMezzanine / ensureMezzaninesForProject.
+  //   LYRA_MEZZANINE=auto  (default) probe now, build at export for placed clips
+  //   LYRA_MEZZANINE=ingest         probe and build now (the old behaviour)
+  //   LYRA_MEZZANINE=force          build now regardless of the probe
+  //   LYRA_MEZZANINE=off            never build
   const mezzMode = (process.env.LYRA_MEZZANINE ?? "auto").toLowerCase();
   if (mezzMode !== "off") {
     try {
-      const stats = asset.keyframeStats ?? (await probeKeyframeGap(input));
-      asset.keyframeStats = stats;
-      if (mezzMode === "force" || needsMezzanine(stats)) {
-        const mezzPath = resolve(dir, "mezzanine.mp4");
-        await buildMezzanine(input, mezzPath, hasAudio, asset.fps ?? 30);
-        asset.mezzanineUrl = mediaUrl(projectId, assetId, "mezzanine.mp4");
-        console.log(
-          `[mezzanine] ${assetId}: keyframe gap ${stats.maxGap.toFixed(2)}s max / ` +
-            `${stats.meanGap.toFixed(2)}s mean over ${stats.probedSeconds.toFixed(1)}s — built`,
-        );
+      asset.keyframeStats = asset.keyframeStats ?? (await probeKeyframeGap(input));
+      if (mezzMode === "force" || (mezzMode === "ingest" && needsMezzanine(asset.keyframeStats))) {
+        await buildMezzanineFor(asset, input, dir, hasAudio);
       }
     } catch (err) {
       console.warn(
-        `[mezzanine] ${assetId}: skipped — ${err instanceof Error ? err.message : String(err)}`,
+        `[mezzanine] ${assetId}: probe skipped — ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -402,6 +407,76 @@ async function buildVideoDerivatives(
   } catch {
     /* skip on failure */
   }
+}
+
+async function buildMezzanineFor(
+  asset: AssetMeta,
+  input: string,
+  dir: string,
+  hasAudio: boolean,
+): Promise<void> {
+  const mezzPath = resolve(dir, "mezzanine.mp4");
+  await buildMezzanine(input, mezzPath, hasAudio, asset.fps ?? 30);
+  asset.mezzanineUrl = mediaUrl(asset.projectId, asset.id, "mezzanine.mp4");
+  const stats = asset.keyframeStats;
+  console.log(
+    `[mezzanine] ${asset.id}: ` +
+      (stats
+        ? `keyframe gap ${stats.maxGap.toFixed(2)}s max / ${stats.meanGap.toFixed(2)}s mean over ${stats.probedSeconds.toFixed(1)}s — `
+        : "") +
+      "built",
+  );
+}
+
+/**
+ * Build the render-safe copy for one asset if it needs one and lacks one.
+ * Returns true when a build happened. Best-effort: a failure leaves the asset
+ * rendering from its original, exactly as it would have before.
+ */
+export async function ensureMezzanine(asset: AssetMeta): Promise<boolean> {
+  if (asset.kind !== "video" || asset.mezzanineUrl) return false;
+  const mode = (process.env.LYRA_MEZZANINE ?? "auto").toLowerCase();
+  if (mode === "off") return false;
+  const prefix = "/media/";
+  if (!asset.originalUrl.startsWith(prefix)) return false;
+  const input = resolve(MEDIA_DIR, asset.originalUrl.slice(prefix.length));
+  try {
+    const stats = asset.keyframeStats ?? (await probeKeyframeGap(input));
+    asset.keyframeStats = stats;
+    if (mode !== "force" && !needsMezzanine(stats)) return false;
+    await buildMezzanineFor(asset, input, assetDir(asset.projectId, asset.id), asset.hasAudio !== false);
+    await updateAsset(asset);
+    return true;
+  } catch (err) {
+    console.warn(
+      `[mezzanine] ${asset.id}: skipped — ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return false;
+  }
+}
+
+/**
+ * Export-time hook: build mezzanines for the video assets actually placed on
+ * the timeline (the doc passed in, or the stored one). A one-minute cut from
+ * an hour of footage re-encodes the handful of clips in the cut, not the hour.
+ */
+export async function ensureMezzaninesForProject(
+  projectId: string,
+  doc?: { tracks: Array<{ items: Array<{ type: string; assetId?: string }> }> },
+): Promise<string[]> {
+  const project = doc ?? (await getProjectUnscoped(projectId))?.project;
+  if (!project) return [];
+  const placed = new Set<string>();
+  for (const t of project.tracks) {
+    for (const i of t.items) if (i.type === "video" && i.assetId) placed.add(i.assetId);
+  }
+  if (placed.size === 0) return [];
+  const built: string[] = [];
+  for (const a of await listAssetsUnscoped(projectId)) {
+    if (!placed.has(a.id)) continue;
+    if (await ensureMezzanine(a)) built.push(a.id);
+  }
+  return built;
 }
 
 /* -------------------------------------------------------------------------- */

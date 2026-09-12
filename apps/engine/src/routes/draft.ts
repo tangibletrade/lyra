@@ -116,6 +116,13 @@ export interface DraftBuildOptions {
    * interactive and the editor shows analysis state); on for /draft/vlog.
    */
   waitForAnalysis?: boolean | number;
+  /**
+   * What "finished" means for the wait above. "speech" (default): every clip's
+   * transcript has settled — enough to cut the story; frame embedding may
+   * still be running and only affects b-roll ranking and the thumbnail.
+   * "all": every stage on every clip.
+   */
+  waitFor?: "speech" | "all";
 }
 
 const DEFAULT_ANALYSIS_WAIT_MS = 10 * 60 * 1000;
@@ -232,7 +239,7 @@ export async function planAutoEdit(
   if (opts.waitForAnalysis) {
     const timeoutMs =
       typeof opts.waitForAnalysis === "number" ? opts.waitForAnalysis : DEFAULT_ANALYSIS_WAIT_MS;
-    await waitForAnalysis(projectId, timeoutMs);
+    await waitForAnalysis(projectId, timeoutMs, opts.waitFor ?? "speech");
   }
   const assets = await listAssets(projectId);
   {
@@ -246,7 +253,7 @@ export async function planAutoEdit(
           `${report.pending.length > 4 ? ", …" : ""}) — they are cut as silent b-roll and get no captions.`,
         code: "ANALYSIS_PENDING",
       });
-    } else if (report.failed.length > 0) {
+    } else if (report.failed.length > 0 && report.picturePending === 0) {
       stages.push({
         stage: "analysis",
         status: "skipped",
@@ -260,7 +267,16 @@ export async function planAutoEdit(
       stages.push({
         stage: "analysis",
         status: "applied",
-        message: `${report.analysed} clip(s) analysed — ${report.transcribed} with speech.`,
+        message:
+          `${report.analysed + report.picturePending} clip(s) transcribed — ${report.transcribed} with speech` +
+          (report.picturePending > 0
+            ? `; ${report.picturePending} still being frame-tagged (b-roll ranking and thumbnail improve when that lands)`
+            : "") +
+          (report.failed.length > 0
+            ? `; ${report.failed.length} with failed stages: ` +
+              report.failed.map((f) => `${f.filename} (${f.stages.join(", ")})`).join("; ")
+            : "") +
+          ".",
       });
     }
   }

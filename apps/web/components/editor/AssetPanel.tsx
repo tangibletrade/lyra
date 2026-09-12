@@ -165,14 +165,21 @@ export function AssetPanel() {
     if (!projectId || files.length === 0) return;
     setUploading(true);
     try {
-      const created = await engine.uploadAssets(projectId, files);
+      const toastId = files.length > 1 ? toast.loading(`Uploading 1 of ${files.length}…`) : undefined;
+      const created = await engine.uploadAssets(projectId, files, (done, total, current) => {
+        if (toastId && done < total) {
+          toast.loading(`Uploading ${done + 1} of ${total} — ${current.name}`, { id: toastId });
+        }
+      });
       // Merge (WS will flip them to ready).
       const map = new Map(allAssets.map((a) => [a.id, a]));
       for (const a of created) map.set(a.id, a);
       setAssets([...map.values()]);
-      toast.success(`Uploaded ${created.length} file${created.length > 1 ? "s" : ""}`);
+      toast.success(`Uploaded ${created.length} file${created.length > 1 ? "s" : ""}`, {
+        id: toastId,
+      });
     } catch (e) {
-      toast.error("Upload failed — is the engine running?");
+      toast.error(e instanceof Error ? e.message : "Upload failed — is the engine running?");
     } finally {
       setUploading(false);
     }

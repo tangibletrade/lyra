@@ -1,5 +1,8 @@
 import { Hono } from "hono";
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm, copyFile, rename } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
 import { resolve, extname } from "node:path";
 import type { AssetKind } from "@lyra/timeline";
 import {
@@ -87,6 +90,62 @@ export async function ingestAssetBytes(
    */
   initialMeta?: Partial<AssetMeta>,
 ): Promise<AssetMeta> {
+  return ingestAsset(projectId, filename, mime, initialMeta, (originalPath) =>
+    writeFile(originalPath, buf),
+  );
+}
+
+/**
+ * Ingest from a readable stream, writing straight to disk. This is the path
+ * for anything large: a 3 GB phone clip must never exist as one Node buffer
+ * (which is what the multipart route did, and what fell over first on a
+ * 10 GB day of footage).
+ */
+export async function ingestAssetFromStream(
+  projectId: string,
+  filename: string,
+  stream: Readable,
+  mime = "",
+  initialMeta?: Partial<AssetMeta>,
+): Promise<AssetMeta> {
+  return ingestAsset(projectId, filename, mime, initialMeta, async (originalPath) => {
+    await pipeline(stream, createWriteStream(originalPath));
+  });
+}
+
+/**
+ * Ingest a file already on this machine's disk (the data/import folder, a
+ * cast-intro freeze extracted to a temp dir). Copies — never reads the file
+ * into memory. `move` renames instead, for a temp file nobody needs after.
+ */
+export async function ingestAssetFromPath(
+  projectId: string,
+  filename: string,
+  sourcePath: string,
+  mime = "",
+  opts: { move?: boolean; initialMeta?: Partial<AssetMeta> } = {},
+): Promise<AssetMeta> {
+  return ingestAsset(projectId, filename, mime, opts.initialMeta, async (originalPath) => {
+    if (opts.move) {
+      try {
+        await rename(sourcePath, originalPath);
+        return;
+      } catch {
+        /* cross-device: fall through to copy */
+      }
+    }
+    await copyFile(sourcePath, originalPath);
+  });
+}
+
+/** Shared tail of every ingest: allocate id + dir, `write` the original, insert, enqueue. */
+async function ingestAsset(
+  projectId: string,
+  filename: string,
+  mime: string,
+  initialMeta: Partial<AssetMeta> | undefined,
+  write: (originalPath: string) => Promise<void>,
+): Promise<AssetMeta> {
   const kind = detectKind(filename, mime);
   if (!kind) {
     throw new Error(`UNSUPPORTED_FILE_TYPE: ${filename}`);
@@ -97,7 +156,14 @@ export async function ingestAssetBytes(
   await mkdir(dir, { recursive: true });
   const originalName = `original.${ext}`;
   const originalPath = resolve(dir, originalName);
-  await writeFile(originalPath, buf);
+  try {
+    await write(originalPath);
+  } catch (err) {
+    // A half-written original is worse than none: nothing else references
+    // this directory yet, so drop it and let the caller see the failure.
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
 
   const asset: AssetMeta = {
     ...(initialMeta ?? {}),
@@ -126,10 +192,72 @@ assetsRoute.get("/:id/assets", async (c) => {
 
 /* -------------------------------- upload --------------------------------- */
 
+/**
+ * Streaming upload: one file per request, the raw body IS the file. The
+ * browser streams a File body without loading it (fetch does), and the engine
+ * pipes it to disk without buffering. This is how anything over a few hundred
+ * MB gets in; the multipart route below stays for small files and old callers
+ * and refuses bodies it would have to hold in memory whole.
+ *
+ * Headers: `X-Filename` (URI-encoded original name, required), `Content-Type`
+ * (the file's MIME, optional — the extension decides when absent).
+ */
+assetsRoute.put("/:id/assets/stream", async (c) => {
+  const projectId = c.req.param("id");
+  const row = await getProject(projectId);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const rawName = c.req.header("x-filename");
+  if (!rawName) {
+    return c.json({ error: { code: "INVALID_ARGS", message: "X-Filename header required" } }, 400);
+  }
+  let filename: string;
+  try {
+    filename = decodeURIComponent(rawName);
+  } catch {
+    filename = rawName;
+  }
+  const body = c.req.raw.body;
+  if (!body) return c.json({ error: { code: "INVALID_ARGS", message: "empty body" } }, 400);
+  const mime = (c.req.header("content-type") ?? "").split(";")[0]!.trim();
+  try {
+    const asset = await ingestAssetFromStream(
+      projectId,
+      filename,
+      Readable.fromWeb(body as never),
+      mime === "application/octet-stream" ? "" : mime,
+    );
+    return c.json(toAssetJson(asset), 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.startsWith("UNSUPPORTED_FILE_TYPE")) {
+      return c.json({ error: { code: "UNSUPPORTED_FILE_TYPE", message } }, 415);
+    }
+    return c.json({ error: { code: "UPLOAD_FAILED", message } }, 500);
+  }
+});
+
+/** Multipart bodies larger than this are refused — use the streaming route. */
+const MULTIPART_MAX_BYTES = 256 * 1024 * 1024;
+
 assetsRoute.post("/:id/assets", async (c) => {
   const projectId = c.req.param("id");
   const row = await getProject(projectId);
   if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+
+  // parseBody buffers the entire multipart body in memory. Refuse anything
+  // that would hold a large clip as one Buffer rather than fall over mid-way.
+  const declared = Number(c.req.header("content-length") ?? 0);
+  if (declared > MULTIPART_MAX_BYTES) {
+    return c.json(
+      {
+        error: {
+          code: "BODY_TOO_LARGE",
+          message: `Multipart upload is ${(declared / 1024 ** 2).toFixed(0)} MB; use PUT /assets/stream (one file per request) for large media.`,
+        },
+      },
+      413,
+    );
+  }
 
   const body = await c.req.parseBody({ all: true });
   // Collect all "file" fields (repeatable).
