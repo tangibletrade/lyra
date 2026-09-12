@@ -2,11 +2,12 @@
 import * as React from "react";
 import { Loader2, CheckCircle2, XCircle, Download, RectangleHorizontal, RectangleVertical, Square, FileCode2, FileText, Plus, RotateCcw, ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
-import { engine, EngineError, type ExportAspect, type ExportMatrixJob, type ExportListItem } from "@/lib/engine-client";
+import { engine, EngineError, type ExportAspect, type ExportMatrixJob, type ExportListItem, type RenderReport } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
 import { useEditorStore } from "@/state/editor-store";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 /**
  * Export dialog v3 (persistent exports list). Pick one or more social aspects
@@ -59,6 +60,7 @@ interface TrackedJob {
   createdAt: number;
   /** Set while a retry request for this row is in flight. */
   retrying?: boolean;
+  report?: RenderReport;
 }
 
 const META_CACHE_KEY = "lyra:export-job-meta:v1";
@@ -105,7 +107,22 @@ function toTracked(item: ExportListItem, cache: Record<string, CachedMeta>): Tra
     url: item.outputUrl ? absoluteUrl(item.outputUrl) : undefined,
     error: item.error,
     createdAt: item.createdAt,
+    report: item.report,
   };
+}
+
+/** Compact one-line summary of a finished export's post-render inspection. */
+function reportLine(report?: RenderReport): string | null {
+  if (!report) return null;
+  if (report.findings.length === 0) {
+    const parts: string[] = [];
+    if (report.durationSeconds !== undefined) parts.push(`${report.durationSeconds.toFixed(1)}s`);
+    if (report.lufs !== undefined) parts.push(`${report.lufs.toFixed(1)} LUFS`);
+    return parts.length > 0 ? `Checked · ${parts.join(" · ")}` : "Checked";
+  }
+  const first = report.findings[0]!;
+  const more = report.findings.length - 1;
+  return `${first.message}${more > 0 ? ` (+${more} more)` : ""}`;
 }
 
 function mergeTracked(prev: TrackedJob[], incoming: TrackedJob[]): TrackedJob[] {
@@ -473,11 +490,27 @@ function JobRow({ js, onRetry }: { js: TrackedJob; onRetry: () => void }) {
           </Button>
         </div>
       ) : js.status === "done" && js.url ? (
-        <a href={js.url} target="_blank" rel="noreferrer" download>
-          <Button variant="primary" size="sm">
-            <Download className="h-3.5 w-3.5" /> Download MP4
-          </Button>
-        </a>
+        <div className="space-y-1.5">
+          <a href={js.url} target="_blank" rel="noreferrer" download>
+            <Button variant="primary" size="sm">
+              <Download className="h-3.5 w-3.5" /> Download MP4
+            </Button>
+          </a>
+          {reportLine(js.report) && (
+            <p
+              className={cn(
+                "text-[11px]",
+                js.report?.findings.some((f) => f.severity === "error")
+                  ? "text-danger"
+                  : js.report?.findings.length
+                    ? "text-warn"
+                    : "text-ink-2",
+              )}
+            >
+              {reportLine(js.report)}
+            </p>
+          )}
+        </div>
       ) : (
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-3">
           <div

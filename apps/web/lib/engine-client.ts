@@ -410,6 +410,19 @@ export interface ExportMatrixResponse {
   jobs: ExportMatrixJob[];
 }
 
+/** Post-render inspection of the finished file (engine's render/inspect.ts). */
+export interface RenderReport {
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  lufs?: number;
+  truePeakDb?: number;
+  blackSpans: Array<{ start: number; end: number }>;
+  silentSpans: Array<{ start: number; end: number }>;
+  findings: Array<{ code: string; severity: "warn" | "error"; message: string }>;
+  inspectedMs: number;
+}
+
 /** One row from GET /api/projects/:id/exports (persistent per-project list). */
 export interface ExportListItem {
   jobId: string;
@@ -418,6 +431,7 @@ export interface ExportListItem {
   outputUrl?: string;
   error?: string;
   createdAt: number;
+  report?: RenderReport;
 }
 
 /* -------------------------------- stock (15-P2) --------------------------- */
@@ -1351,6 +1365,7 @@ export const engine = {
       progress: number;
       outputUrl?: string;
       error?: string;
+      report?: RenderReport;
     }>(`/api/exports/${encodeURIComponent(jobId)}`),
 
   /**

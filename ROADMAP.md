@@ -165,10 +165,19 @@ the person in frame. Clips that already match the canvas cost nothing. Runs
 before punch-ins, which read the cover scale as their loose rest value and
 leave the pan keyframes alone. Off with `framing:false`.
 
+**Loop iteration 7.** Post-render inspection (`render/inspect.ts`). After
+the master bus, the finished MP4 is probed and measured in parallel
+(duration, size, integrated loudness, true peak, black stretches, silent
+stretches), judged against what the composition was meant to produce, and
+the report is stored on the export row, returned by the job endpoint,
+broadcast with the done event, and shown under the download button in the
+Export dialog and on Quick Cut. Bounded by a timeout and never fails an
+export. Findings: DURATION_MISMATCH, SIZE_MISMATCH, NO_AUDIO (errors);
+BLACK_FRAMES, SILENT_STRETCH, TOO_QUIET, TOO_LOUD, PEAK_HOT (warnings).
+
 Still open, in priority order: on-device triage + transcription in the phone
-browser so only the cut's spans upload, a post-render inspection of the
-exported file (loudness, true peak, black frames), and an end-to-end run on
-real footage through upload → export.
+browser so only the cut's spans upload, and an end-to-end run on real
+footage through upload → export.
 
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud

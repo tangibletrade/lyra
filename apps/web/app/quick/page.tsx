@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AlertTriangle, Check, Clapperboard, Loader2, Share2, Upload, Film } from "lucide-react";
 import { toast } from "sonner";
-import { engine, type EngineAsset, type AutoEditPlanResult } from "@/lib/engine-client";
+import { engine, type EngineAsset, type AutoEditPlanResult, type RenderReport } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
 import { RequireAuth } from "@/state/auth-context";
 import { VlogReport } from "@/components/editor/MakeVlogDialog";
@@ -55,6 +55,7 @@ function QuickCut() {
   const [result, setResult] = React.useState<AutoEditPlanResult | null>(null);
   const [exportUrl, setExportUrl] = React.useState<string | null>(null);
   const [exportProgress, setExportProgress] = React.useState(0);
+  const [exportReport, setExportReport] = React.useState<RenderReport | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
@@ -175,6 +176,7 @@ function QuickCut() {
     if (!projectId) return;
     setStep("exporting");
     setExportProgress(0);
+    setExportReport(null);
     setError(null);
     try {
       const { jobId } = await engine.startExportJob(projectId, {});
@@ -185,6 +187,7 @@ function QuickCut() {
         if (job.status === "done" && job.outputUrl) {
           const url = absoluteUrl(job.outputUrl)!;
           setExportUrl(url);
+          setExportReport(job.report ?? null);
           setStep("exported");
           await shareFile(url);
           return;
@@ -402,6 +405,24 @@ function QuickCut() {
               >
                 Save MP4
               </a>
+              {exportReport && (
+                <div className="text-[11.5px]">
+                  {exportReport.findings.length === 0 ? (
+                    <p className="text-ink-2">
+                      Checked: {exportReport.durationSeconds?.toFixed(1) ?? "?"}s
+                      {exportReport.lufs !== undefined ? ` · ${exportReport.lufs.toFixed(1)} LUFS` : ""}
+                    </p>
+                  ) : (
+                    <ul className="space-y-0.5">
+                      {exportReport.findings.map((f, i) => (
+                        <li key={i} className={f.severity === "error" ? "text-danger" : "text-warn"}>
+                          {f.message}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>

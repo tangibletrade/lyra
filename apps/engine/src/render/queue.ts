@@ -21,6 +21,7 @@ import { broadcast } from "../ws.js";
 import { getServeUrl } from "./bundle.js";
 import { withSoftwareGlFallback } from "./chromium.js";
 import { applyMasterBusInPlace } from "./master-bus.js";
+import { inspectRender, type RenderReport, type InspectExpectations } from "./inspect.js";
 import { ensureMezzaninesForProject } from "../media/process.js";
 import {
   buildInputProps,
@@ -31,6 +32,24 @@ import {
 /** Remotion's inputProps type wants a Record; our props are structurally ok. */
 function asProps(p: RenderInputProps): Record<string, unknown> {
   return p as unknown as Record<string, unknown>;
+}
+
+/**
+ * Whether the rendered doc should produce any audible sound: an unmuted
+ * audio item, or a video item with volume > 0, on a track that is neither
+ * muted nor hidden. Backs the NO_AUDIO finding — a silent export from a doc
+ * that never had sound is expected, not a bug.
+ */
+function projectHasAudibleContent(project: RenderInputProps["project"]): boolean {
+  for (const track of project.tracks) {
+    if (track.muted || track.hidden) continue;
+    for (const item of track.items) {
+      if ((item.type === "audio" || item.type === "video") && item.volume > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -306,6 +325,7 @@ async function setStatus(
       status: next.status,
       progress: next.progress,
       outputUrl: next.status === "done" ? outputUrlFor(next.jobId) : undefined,
+      report: next.status === "done" ? next.report : undefined,
     });
   }
   return next;
@@ -342,6 +362,7 @@ export async function getExportJob(jobId: string): Promise<{
   progress: number;
   outputUrl?: string;
   error?: string;
+  report?: RenderReport;
 } | null> {
   const row = await getExport(jobId);
   if (!row) return null;
@@ -351,6 +372,7 @@ export async function getExportJob(jobId: string): Promise<{
     progress: row.progress,
     outputUrl: row.status === "done" ? outputUrlFor(row.jobId) : undefined,
     error: row.error,
+    report: row.report,
   };
 }
 
@@ -486,10 +508,28 @@ async function runJob(job: QueuedJob): Promise<void> {
       );
     }
 
+    // Post-render inspection: actually look at the finished file instead of
+    // trusting that renderMedia + the limiter did the right thing. Bounded and
+    // never throws (see inspect.ts) — a measurement problem must never turn a
+    // successful export into a failed one.
+    const expected: InspectExpectations = {
+      durationSeconds: composition.durationInFrames / composition.fps,
+      width: composition.width,
+      height: composition.height,
+      expectAudio: projectHasAudibleContent(inputProps.project),
+    };
+    const report: RenderReport = await inspectRender(outputLocation, expected);
+    // eslint-disable-next-line no-console
+    console.log(
+      `[lyra-render] export ${jobId} inspected: ${report.durationSeconds?.toFixed(1) ?? "?"}s, ` +
+        `${report.lufs?.toFixed(1) ?? "?"} LUFS, ${report.findings.length} finding(s)`,
+    );
+
     row = await setStatus(row, {
       status: "done",
       progress: 1,
       outputPath: outputLocation,
+      report,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

@@ -6,6 +6,7 @@ import type { Server } from "node:http";
 
 import { DATA_DIR, MEDIA_DIR, MODELS_DIR, RENDERS_DIR, PORT } from "./paths.js";
 import { initDb } from "./db/client.js";
+import { ensureExportReportColumn } from "./db/repo.js";
 import { ensureOwnerColumns } from "./auth/ownership.js";
 import { ensureAuthTables } from "./auth/store.js";
 import { authMiddleware } from "./auth/middleware.js";
@@ -249,6 +250,7 @@ async function main(): Promise<void> {
   // owner "local"). Ownership enforcement itself is gated by LYRA_CLOUD.
   await ensureAuthTables();
   await ensureOwnerColumns();
+  await ensureExportReportColumn();
   // Wire optional tool modules (e.g. Agent F's checkpoint tools) if present.
   await loadOptionalToolModules();
   // Library-wide semantic search (searchLibrary) — registered directly rather
