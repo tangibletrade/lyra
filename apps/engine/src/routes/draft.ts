@@ -16,6 +16,7 @@ import { planDuckOps } from "../ai/ducking.js";
 import { planCastIntro, CastIntroError } from "../ai/cast-intro.js";
 import { planRetentionPunchIns, PunchInError, type PunchInSnap } from "../meme/punch-ins.js";
 import { planSoundDesign, SoundDesignError } from "../ai/sound-design.js";
+import { planBrollOverlay, type BrollOverlay } from "../ai/broll-overlay.js";
 import { collectCuePoints, type CuePoints } from "../ai/cue-points.js";
 import { resolveHouseStyle } from "../ai/house-style.js";
 import { applyOps, type OpSpec } from "../services/apply-ops.js";
@@ -33,6 +34,7 @@ export interface DraftStageReport {
     | "grade"
     | "punchIns"
     | "soundDesign"
+    | "broll"
     | "music"
     | "audio"
     | "duration";
@@ -76,6 +78,8 @@ export interface DraftBuildResult {
   story?: { by: string; notes: string };
   /** The music brief, and the pick or stock suggestions that came of it. */
   music?: MusicSuggestion;
+  /** B-roll overlays laid over talking beats, when any were placed. */
+  broll?: { overlays: BrollOverlay[]; coveredSeconds: number };
   /** How the project's persona (if any) shaped this build's defaults. */
   house?: HouseStyleReport;
 }
@@ -89,6 +93,8 @@ export interface AutoEditPlan {
   beats?: StoryBeat[];
   story?: { by: string; notes: string };
   music?: MusicSuggestion;
+  /** B-roll overlays laid over talking beats, when any were placed. */
+  broll?: { overlays: BrollOverlay[]; coveredSeconds: number };
   /** How the project's persona (if any) shaped this build's defaults. */
   house?: HouseStyleReport;
 }
@@ -162,6 +168,13 @@ export interface DraftBuildOptions {
    */
   music?: boolean;
   /**
+   * Overlay short b-roll from the user's OTHER footage on top of talking body
+   * beats, matched to what is being said (ai/broll-overlay.ts) — the drone
+   * shot over "let me show you the view", not just a silent clip spliced
+   * between beats. Only runs on a targetSeconds build. Default true.
+   */
+  broll?: boolean;
+  /**
    * Read the project's persona (ai/house-style.ts) for defaults the caller
    * did not supply: target length from the platform whose aspect matches the
    * canvas, style notes for the story judge from the persona's tone, and a
@@ -190,6 +203,7 @@ const PROBLEM_CODES = new Set([
   "OVER_TARGET",
   "NO_FOOTAGE",
   "NOTHING_TO_PLACE",
+  "BROLL_ERROR",
 ]);
 
 /**
@@ -425,6 +439,7 @@ export async function planAutoEdit(
   let beatItems: Array<{ beat: StoryBeat; itemId: string }> = [];
   let story: AutoEditPlan["story"];
   let music: MusicSuggestion | undefined;
+  let broll: { overlays: BrollOverlay[]; coveredSeconds: number } | undefined;
 
   /**
    * Fold one stage's ops into the in-memory doc and queue them for the batch.
@@ -897,6 +912,67 @@ export async function planAutoEdit(
   }
 
   /* -------------------------------------------------------------------- */
+  /* Stage 4c-2: b-roll overlays — the other footage laid OVER talking      */
+  /* beats, not spliced between them. Runs after the story is placed (it   */
+  /* needs `beatItems`) and after sound design/cast-intro/punch-ins, whose  */
+  /* stage-4 ops can still move item boundaries; before music/audio so the  */
+  /* new video items' own audio gets muted (volume 0) ahead of the duck.    */
+  /* Only meaningful on a targetSeconds build — with no target there is no  */
+  /* fixed picture to cap coverage against.                                */
+  /* -------------------------------------------------------------------- */
+  if (targetSeconds != null && opts.broll !== false) {
+    try {
+      if (beatItems.length === 0) {
+        stages.push({
+          stage: "broll",
+          status: "skipped",
+          message: "No placed talking beats to overlay — the place stage did not run or produced nothing.",
+          code: "NO_BROLL",
+        });
+      } else {
+        const plan = await planBrollOverlay({ project: doc, assets, beatItems });
+        if (plan.overlays.length === 0) {
+          stages.push({
+            stage: "broll",
+            status: "skipped",
+            message:
+              "No b-roll overlay found — no other footage matched what was being said well enough to cut over it.",
+            code: "NO_BROLL",
+          });
+        } else if (fold(plan.ops, "broll")) {
+          broll = { overlays: plan.overlays, coveredSeconds: plan.coveredSeconds };
+          const pictureSeconds = beatItems.reduce((sum, { itemId }) => {
+            const item = doc.tracks.flatMap((t) => t.items).find((i) => i.id === itemId);
+            return item ? sum + (item.end - item.start) : sum;
+          }, 0);
+          const pct = pictureSeconds > 0 ? Math.round((plan.coveredSeconds / pictureSeconds) * 100) : 0;
+          stages.push({
+            stage: "broll",
+            status: "applied",
+            message:
+              `Laid ${plan.overlays.length} b-roll overlay(s) over ${plan.overlays.length} talking beat(s) — ` +
+              `${plan.coveredSeconds.toFixed(1)}s of picture (${pct}%).`,
+          });
+        }
+      }
+    } catch (err) {
+      stages.push({
+        stage: "broll",
+        status: "skipped",
+        message: err instanceof Error ? err.message : "B-roll overlay planning failed unexpectedly.",
+        code: "BROLL_ERROR",
+      });
+    }
+  } else {
+    stages.push({
+      stage: "broll",
+      status: "skipped",
+      message: targetSeconds == null ? "broll needs a targetSeconds build." : "broll not requested.",
+      code: "NOT_REQUESTED",
+    });
+  }
+
+  /* -------------------------------------------------------------------- */
   /* Stage 4d: music — a bed matched to the cut's tempo and mood.           */
   /*                                                                        */
   /* Before the audio stage so the duck lowers it under speech like any     */
@@ -1056,6 +1132,7 @@ export async function planAutoEdit(
     beats,
     story,
     music,
+    broll,
     house: houseReport,
   };
 }
@@ -1088,6 +1165,7 @@ export async function buildReferenceDraft(
       beats: plan.beats,
       story: plan.story,
       music: plan.music,
+      broll: plan.broll,
       house: plan.house,
     };
   }
@@ -1105,6 +1183,7 @@ export async function buildReferenceDraft(
     beats: plan.beats,
     story: plan.story,
     music: plan.music,
+    broll: plan.broll,
     house: plan.house,
   };
 }
@@ -1120,6 +1199,7 @@ interface DraftBody {
   judge?: boolean;
   styleNotes?: string;
   music?: boolean;
+  broll?: boolean;
 }
 
 /** Reject a nonsense target before any stage runs. */
@@ -1216,6 +1296,7 @@ function withAutoDefaults(body: DraftBuildOptions): DraftBuildOptions {
     punchIns: true,
     soundDesign: true,
     music: true,
+    broll: true,
     ...body,
   };
 }

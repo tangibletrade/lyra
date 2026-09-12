@@ -2699,6 +2699,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
             punchIns: true,
             soundDesign: true,
             music: music ?? true,
+            broll: true,
             judge,
             styleNotes,
             useHouseStyle: true,

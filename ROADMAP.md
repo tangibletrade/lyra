@@ -131,9 +131,15 @@ one-tap Clean up for fillers and silences, and a caption-style strip with a
 live sample — sharing the desktop Transcript panel's cut/ripple math through
 `apps/web/lib/transcript-edit.ts`.
 
+**Loop iteration 3.** CI on every push/PR (`.github/workflows/ci.yml`).
+Sound design's level now governs density (min gap, one caption click per
+2.5s, per-minute cap; climax and freeze never dropped). New `broll` stage
+overlays the OTHER footage over talking body beats, matched to the words
+(`ai/broll-overlay.ts`): one per beat, clear of the beat's edges, ≤30% of
+the picture, muted, on its own track.
+
 Still open, in priority order: on-device triage + transcription in the phone
-browser so only the cut's spans upload, b-roll overlays from the suggester inside
-Make vlog, loudness-aware caption emphasis, a real render-inspect-repair
+browser so only the cut's spans upload, loudness-aware caption emphasis, a real render-inspect-repair
 pass before "done", and an end-to-end run on real footage through upload →
 export.
 
