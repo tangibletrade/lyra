@@ -231,6 +231,17 @@ describe("30-second vlog from an empty timeline, no reference", () => {
       console.log(`  -> ${end.toFixed(2)}s of 30s, ${plan.ops.length} ops`);
     }
 
+    // Every beat left a marker at its clip's final start, in role order, so
+    // the timeline (and an agent reading the doc) can see the story.
+    const beatMarkers = doc.markers.filter((m) => m.id.startsWith("beat_"));
+    expect(beatMarkers.length).toBe(plan.beats!.length);
+    expect(beatMarkers[0]!.label).toMatch(/^HOOK · /);
+    expect(beatMarkers[beatMarkers.length - 1]!.label).toMatch(/^PAYOFF · /);
+    const starts = picture.map((i) => i.start).sort((a, b) => a - b);
+    for (const m of beatMarkers) {
+      expect(starts.some((st) => Math.abs(st - m.time) < 0.01), `marker ${m.id} at ${m.time}`).toBe(true);
+    }
+
     // The summary says what happened without reading the stage list.
     expect(plan.summary.complete).toBe(true);
     expect(plan.summary.targetSeconds).toBe(30);
@@ -274,6 +285,9 @@ describe("30-second vlog from an empty timeline, no reference", () => {
     const end = Math.max(...picture.map((i) => i.end));
     expect(end).toBeLessThanOrEqual(60 + 1e-6);
     expect(end).toBeGreaterThan(30);
+    // ...and the first build's beat markers were replaced, not stacked.
+    const beatMarkers = row!.project.markers.filter((m) => m.id.startsWith("beat_"));
+    expect(beatMarkers.length).toBe(picture.length);
   });
 
   it("reports an empty result honestly instead of returning normally", async () => {

@@ -104,6 +104,15 @@ beat length → BPM) and mood off the words, lays a library track whose
 measured BPM fits, else attaches Freesound suggestions, else the search
 brief. Both ride the vlog report and the `makeVlog` tool.
 
+**Beats on the timeline (2026-09-12, follow-up).** A build now leaves a
+marker at every beat's final start (`beat_1..N`: "HOOK · …", "BEAT 3 · …",
+"B-ROLL · …", "PAYOFF · …"), replaced on re-run. The editor wears the role
+as a badge on the clip, draws utterance boundaries as ticks on video clips,
+snaps trims/drags to those boundaries and to markers when "Snap to beats &
+speech" is on, and a click on a marker pin parks the playhead there so S
+splits on the beat. Agents get the same structure through `markers` and a
+note in the overview.
+
 Still open, in priority order: b-roll overlays from the suggester inside
 Make vlog, loudness-aware caption emphasis, a real render-inspect-repair
 pass before "done", and an end-to-end run on real footage through upload →

@@ -308,6 +308,13 @@ under \`data/models/\`, no API keys. Analysis runs in the background; poll
 - **Cleanup**: \`detectFillers\` finds filler words + long silences (timeline
   ranges); feed them to \`removeRanges\` (splits around + deletes, leaving gaps),
   then \`moveItem\` to close gaps.
+- **Story beats**: a \`makeVlog\` / \`autoEdit\` build leaves a MARKER at the start
+  of every beat it placed (ids \`beat_1..N\`, labels like "HOOK · You won't
+  believe what…", "BEAT 3 · …", "B-ROLL · drone.mp4", "PAYOFF · …"). Read them
+  from the project's \`markers\` to see the story structure before editing it.
+  Cut, trim and reorder on beat starts and on utterance boundaries
+  (\`context({include:["transcript"]})\`), never mid-word; the editor's own
+  trim/split snaps to the same points.
 - **Search**: \`searchProjectAssets({query})\` is semantic — CLIP visual + MiniLM
   spoken-word, ranked, with a timestamp; substring fallback until analysis runs.
 - **Reference**: \`setReferenceVideo({assetId})\` marks a style reference (not

@@ -166,6 +166,68 @@ const PROBLEM_CODES = new Set([
   "NOTHING_TO_PLACE",
 ]);
 
+/**
+ * Story beats survive on the timeline as MARKERS (`beat_N`), one at each
+ * beat's start: "HOOK · You won't believe what…". The plan's beat list is a
+ * one-off report; markers are in the document, so the ruler shows them, the
+ * clips wear them, trims and splits snap to them, and an agent reading
+ * `context()` sees the story structure it is editing rather than a row of
+ * anonymous clips. Re-running the build replaces its own markers.
+ */
+const BEAT_MARKER_PREFIX = "beat_";
+const BEAT_COLORS: Record<StoryBeat["role"], string> = {
+  hook: "#34e39b",
+  payoff: "#34e39b",
+  broll: "#5ba8e0",
+  body: "#aab2be",
+};
+const BEAT_ROLE_LABEL: Record<StoryBeat["role"], string> = {
+  hook: "HOOK",
+  payoff: "PAYOFF",
+  broll: "B-ROLL",
+  body: "BEAT",
+};
+
+function beatLabel(beat: StoryBeat, index: number): string {
+  const words = (beat.text ?? beat.filename).trim();
+  const short = words.length > 30 ? `${words.slice(0, 29).trimEnd()}…` : words;
+  const role = beat.role === "body" ? `${BEAT_ROLE_LABEL.body} ${index}` : BEAT_ROLE_LABEL[beat.role];
+  return `${role} · ${short}`;
+}
+
+/** Marker ops for every beat whose clip is still on the timeline, at its current start. */
+function beatMarkerOps(
+  doc: Project,
+  beatItems: Array<{ beat: StoryBeat; itemId: string }>,
+): OpSpec[] {
+  const ops: OpSpec[] = [];
+  const byId = new Map(doc.tracks.flatMap((t) => t.items).map((i) => [i.id, i]));
+  let n = 0;
+  let bodyIndex = 0;
+  for (const { beat, itemId } of beatItems) {
+    const item = byId.get(itemId);
+    if (!item) continue;
+    n++;
+    if (beat.role === "body") bodyIndex++;
+    ops.push({
+      op: "addMarker",
+      args: {
+        id: `${BEAT_MARKER_PREFIX}${n}`,
+        time: Math.round(item.start * 1000) / 1000,
+        label: beatLabel(beat, bodyIndex),
+        color: BEAT_COLORS[beat.role],
+      },
+    });
+  }
+  return ops;
+}
+
+function existingBeatMarkerOps(doc: Project): OpSpec[] {
+  return doc.markers
+    .filter((m) => m.id.startsWith(BEAT_MARKER_PREFIX))
+    .map((m) => ({ op: "deleteMarker", args: { markerId: m.id } }));
+}
+
 function videoEnd(doc: Project): number {
   return Math.max(
     0,
@@ -308,6 +370,8 @@ export async function planAutoEdit(
   let doc: Project = row.project;
   const pending: OpSpec[] = [];
   let beats: StoryBeat[] | undefined;
+  /** Beat → the item it became, so markers can follow the clips through later stages. */
+  let beatItems: Array<{ beat: StoryBeat; itemId: string }> = [];
   let story: AutoEditPlan["story"];
   let music: MusicSuggestion | undefined;
 
@@ -378,6 +442,8 @@ export async function planAutoEdit(
       }
     }
     if (cleared) {
+      // A previous build's beat markers describe clips that no longer exist.
+      fold(existingBeatMarkerOps(doc), "place");
       // The cast intro freezes the picture for castHoldSeconds(n) and ripples
       // everything later — real time the viewer sits through. Budget for it
       // up front so a 30s ask does not come back as 33s, but only when the
@@ -412,6 +478,28 @@ export async function planAutoEdit(
         if (fold(plan.ops, "place")) {
           didPlace = true;
           beats = plan.beats;
+          // The planner lays beats back-to-back from 0 in order, so the placed
+          // picture sorted by start IS the beat list; match on the source span
+          // anyway so a stray pre-existing item cannot shift the pairing.
+          const placedItems = doc.tracks
+            .flatMap((t) => t.items)
+            .filter((i) => i.type === "video" || i.type === "image")
+            .sort((a, b) => a.start - b.start);
+          beatItems = [];
+          const taken = new Set<string>();
+          for (const beat of plan.beats) {
+            const match = placedItems.find((i) => {
+              if (taken.has(i.id)) return false;
+              const v = i as { assetId?: string; trimStart?: number; trimEnd?: number };
+              if (v.assetId !== beat.assetId) return false;
+              if (beat.type === "image") return true;
+              return Math.abs((v.trimStart ?? 0) - beat.trimStart) < 0.02 && Math.abs((v.trimEnd ?? 0) - beat.trimEnd) < 0.02;
+            });
+            if (match) {
+              taken.add(match.id);
+              beatItems.push({ beat, itemId: match.id });
+            }
+          }
           story = plan.judged
             ? { by: plan.judged.provider, notes: plan.judged.notes }
             : { by: "heuristic", notes: opts.judge === false ? "judge disabled" : "no chat model configured — keyword hook/payoff picks" };
@@ -896,6 +984,15 @@ export async function planAutoEdit(
         message: `${before.toFixed(1)}s, within the ${target}s target.`,
       });
     }
+  }
+
+  /* -------------------------------------------------------------------- */
+  /* Beat markers — last, so they land at the clips' FINAL starts: the     */
+  /* cast intro ripples everything after the hook, and the duration stage  */
+  /* can drop a tail beat. Items are followed by id, not by time.           */
+  /* -------------------------------------------------------------------- */
+  if (beatItems.length > 0) {
+    fold(beatMarkerOps(doc, beatItems), "place");
   }
 
   return {
