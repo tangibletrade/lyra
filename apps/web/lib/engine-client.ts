@@ -855,6 +855,26 @@ async function uploadOneResumable(
   return asset;
 }
 
+/** Mirrors apps/engine/src/ai/reference-moves.ts MovesProfile. */
+export interface MovesProfile {
+  durationSeconds?: number;
+  shotCount: number;
+  medianShotSeconds?: number;
+  cutsPerMinute?: number;
+  jumpCuts: number;
+  jumpCutsPerMinute: number;
+  cutsOnBeatFraction?: number;
+  beatSynced: boolean;
+  freezes: Array<{ start: number; end: number }>;
+  freezesPerMinute: number;
+  energy: "static" | "gentle" | "energetic" | "unknown";
+  lines: string[];
+  suggest: {
+    punchIns?: { cadence: number; intensity: 0 | 1 | 2 | 3; maxPerMinute: number };
+    freezes: number;
+  };
+}
+
 export const engine = {
   health: () => req<{ ok: boolean }>("/health"),
 
@@ -1356,6 +1376,12 @@ export const engine = {
       report: string;
     }>(
       `/api/projects/${encodeURIComponent(id)}/reference-report${assetId ? `?assetId=${encodeURIComponent(assetId)}` : ""}`,
+    ),
+
+  /** Reference edit's tricks — jump cuts, beat-synced cuts, freezes, punch-in match. */
+  referenceMoves: (id: string, assetId?: string) =>
+    req<{ assetId: string; profile: MovesProfile }>(
+      `/api/projects/${encodeURIComponent(id)}/reference-moves${assetId ? `?assetId=${encodeURIComponent(assetId)}` : ""}`,
     ),
 
   exportProject: (

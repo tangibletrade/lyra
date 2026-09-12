@@ -16,6 +16,7 @@ import {
 } from "../db/repo.js";
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
+import { referenceMoves } from "../ai/reference-moves.js";
 import { asTranscript } from "../ai/reference-draft.js";
 import { alignPostedToRaw, type RawSource } from "../ai/edit-alignment.js";
 import { detectFillers } from "../ai/fillers.js";
@@ -197,6 +198,28 @@ projectsRoute.get("/:id/reference-report", async (c) => {
   const asset = assets.find((a) => a.id === targetId);
   if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
   return c.json(buildReferenceReport(asset));
+});
+
+/**
+ * Reference edit's tricks — jump-cut cadence, beat-synced cuts, freeze
+ * frames, and the punch-in settings that match it (ai/reference-moves.ts).
+ * Same asset resolution / 404s as /reference-report.
+ */
+projectsRoute.get("/:id/reference-moves", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const targetId =
+    c.req.query("assetId") ??
+    (row.project as { referenceAssetId?: string }).referenceAssetId;
+  if (!targetId) {
+    return c.json({ error: { code: "NO_REFERENCE", message: "No reference set" } }, 404);
+  }
+  const assets = await listAssets(id);
+  const asset = assets.find((a) => a.id === targetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  const profile = await referenceMoves(asset);
+  return c.json({ assetId: asset.id, profile });
 });
 
 /**

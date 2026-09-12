@@ -2,7 +2,7 @@
 import * as React from "react";
 import { Upload, Loader2, Film, Trash2, Sparkles, RefreshCw, Scissors, Clapperboard } from "lucide-react";
 import { toast } from "sonner";
-import { engine, EngineError, type EngineAsset } from "@/lib/engine-client";
+import { engine, EngineError, type EngineAsset, type MovesProfile } from "@/lib/engine-client";
 import { absoluteUrl } from "@/lib/config";
 import { useEditorStore } from "@/state/editor-store";
 import { Button } from "@/components/ui/button";
@@ -170,6 +170,7 @@ function ReferenceCard({
 }) {
   const thumb = absoluteUrl(asset.thumbUrl);
   const [report, setReport] = React.useState<string | null>(null);
+  const [moves, setMoves] = React.useState<MovesProfile | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [matchingPacing, setMatchingPacing] = React.useState(false);
@@ -192,6 +193,14 @@ function ReferenceCard({
       setReport("Style report unavailable — see the analysis state above.");
     } finally {
       setLoading(false);
+    }
+    // Best-effort — a reference with no shots/clip frames yet just gets no
+    // moves block, same as the report's own "Moves:" section.
+    try {
+      const m = await engine.referenceMoves(projectId, asset.id);
+      setMoves(m.profile);
+    } catch {
+      setMoves(null);
     }
   };
 
@@ -399,6 +408,19 @@ function ReferenceCard({
             <pre className="whitespace-pre-wrap break-words text-[11px] leading-snug text-ink-1">
               {report}
             </pre>
+          )}
+          {moves && moves.lines.length > 0 && (
+            <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-ink-1">
+              {moves.lines.map((l, i) => (
+                <li key={i}>{l}</li>
+              ))}
+              {moves.suggest.punchIns && (
+                <li className="text-ink-2">
+                  Match punch-ins: cadence {moves.suggest.punchIns.cadence}s, intensity{" "}
+                  {moves.suggest.punchIns.intensity}.
+                </li>
+              )}
+            </ul>
           )}
         </div>
       )}

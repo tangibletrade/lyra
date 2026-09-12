@@ -14,7 +14,8 @@ import { planGradeMatch, GradeError } from "../ai/grade-ops.js";
 import { planAudioFixOps } from "../ai/audio-ops.js";
 import { planDuckOps } from "../ai/ducking.js";
 import { planCastIntro, CastIntroError } from "../ai/cast-intro.js";
-import { planRetentionPunchIns, PunchInError, type PunchInSnap } from "../meme/punch-ins.js";
+import { planRetentionPunchIns, PunchInError, type PunchInSnap, type PunchInArgs } from "../meme/punch-ins.js";
+import { referenceMoves, type MovesProfile } from "../ai/reference-moves.js";
 import { planSoundDesign, SoundDesignError } from "../ai/sound-design.js";
 import { planBrollOverlay, type BrollOverlay } from "../ai/broll-overlay.js";
 import { planFraming, type FramingReport } from "../ai/framing.js";
@@ -94,6 +95,8 @@ export interface DraftBuildResult {
   checks?: CheckFinding[];
   /** Subject-aware reframe of freshly-placed clips whose aspect doesn't match the canvas. */
   framing?: FramingReport;
+  /** The reference's moves profile, when it shaped the punch-ins stage's cadence. */
+  moves?: MovesProfile;
 }
 
 /** What `planAutoEdit` returns: the batch, unapplied. */
@@ -113,6 +116,8 @@ export interface AutoEditPlan {
   checks?: CheckFinding[];
   /** Subject-aware reframe of freshly-placed clips whose aspect doesn't match the canvas. */
   framing?: FramingReport;
+  /** The reference's moves profile, when it shaped the punch-ins stage's cadence. */
+  moves?: MovesProfile;
 }
 
 /**
@@ -145,6 +150,17 @@ export interface DraftBuildOptions {
   castIntro?: boolean;
   punchIns?: boolean;
   soundDesign?: boolean;
+  /**
+   * Read the reference's cutting tricks (ai/reference-moves.ts — jump-cut
+   * cadence, beat-synced cuts, freeze frames) and use them to seed the
+   * punch-ins stage's cadence/intensity/maxPerMinute instead of the stage's
+   * own defaults, so "match this Instagram edit" actually matches its punch
+   * rhythm rather than the generic default. Only takes effect when
+   * `punchIns` is on and a reference with shots is present. Failure to
+   * profile the reference is ignored (punch-ins fall back to its defaults).
+   * Default true.
+   */
+  referenceMoves?: boolean;
   /**
    * Subject-aware reframe (ai/framing.ts, built on ai/reframe.ts's
    * subject-following pan/scale math) of freshly-placed clips whose aspect
@@ -471,6 +487,7 @@ export async function planAutoEdit(
   let music: MusicSuggestion | undefined;
   let broll: { overlays: BrollOverlay[]; coveredSeconds: number } | undefined;
   let framing: FramingReport | undefined;
+  let moves: MovesProfile | undefined;
 
   /**
    * Fold one stage's ops into the in-memory doc and queue them for the batch.
@@ -949,14 +966,31 @@ export async function planAutoEdit(
   if (opts.punchIns) {
     try {
       cues = await collectCuePoints(projectId, doc, assets);
-      const plan = await planRetentionPunchIns(projectId, doc, assets, {});
+      // Read the reference's own cutting cadence (jump cuts, beat sync,
+      // freezes) and seed the punch-ins args from it, so "match this edit"
+      // matches its punch rhythm instead of the stage's generic default.
+      // Best-effort: a reference with no shots, or a profiling failure,
+      // just leaves the stage's own defaults in place.
+      let punchInArgs: PunchInArgs = {};
+      if (opts.referenceMoves && reference?.shots && reference.shots.length > 0) {
+        try {
+          moves = await referenceMoves(reference);
+          if (moves.suggest.punchIns) punchInArgs = moves.suggest.punchIns;
+        } catch {
+          moves = undefined;
+        }
+      }
+      const plan = await planRetentionPunchIns(projectId, doc, assets, punchInArgs);
       if (fold(plan.ops, "punchIns")) {
         snaps = plan.snaps;
         const tight = plan.snaps.filter((s) => s.to === "tight").length;
+        const matched = moves?.suggest.punchIns
+          ? ` (cadence matched to ${reference!.filename})`
+          : "";
         stages.push({
           stage: "punchIns",
           status: "applied",
-          message: `${plan.snaps.length} framing snap(s) — ${tight} in, ${plan.snaps.length - tight} out.`,
+          message: `${plan.snaps.length} framing snap(s) — ${tight} in, ${plan.snaps.length - tight} out.${matched}`,
         });
       }
     } catch (err) {
@@ -1281,6 +1315,7 @@ export async function planAutoEdit(
     house: houseReport,
     checks: checkResult?.findings,
     framing,
+    moves,
   };
 }
 
@@ -1316,6 +1351,7 @@ export async function buildReferenceDraft(
       house: plan.house,
       checks: plan.checks,
       framing: plan.framing,
+      moves: plan.moves,
     };
   }
 
@@ -1336,6 +1372,7 @@ export async function buildReferenceDraft(
     house: plan.house,
     checks: plan.checks,
     framing: plan.framing,
+    moves: plan.moves,
   };
 }
 
@@ -1449,6 +1486,7 @@ function withAutoDefaults(body: DraftBuildOptions): DraftBuildOptions {
     music: true,
     broll: true,
     framing: true,
+    referenceMoves: true,
     ...body,
   };
 }

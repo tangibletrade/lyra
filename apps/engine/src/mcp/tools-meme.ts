@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   guard,
   jsonContent,
+  errorContent,
   resolveProjectId,
   loadProject,
   contextLite,
@@ -20,6 +21,7 @@ import {
   shake,
   planEmphasisZooms,
 } from "../meme/moves.js";
+import { referenceMoves } from "../ai/reference-moves.js";
 
 /**
  * Wave 17 meme toolkit MCP tools (optional module, same flat-register pattern):
@@ -246,6 +248,36 @@ export function registerMemeTools(
           words: r.words,
           contextLite: contextLite(after),
         });
+      }),
+  );
+
+  /* --------------------------- reference moves ---------------------------- */
+
+  register(
+    "referenceMoves",
+    "Read the tricks off a reference edit: jump-cut cadence, beat-synced cuts, freeze frames, and the punch-in settings that match it.",
+    {
+      ...projectIdParam,
+      assetId: z
+        .string()
+        .optional()
+        .describe("Reference asset id. Optional — falls back to the project's marked reference."),
+    },
+    async (args: { projectId?: string; assetId?: string }) =>
+      guard(async () => {
+        const id = await resolveProjectId(args.projectId);
+        const project = await loadProject(id);
+        const targetId = args.assetId ?? (project as { referenceAssetId?: string }).referenceAssetId;
+        if (!targetId) {
+          return errorContent("NO_REFERENCE: No reference set for this project.");
+        }
+        const assets = await listAssets(id);
+        const asset = assets.find((a) => a.id === targetId);
+        if (!asset) {
+          return errorContent(`NOT_FOUND: Asset not found: ${targetId}`);
+        }
+        const profile = await referenceMoves(asset);
+        return jsonContent({ assetId: asset.id, profile });
       }),
   );
 }

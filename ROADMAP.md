@@ -205,9 +205,20 @@ judge as house style. Persona learning fills it from any sampled project
 with a posted reference; `GET /projects/:id/edit-alignment` exposes the raw
 alignment.
 
+**Loop iteration 11.** Moves from a reference edit (`ai/reference-moves.ts`).
+A reference's analysis (scene cuts, per-shot CLIP frames, beats, motion) plus
+one cheap ffmpeg freeze-frame pass become a moves profile: jump cuts and
+their cadence (adjacent shots with near-identical framing), the share of
+cuts landing on the beat, freeze frames, camera energy, and the punch-in
+settings that match. The reference style report gains a Moves block, the
+Reference panel lists the moves, `GET /projects/:id/reference-moves` and the
+`referenceMoves` MCP tool expose the profile, and the vlog builder's
+punch-ins stage takes its cadence, intensity and cap from the reference
+when one is present (`referenceMoves:false` turns it off).
+
 Still open, in priority order: on-device triage + transcription in the phone
-browser so only the cut's spans upload, and an end-to-end run on real
-footage through upload → export.
+browser so only the cut's spans upload, applying a reference's freeze frames
+at the climax, and an end-to-end run on real footage through upload → export.
 
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud
