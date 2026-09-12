@@ -193,6 +193,18 @@ length as evidence. `POST /personas/:id/learn` and the `learnPersonaStyle`
 MCP tool preview or apply it; the persona dialog has "Learn from my
 exports", which fills the form and shows the evidence before you save.
 
+**Loop iteration 10.** Learn from the raw footage and the posted video
+(`ai/edit-alignment.ts`). When a project holds raw clips and the finished
+video the creator posted as its reference, both transcribed, the posted
+transcript is aligned back onto the raw utterances by token overlap: which
+lines survived, in what order, how much was cut, the opener and the closer.
+`editNotesFrom` turns one or more alignments into a short brief ("keeps
+about 18% of the talking, in 4 to 7 second beats, mostly in shot order;
+past openers …"), stored on the persona as `editNotes` and fed to the story
+judge as house style. Persona learning fills it from any sampled project
+with a posted reference; `GET /projects/:id/edit-alignment` exposes the raw
+alignment.
+
 Still open, in priority order: on-device triage + transcription in the phone
 browser so only the cut's spans upload, and an end-to-end run on real
 footage through upload → export.

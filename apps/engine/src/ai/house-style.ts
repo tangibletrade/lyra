@@ -19,13 +19,13 @@ export interface HouseStyle {
   personaName?: string;
   /** From the platform whose aspect matches the canvas; undefined when none matches. */
   targetSeconds?: number;
-  /** persona.tonePrompt (+ description if non-empty), trimmed, ≤ 600 chars. */
+  /** persona.tonePrompt (+ description, + learned editNotes, if non-empty), trimmed, ≤ 1000 chars. */
   styleNotes?: string;
   /** 0..3 → sound-design level: 0→0.5, 1→0.7, 2→0.85, 3→1. undefined when no persona. */
   soundLevel?: number;
 }
 
-const MAX_STYLE_NOTES_LEN = 600;
+const MAX_STYLE_NOTES_LEN = 1000;
 
 /** memeIntensity (0..3) → sound-design level multiplier. */
 const SOUND_LEVEL_BY_INTENSITY: Record<number, number> = {
@@ -66,6 +66,7 @@ export async function resolveHouseStyle(project: {
 
   const noteParts = [persona.tonePrompt.trim()];
   if (persona.description.trim()) noteParts.push(persona.description.trim());
+  if (persona.editNotes.trim()) noteParts.push(persona.editNotes.trim());
   const styleNotes = noteParts.filter(Boolean).join(" ").trim().slice(0, MAX_STYLE_NOTES_LEN) || undefined;
 
   return {

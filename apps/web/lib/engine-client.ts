@@ -556,6 +556,8 @@ export interface Persona {
   hashtags: string[];
   cta: string;
   emojiPolicy: PersonaEmojiPolicy;
+  /** Learned house style from aligning this creator's posted vlogs to their raw footage. */
+  editNotes?: string;
   builtin: boolean;
   createdAt: number;
   updatedAt: number;
@@ -1638,6 +1640,7 @@ export const engine = {
       patch: Partial<Persona>;
       persona?: Persona;
       sampledProjectIds: string[];
+      alignments: Array<{ projectId: string; keptFraction: number; reorderedFraction: number; spans: number }>;
     }>(`/api/personas/${encodeURIComponent(id)}/learn`, {
       method: "POST",
       body: JSON.stringify(body),

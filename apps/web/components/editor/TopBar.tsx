@@ -712,6 +712,7 @@ function PersonasDialog({
         cta: draft.cta,
         emojiPolicy: draft.emojiPolicy,
         platforms: draft.platforms,
+        editNotes: draft.editNotes,
       };
       await engine.updatePersona(draft.id, body);
       toast.success(`Saved "${draft.name}"`);
@@ -871,6 +872,15 @@ function PersonasDialog({
             </Field>
             <Field label="Tone prompt (steers Claude)">
               <textarea value={draft.tonePrompt} onChange={(e) => patch({ tonePrompt: e.target.value })} rows={4} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0" />
+            </Field>
+            <Field label="Edit notes (learned)">
+              <textarea
+                value={draft.editNotes ?? ""}
+                onChange={(e) => patch({ editNotes: e.target.value })}
+                rows={3}
+                placeholder="Learned automatically from your posted vlogs vs. raw footage — editable."
+                className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0"
+              />
             </Field>
 
             <div className="space-y-1.5">
