@@ -2,17 +2,24 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { engine, type PublicUser } from "@/lib/engine-client";
-import { IS_CLOUD } from "@/lib/cloud";
+import { IS_CLOUD, probeCloud } from "@/lib/cloud";
 
 /**
  * Wave H3 — auth context + route guard.
  *
- * In LOCAL mode (`NEXT_PUBLIC_LYRA_CLOUD` unset) this is an inert pass-through:
- * `cloud` is false, `user` is null, `loading` is false, and NOTHING is guarded
- * or fetched — the app renders exactly as the single-user OSS editor.
+ * `cloud` starts as the build-time `IS_CLOUD` guess and is corrected on mount
+ * to whatever the engine's `GET /health` actually reports (`probeCloud()`),
+ * since a web bundle can be served in front of an engine whose `LYRA_CLOUD`
+ * disagrees with the flag it was built with. `loading` stays true until that
+ * probe (and, if cloud, the `/api/auth/me` probe) both settle, so the route
+ * guard below never acts on the stale build-time guess.
  *
- * In CLOUD mode it fetches `/api/auth/me` once on mount to learn who (if anyone)
- * is signed in, then:
+ * In LOCAL mode (resolved `cloud` false) this is an inert pass-through: `user`
+ * is null and NOTHING is guarded or fetched — the app renders exactly as the
+ * single-user OSS editor.
+ *
+ * In CLOUD mode it fetches `/api/auth/me` once cloud mode is confirmed, to
+ * learn who (if anyone) is signed in, then:
  *   - redirects unauthenticated users off protected app routes to `/login`,
  *   - redirects authenticated users away from `/login` / `/signup` to `/`,
  *   - exposes `user` + `refresh()` + `logout()` for the user menu and settings.
@@ -24,7 +31,7 @@ interface AuthState {
   cloud: boolean;
   /** The signed-in user (cloud) or null (local, or not signed in). */
   user: PublicUser | null;
-  /** True while the initial `me` probe is in flight (cloud only). */
+  /** True until the cloud probe (and, if cloud, the `me` probe) settle. */
   loading: boolean;
   /** Re-fetch `me` (call after login/signup/key changes). */
   refresh: () => Promise<void>;
@@ -47,11 +54,20 @@ function isAuthRoute(pathname: string): boolean {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname() ?? "/";
+  // `IS_CLOUD` (the build-time flag) is only the first-paint guess — it can
+  // disagree with the engine actually running behind this bundle. `cloud`
+  // is corrected to the engine's runtime answer (see `refresh`) before
+  // `loading` ever clears, so the route guard never acts on a stale guess.
+  const [cloud, setCloud] = React.useState(IS_CLOUD);
   const [user, setUser] = React.useState<PublicUser | null>(null);
-  const [loading, setLoading] = React.useState(IS_CLOUD);
+  const [loading, setLoading] = React.useState(true);
 
   const refresh = React.useCallback(async () => {
-    if (!IS_CLOUD) {
+    // Re-resolve cloud mode from the engine every time (memoized/cheap after
+    // the first call) so a stale build-time guess never lingers.
+    const resolvedCloud = await probeCloud();
+    setCloud(resolvedCloud);
+    if (!resolvedCloud) {
       setUser(null);
       setLoading(false);
       return;
@@ -85,17 +101,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Route guard (cloud only). Redirect based on auth state once the probe
   // settles. Never touches public routes; never runs in local mode.
   React.useEffect(() => {
-    if (!IS_CLOUD || loading) return;
+    if (!cloud || loading) return;
     if (!user && !isPublicRoute(pathname)) {
       router.replace("/login");
     } else if (user && isAuthRoute(pathname)) {
       router.replace("/");
     }
-  }, [user, loading, pathname, router]);
+  }, [cloud, user, loading, pathname, router]);
 
   const value: AuthState = React.useMemo(
-    () => ({ cloud: IS_CLOUD, user, loading, refresh, logout }),
-    [user, loading, refresh, logout],
+    () => ({ cloud, user, loading, refresh, logout }),
+    [cloud, user, loading, refresh, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

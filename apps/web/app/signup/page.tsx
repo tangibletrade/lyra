@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { engine, EngineError } from "@/lib/engine-client";
-import { IS_CLOUD } from "@/lib/cloud";
 import { useAuth } from "@/state/auth-context";
 import { AuthShell, AuthField } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/button";
@@ -16,7 +15,7 @@ import { Button } from "@/components/ui/button";
  */
 export default function SignupPage() {
   const router = useRouter();
-  const { refresh } = useAuth();
+  const { cloud, refresh } = useAuth();
   const [name, setName] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -25,8 +24,8 @@ export default function SignupPage() {
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
-    if (!IS_CLOUD) router.replace("/");
-  }, [router]);
+    if (!cloud) router.replace("/");
+  }, [cloud, router]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

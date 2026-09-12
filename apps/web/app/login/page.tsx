@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { engine, EngineError } from "@/lib/engine-client";
-import { IS_CLOUD } from "@/lib/cloud";
 import { useAuth } from "@/state/auth-context";
 import { AuthShell, AuthField } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/button";
@@ -16,15 +15,15 @@ import { Button } from "@/components/ui/button";
  */
 export default function LoginPage() {
   const router = useRouter();
-  const { refresh } = useAuth();
+  const { cloud, refresh } = useAuth();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
-    if (!IS_CLOUD) router.replace("/");
-  }, [router]);
+    if (!cloud) router.replace("/");
+  }, [cloud, router]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
