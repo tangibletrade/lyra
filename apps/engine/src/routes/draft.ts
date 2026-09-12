@@ -17,6 +17,7 @@ import { planCastIntro, CastIntroError } from "../ai/cast-intro.js";
 import { planRetentionPunchIns, PunchInError, type PunchInSnap } from "../meme/punch-ins.js";
 import { planSoundDesign, SoundDesignError } from "../ai/sound-design.js";
 import { planBrollOverlay, type BrollOverlay } from "../ai/broll-overlay.js";
+import { checkDraft, type CheckFinding, type DraftCheckResult } from "../ai/draft-check.js";
 import { collectCuePoints, stressCutoff, type CuePoints } from "../ai/cue-points.js";
 import { resolveHouseStyle } from "../ai/house-style.js";
 import { applyOps, type OpSpec } from "../services/apply-ops.js";
@@ -37,7 +38,8 @@ export interface DraftStageReport {
     | "broll"
     | "music"
     | "audio"
-    | "duration";
+    | "duration"
+    | "check";
   status: "applied" | "skipped";
   message: string;
   code?: string;
@@ -63,6 +65,10 @@ export interface DraftSummary {
    *  correctly had nothing to do. Non-empty means the cut is missing
    *  something the user asked for. */
   problems: Array<{ stage: DraftStageReport["stage"]; code: string; message: string }>;
+  /** Non-blocking issues the final check found and did not (or could not) fix
+   *  automatically — missing footage, a loud mix, a silent cut. Always
+   *  present, possibly empty; never affects `complete`. */
+  warnings: Array<{ stage: DraftStageReport["stage"]; code: string; message: string }>;
 }
 
 export interface DraftBuildResult {
@@ -82,6 +88,8 @@ export interface DraftBuildResult {
   broll?: { overlays: BrollOverlay[]; coveredSeconds: number };
   /** How the project's persona (if any) shaped this build's defaults. */
   house?: HouseStyleReport;
+  /** Findings from the final pass over the assembled timeline (see ai/draft-check.ts). */
+  checks?: CheckFinding[];
 }
 
 /** What `planAutoEdit` returns: the batch, unapplied. */
@@ -97,6 +105,8 @@ export interface AutoEditPlan {
   broll?: { overlays: BrollOverlay[]; coveredSeconds: number };
   /** How the project's persona (if any) shaped this build's defaults. */
   house?: HouseStyleReport;
+  /** Findings from the final pass over the assembled timeline (see ai/draft-check.ts). */
+  checks?: CheckFinding[];
 }
 
 /**
@@ -204,6 +214,7 @@ const PROBLEM_CODES = new Set([
   "NO_FOOTAGE",
   "NOTHING_TO_PLACE",
   "BROLL_ERROR",
+  "CHECK_ERROR",
 ]);
 
 /**
@@ -282,6 +293,7 @@ function summarize(
   ops: OpSpec[],
   stages: DraftStageReport[],
   targetSeconds?: number,
+  checkResult?: DraftCheckResult,
 ): DraftSummary {
   const durationSeconds = Math.round(videoEnd(doc) * 100) / 100;
   return {
@@ -293,6 +305,9 @@ function summarize(
     problems: stages
       .filter((s) => s.status === "skipped" && s.code && PROBLEM_CODES.has(s.code))
       .map((s) => ({ stage: s.stage, code: s.code!, message: s.message })),
+    warnings: (checkResult?.findings ?? [])
+      .filter((f) => f.severity === "warn")
+      .map((f) => ({ stage: "check" as const, code: f.code, message: f.message })),
   };
 }
 
@@ -1140,9 +1155,42 @@ export async function planAutoEdit(
   }
 
   /* -------------------------------------------------------------------- */
+  /* Stage 7: check — a pure lint pass over the assembled timeline. Runs    */
+  /* after duration (so it lints the FINAL length, not a pre-trim draft)    */
+  /* and before beat markers (so markers land at the clips' final, post-    */
+  /* repair starts rather than positions the check stage is about to move). */
+  /* Repairs mechanical faults outright (gaps, slivers, overhangs,          */
+  /* overlapping captions) and reports the rest (missing footage, a loud   */
+  /* mix, a silent cut) as warnings — never as problems, since none of      */
+  /* those is something a build "broke".                                   */
+  /* -------------------------------------------------------------------- */
+  let checkResult: DraftCheckResult | undefined;
+  try {
+    checkResult = checkDraft(doc, assets);
+    if (fold(checkResult.ops, "check")) {
+      stages.push({
+        stage: "check",
+        status: "applied",
+        message:
+          checkResult.fixed === 0 && checkResult.warnings === 0
+            ? "Timeline is clean."
+            : `Fixed ${checkResult.fixed} thing(s), ${checkResult.warnings} warning(s).`,
+      });
+    }
+  } catch (err) {
+    stages.push({
+      stage: "check",
+      status: "skipped",
+      message: err instanceof Error ? err.message : "Final check failed unexpectedly.",
+      code: "CHECK_ERROR",
+    });
+  }
+
+  /* -------------------------------------------------------------------- */
   /* Beat markers — last, so they land at the clips' FINAL starts: the     */
-  /* cast intro ripples everything after the hook, and the duration stage  */
-  /* can drop a tail beat. Items are followed by id, not by time.           */
+  /* cast intro ripples everything after the hook, the duration stage can   */
+  /* drop a tail beat, and the check stage above may have closed gaps.      */
+  /* Items are followed by id, not by time.                                 */
   /* -------------------------------------------------------------------- */
   if (beatItems.length > 0) {
     fold(beatMarkerOps(doc, beatItems), "place");
@@ -1152,12 +1200,13 @@ export async function planAutoEdit(
     ops: pending,
     stages,
     referenceFilename: reference?.filename,
-    summary: summarize(doc, pending, stages, targetSeconds),
+    summary: summarize(doc, pending, stages, targetSeconds, checkResult),
     beats,
     story,
     music,
     broll,
     house: houseReport,
+    checks: checkResult?.findings,
   };
 }
 
@@ -1191,6 +1240,7 @@ export async function buildReferenceDraft(
       music: plan.music,
       broll: plan.broll,
       house: plan.house,
+      checks: plan.checks,
     };
   }
 
@@ -1209,6 +1259,7 @@ export async function buildReferenceDraft(
     music: plan.music,
     broll: plan.broll,
     house: plan.house,
+    checks: plan.checks,
   };
 }
 

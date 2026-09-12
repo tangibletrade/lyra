@@ -41,6 +41,7 @@ const STAGE_LABEL: Record<string, string> = {
   music: "Music",
   audio: "Audio levels",
   duration: "Length",
+  check: "Final check",
 };
 
 type Phase = "idle" | "running" | "done";
@@ -297,6 +298,33 @@ export function VlogReport({
             ))}
           </ul>
         </div>
+      )}
+
+      {summary.warnings?.length > 0 && (
+        <div>
+          <div className="micro-label mb-1.5">Heads up</div>
+          <ul className="space-y-1.5">
+            {summary.warnings.map((w) => (
+              <li
+                key={w.stage + w.code}
+                className="rounded-card border border-line-1 bg-bg-1 px-3 py-2 text-[12px] leading-snug"
+              >
+                <span className="font-medium text-ink-0">{STAGE_LABEL[w.stage] ?? w.stage}</span>
+                <span className="text-ink-2"> · {w.code}</span>
+                <div className="mt-0.5 text-ink-1">{w.message}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {result.checks && result.checks.some((f) => f.severity === "fixed") && (
+        <p className="text-[11.5px] text-ink-2">
+          Auto-fixed: {result.checks
+            .filter((f) => f.severity === "fixed")
+            .map((f) => f.message)
+            .join(" ")}
+        </p>
       )}
 
       {story && (

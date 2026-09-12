@@ -146,10 +146,20 @@ cue-points' vocal-stress ranking) and the renderer uses the flags when
 present, falling back to the text rule for chunks with no stressed word and
 for every caption built before the field existed.
 
+**Loop iteration 5.** A final check stage (`ai/draft-check.ts`) runs after
+the duration trim and before the beat markers. It repairs what is arithmetic
+(a leading gap, holes between clips with everything after them pulled in
+step, one-frame slivers, captions and overlays that outlive the picture,
+captions overlapping on a track) and reports what is a judgement call
+(missing or unprocessed footage, a mix stacked loud over dialogue, a cut
+with no sound) as `summary.warnings`, separate from `summary.problems`. The
+Make vlog report shows the warnings under "Heads up" and a one-line
+"Auto-fixed" note.
+
 Still open, in priority order: on-device triage + transcription in the phone
-browser so only the cut's spans upload, a real render-inspect-repair
-pass before "done", and an end-to-end run on real footage through upload →
-export.
+browser so only the cut's spans upload, a post-render inspection of the
+exported file (loudness, true peak, black frames), and an end-to-end run on
+real footage through upload → export.
 
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud

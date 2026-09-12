@@ -33,6 +33,11 @@ export interface AutoEditSummary {
   applied: string[];
   skipped: string[];
   problems: Array<{ stage: string; code: string; message: string }>;
+  /** Non-blocking issues the final check found (missing footage, a loud mix,
+   *  a silent cut) — never affects `complete`. Always present on this engine,
+   *  but code reading it should still optional-chain: an older engine build
+   *  won't send the field at all. */
+  warnings: Array<{ stage: string; code: string; message: string }>;
 }
 
 export interface AutoEditPlanResult {
@@ -40,6 +45,8 @@ export interface AutoEditPlanResult {
   stages: AutoEditStage[];
   referenceFilename?: string;
   summary: AutoEditSummary;
+  /** Findings from the final pass over the assembled timeline. */
+  checks?: Array<{ code: string; severity: "fixed" | "warn"; message: string; itemIds: string[] }>;
   beats?: Array<{
     role: "hook" | "body" | "broll" | "payoff";
     assetId: string;
