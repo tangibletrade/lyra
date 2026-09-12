@@ -1514,6 +1514,43 @@ export const engine = {
       body: JSON.stringify(body),
     }),
 
+  /**
+   * One-click thumbnail: the engine picks the best frame in the cut (scored
+   * frame embeddings, hook-aware), composes a preset on it with the title and
+   * saves it as an asset + a studio doc. `compose:false` returns the pick only.
+   */
+  bestThumbnail: (
+    id: string,
+    body: {
+      assetId?: string;
+      title?: string;
+      subtitle?: string;
+      preset?: string;
+      sizeKey?: string;
+      cutout?: boolean;
+      compose?: boolean;
+      saveAsAsset?: boolean;
+    } = {},
+  ) =>
+    req<{
+      pick: {
+        assetId: string;
+        filename: string;
+        tSeconds: number;
+        score: number;
+        reason: string;
+        candidates: number;
+      };
+      doc?: unknown;
+      thumbnailId?: string;
+      savedAssetId?: string;
+      frameAssetId?: string;
+      pngBase64?: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/thumbnails/best-frame`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
   /** One-shot preset compose (frame/cutout/background) → JSON with doc + PNG. */
   composeThumbnail: (
     id: string,

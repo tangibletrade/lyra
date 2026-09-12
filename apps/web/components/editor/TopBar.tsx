@@ -26,6 +26,8 @@ import { useAuth } from "@/state/auth-context";
 import { UserMenu } from "@/components/auth/UserMenu";
 import { ActivityPanel } from "./ActivityPanel";
 import { ConnectClaudeCloudDialog } from "@/components/auth/ConnectClaudeCloudDialog";
+import { MakeVlogDialog } from "./MakeVlogDialog";
+import { Clapperboard } from "lucide-react";
 
 const STATUS_COLOR: Record<string, string> = {
   open: "bg-accent",
@@ -49,6 +51,7 @@ export function TopBar() {
   const setFollowClaude = useEditorStore((s) => s.setFollowClaude);
   const lastAgentAt = useEditorStore((s) => s.lastAgentAt);
   const [exportOpen, setExportOpen] = React.useState(false);
+  const [vlogOpen, setVlogOpen] = React.useState(false);
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
@@ -70,8 +73,13 @@ export function TopBar() {
   // Command palette "Export MP4" → open the export dialog.
   React.useEffect(() => {
     const onOpen = () => setExportOpen(true);
+    const onVlog = () => setVlogOpen(true);
     window.addEventListener("lyra:open-export", onOpen);
-    return () => window.removeEventListener("lyra:open-export", onOpen);
+    window.addEventListener("lyra:make-vlog", onVlog);
+    return () => {
+      window.removeEventListener("lyra:open-export", onOpen);
+      window.removeEventListener("lyra:make-vlog", onVlog);
+    };
   }, []);
 
   React.useEffect(() => {
@@ -345,11 +353,20 @@ export function TopBar() {
         <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)} className="h-9">
           <Plug className="h-3.5 w-3.5" /> Connect Claude
         </Button>
+        {/* The product's verb. Everything else in this bar is a tool; this is
+            the one button that turns uploaded footage into a finished cut. */}
+        <button
+          onClick={() => setVlogOpen(true)}
+          className="btn-accent flex h-9 items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] active:translate-y-px"
+          title="Cut the footage into a 30s / 60s vlog"
+        >
+          <Clapperboard className="h-4 w-4" /> Make vlog
+        </button>
         <button
           onClick={() => setExportOpen(true)}
-          className="btn-accent flex h-9 items-center gap-1.5 rounded-control px-3.5 text-[12.5px] font-semibold transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] active:translate-y-px"
+          className="flex h-9 items-center gap-1.5 rounded-control border border-line-1 bg-bg-3 px-3.5 text-[12.5px] font-semibold text-ink-0 transition-all duration-[140ms] ease-[cubic-bezier(.2,.8,.2,1)] hover:bg-bg-4 active:translate-y-px"
         >
-          <Download className="h-4 w-4" /> Export MP4
+          <Download className="h-4 w-4" /> Export
         </button>
         {cloud && (
           <>
@@ -360,6 +377,7 @@ export function TopBar() {
       </div>
 
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
+      <MakeVlogDialog open={vlogOpen} onClose={() => setVlogOpen(false)} />
       <HistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <ArticleDrawer open={articleOpen} onClose={() => setArticleOpen(false)} />
       <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} />
@@ -1056,7 +1074,18 @@ function ConnectClaudeDialog({
   open: boolean;
   onClose: () => void;
 }) {
-  const mcpUrl = `${ENGINE_URL}/mcp`;
+  // ENGINE_URL is "" whenever the page is reached by any hostname other than
+  // localhost (same-origin behind a proxy). The copied command then read
+  // `claude mcp add ... lyra /mcp` — a relative path no MCP client can dial,
+  // so "Connect Claude" handed out an endpoint that never connected. Resolve
+  // it the way engineWsUrl does: against the page's own origin.
+  const base =
+    /^https?:\/\//.test(ENGINE_URL)
+      ? ENGINE_URL
+      : typeof window !== "undefined"
+        ? `${window.location.origin}${ENGINE_URL}`
+        : ENGINE_URL;
+  const mcpUrl = `${base}/mcp`;
   const command = `claude mcp add --transport http lyra ${mcpUrl}`;
 
   return (
