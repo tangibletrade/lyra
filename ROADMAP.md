@@ -175,6 +175,14 @@ Export dialog and on Quick Cut. Bounded by a timeout and never fails an
 export. Findings: DURATION_MISMATCH, SIZE_MISMATCH, NO_AUDIO (errors);
 BLACK_FRAMES, SILENT_STRETCH, TOO_QUIET, TOO_LOUD, PEAK_HOT (warnings).
 
+**Loop iteration 8.** Quick Cut on the phone: a real composited still of
+the cut (the engine's frame endpoint at the first caption's midpoint) sits
+above the caption-style strip, so tapping a style shows it on the footage;
+edits and style taps debounce into one refresh and the previous frame stays
+up while the next loads. Analysis and export progress now arrive over the
+engine WebSocket, with the polls kept only as a slow fallback, and the
+export's inspection report rides the done event.
+
 Still open, in priority order: on-device triage + transcription in the phone
 browser so only the cut's spans upload, and an end-to-end run on real
 footage through upload → export.

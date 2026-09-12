@@ -13,6 +13,7 @@ import {
   type Clip,
 } from "@/lib/transcript-edit";
 import { cn } from "@/lib/utils";
+import { CaptionPreview } from "@/components/quick/CaptionPreview";
 
 /**
  * "Edit by text" — the phone-first version of the desktop `TranscriptPanel` +
@@ -31,12 +32,16 @@ export function TextEdit({ projectId }: { projectId: string }) {
   const [sel, setSel] = React.useState<Set<string>>(new Set());
   const [fillerHits, setFillerHits] = React.useState<FillerHit[] | null>(null);
   const [activeCaptionTemplate, setActiveCaptionTemplate] = React.useState<string | null>(null);
+  // Bumped after every ops batch (cut, clean-up, restyle) and after the first
+  // load so `CaptionPreview` refetches a still that reflects the change.
+  const [previewKey, setPreviewKey] = React.useState(0);
 
   const load = React.useCallback(async () => {
     try {
       const res = await engine.getProject(projectId);
       setProject(res.project);
       setAssets(res.assets);
+      setPreviewKey((k) => k + 1);
     } catch {
       /* transient — the cut still shows on export */
     } finally {
@@ -107,6 +112,7 @@ export function TextEdit({ projectId }: { projectId: string }) {
       }
     }
     setProject(finalProject);
+    setPreviewKey((k) => k + 1);
     return plan;
   };
 
@@ -181,6 +187,7 @@ export function TextEdit({ projectId }: { projectId: string }) {
       const { ops, count } = await engine.planCaptions(projectId, { style: name, replace: true });
       const res = await engine.postOpsBatch(projectId, ops);
       setProject(res.project);
+      setPreviewKey((k) => k + 1);
       setActiveCaptionTemplate(name);
       toast.success(`Restyled ${count} caption${count === 1 ? "" : "s"}`);
     } catch (e) {
@@ -256,7 +263,9 @@ export function TextEdit({ projectId }: { projectId: string }) {
 
       {/* Caption styles — tap to restyle every caption on the timeline. */}
       <div className="mt-3">
-        <div className="micro-label mb-1.5">Caption style</div>
+        <div className="micro-label mb-1.5">Preview</div>
+        <CaptionPreview projectId={projectId} project={project} refreshKey={previewKey} />
+        <div className="micro-label mb-1.5 mt-3">Caption style</div>
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
           {CAPTION_TEMPLATES.map((t) => (
             <button

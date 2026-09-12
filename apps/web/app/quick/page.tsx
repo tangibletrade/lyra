@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { AlertTriangle, Check, Clapperboard, Loader2, Share2, Upload, Film } from "lucide-react";
 import { toast } from "sonner";
 import { engine, type EngineAsset, type AutoEditPlanResult, type RenderReport } from "@/lib/engine-client";
+import { EngineWs } from "@/lib/engine-ws";
 import { absoluteUrl } from "@/lib/config";
 import { RequireAuth } from "@/state/auth-context";
 import { VlogReport } from "@/components/editor/MakeVlogDialog";
@@ -59,6 +60,16 @@ function QuickCut() {
   const [error, setError] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
+  /* ---- refs for the WS handler, so a stray/late event can't act twice or
+     on the wrong job (the fallback poll and the socket both feed the same
+     transitions). ---- */
+  const jobIdRef = React.useRef<string | null>(null);
+  const stepRef = React.useRef<Step>(step);
+  React.useEffect(() => {
+    stepRef.current = step;
+  }, [step]);
+  const finishedJobsRef = React.useRef<Set<string>>(new Set());
+
   /* ---- shared files from the service worker (Android share sheet) ------ */
   React.useEffect(() => {
     const n = Number(params.get("shared") ?? 0);
@@ -85,7 +96,44 @@ function QuickCut() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* ---- poll analysis while a project exists --------------------------- */
+  /* ---- live updates over the engine WS, with a slow poll as fallback --- */
+  React.useEffect(() => {
+    if (!projectId) return;
+    const ws = new EngineWs(projectId, {
+      onAssetUpdate: ({ asset }) => {
+        setAssets((prev) => {
+          const idx = prev.findIndex((a) => a.id === asset.id);
+          if (idx === -1) return [...prev, asset];
+          const next = prev.slice();
+          next[idx] = asset;
+          return next;
+        });
+      },
+      onExportProgress: (msg) => {
+        if (msg.jobId !== jobIdRef.current || stepRef.current !== "exporting") return;
+        if (finishedJobsRef.current.has(msg.jobId)) return;
+        setExportProgress(msg.progress ?? 0);
+        if (msg.status === "done" && msg.outputUrl) {
+          finishedJobsRef.current.add(msg.jobId);
+          const url = absoluteUrl(msg.outputUrl)!;
+          setExportUrl(url);
+          setExportReport(msg.report ?? null);
+          setStep("exported");
+          void shareFile(url);
+        } else if (msg.status === "error") {
+          finishedJobsRef.current.add(msg.jobId);
+          setError("Export failed");
+          setStep("cut");
+        }
+      },
+    });
+    ws.connect();
+    return () => ws.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  /* ---- poll analysis while a project exists (fallback for a closed
+     socket — the WS above covers the common case). ------------------------ */
   React.useEffect(() => {
     if (!projectId || step === "pick" || step === "exported") return;
     let alive = true;
@@ -98,7 +146,7 @@ function QuickCut() {
       }
     };
     void tick();
-    const id = window.setInterval(tick, 2500);
+    const id = window.setInterval(tick, 10000);
     return () => {
       alive = false;
       window.clearInterval(id);
@@ -180,11 +228,18 @@ function QuickCut() {
     setError(null);
     try {
       const { jobId } = await engine.startExportJob(projectId, {});
+      jobIdRef.current = jobId;
+      // Fallback poll only — the WS effect above normally drives the
+      // "done"/"error" transition first; finishedJobsRef keeps whichever
+      // fires second from acting twice.
       for (;;) {
-        await new Promise((r) => setTimeout(r, 1500));
+        await new Promise((r) => setTimeout(r, 6000));
+        if (finishedJobsRef.current.has(jobId)) return;
         const job = await engine.getExport(jobId);
+        if (finishedJobsRef.current.has(jobId)) return;
         setExportProgress(job.progress ?? 0);
         if (job.status === "done" && job.outputUrl) {
+          finishedJobsRef.current.add(jobId);
           const url = absoluteUrl(job.outputUrl)!;
           setExportUrl(url);
           setExportReport(job.report ?? null);
@@ -192,7 +247,10 @@ function QuickCut() {
           await shareFile(url);
           return;
         }
-        if (job.status === "error") throw new Error(job.error ?? "Export failed");
+        if (job.status === "error") {
+          finishedJobsRef.current.add(jobId);
+          throw new Error(job.error ?? "Export failed");
+        }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Export failed");
