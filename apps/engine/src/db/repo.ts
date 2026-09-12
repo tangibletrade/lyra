@@ -1,6 +1,6 @@
 import { Project, type Asset, projectDuration } from "@lyra/timeline";
 import { getClient } from "./client.js";
-import { currentUserId } from "../auth/context.js";
+import { currentUserId, LOCAL_USER_ID } from "../auth/context.js";
 import type { Shot } from "../ai/shots.js";
 
 /**
@@ -492,6 +492,33 @@ export async function listAssetsUnscoped(projectId: string): Promise<AssetMeta[]
     args: [projectId],
   });
   return res.rows.map((r) => rowToAsset(r as Record<string, unknown>));
+}
+
+/**
+ * Every asset still marked "processing", with its project's owner — across
+ * ALL users, so this is for boot-time recovery only (media/process.ts's
+ * `resumeProcessingJobs`). The upload pipeline's queue is in-memory: a
+ * restart between insert and completion left the row "processing" forever,
+ * with a spinner and no process behind it.
+ */
+export async function listProcessingAssetsUnscoped(): Promise<
+  Array<{ asset: AssetMeta; ownerId: string }>
+> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT assets.*, projects.owner_id AS owner_id FROM assets
+          JOIN projects ON projects.id = assets.project_id
+          WHERE assets.status = 'processing'
+          ORDER BY assets.created_at ASC`,
+    args: [],
+  });
+  return res.rows.map((r) => {
+    const row = r as Record<string, unknown>;
+    return {
+      asset: rowToAsset(row),
+      ownerId: row.owner_id == null ? LOCAL_USER_ID : String(row.owner_id),
+    };
+  });
 }
 
 export async function deleteAsset(

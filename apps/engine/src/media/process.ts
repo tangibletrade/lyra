@@ -4,7 +4,12 @@ import { resolve } from "node:path";
 import { runFfmpeg, probe, FFPROBE_PATH } from "./ffmpeg.js";
 import { probeKeyframeGap, needsMezzanine, buildMezzanine } from "./keyframes.js";
 import { mediaQueue } from "./queue.js";
-import { getAsset, updateAsset, type AssetMeta } from "../db/repo.js";
+import {
+  getAsset,
+  updateAsset,
+  listProcessingAssetsUnscoped,
+  type AssetMeta,
+} from "../db/repo.js";
 import { toAssetJson } from "./asset-json.js";
 import { broadcast } from "../ws.js";
 import { MEDIA_DIR } from "../paths.js";
@@ -163,6 +168,48 @@ export function enqueueProcessing(
   mediaQueue.push(() =>
     runWithUser(ownerId, () => processAsset(projectId, assetId, originalPath)),
   );
+}
+
+/**
+ * Re-queue uploads a restart interrupted. Call once at boot, after initDb.
+ *
+ * The media queue is in-memory and, unlike the AI queue, keeps no job table —
+ * the asset row IS the record: `ingestAssetBytes` writes it as "processing"
+ * before enqueueing, and `processAsset` flips it to ready/error at the end.
+ * Anything still "processing" at boot therefore never finished, and without
+ * this it stayed that way: a spinner in the panel, no proxy, no analysis,
+ * and no error to act on. Processing is a full re-run from the original, so
+ * replaying it is safe; a row whose original file is gone becomes an explicit
+ * error the user can see rather than a ghost.
+ */
+export async function resumeProcessingJobs(): Promise<number> {
+  let stuck: Array<{ asset: AssetMeta; ownerId: string }>;
+  try {
+    stuck = await listProcessingAssetsUnscoped();
+  } catch (err) {
+    console.warn(
+      `[lyra-media] could not scan for interrupted uploads: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 0;
+  }
+  let resumed = 0;
+  for (const { asset, ownerId } of stuck) {
+    const prefix = "/media/";
+    if (!asset.originalUrl.startsWith(prefix)) {
+      // No file we can re-read — say so instead of spinning forever.
+      asset.status = "error";
+      asset.error = "upload interrupted by a restart and the original could not be found";
+      await runWithUser(ownerId, () => updateAsset(asset)).catch(() => {});
+      continue;
+    }
+    const originalPath = resolve(MEDIA_DIR, asset.originalUrl.slice(prefix.length));
+    mediaQueue.push(() =>
+      runWithUser(ownerId, () => processAsset(asset.projectId, asset.id, originalPath)),
+    );
+    resumed++;
+  }
+  if (resumed > 0) console.log(`[lyra-media] resumed ${resumed} upload(s) interrupted by a restart`);
+  return resumed;
 }
 
 async function processAsset(

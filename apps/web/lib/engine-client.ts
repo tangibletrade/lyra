@@ -18,6 +18,39 @@ export interface ProjectSummary {
 }
 
 /** Asset JSON as returned by the engine (extends timeline Asset). */
+/** Per-stage report + one-glance verdict returned by every auto-edit route. */
+export interface AutoEditStage {
+  stage: string;
+  status: "applied" | "skipped";
+  message: string;
+  code?: string;
+}
+
+export interface AutoEditSummary {
+  complete: boolean;
+  durationSeconds: number;
+  targetSeconds?: number;
+  applied: string[];
+  skipped: string[];
+  problems: Array<{ stage: string; code: string; message: string }>;
+}
+
+export interface AutoEditPlanResult {
+  ops?: Array<{ op: string; args: Record<string, unknown> }>;
+  stages: AutoEditStage[];
+  referenceFilename?: string;
+  summary: AutoEditSummary;
+  beats?: Array<{
+    role: "hook" | "body" | "broll" | "payoff";
+    assetId: string;
+    filename: string;
+    trimStart: number;
+    trimEnd: number;
+    length: number;
+    text?: string;
+  }>;
+}
+
 export interface EngineAsset {
   id: string;
   projectId?: string;
@@ -1066,21 +1099,36 @@ export const engine = {
    */
   planAutoEdit: (
     id: string,
-    opts?: { assetId?: string; trackId?: string; replace?: boolean; masterLoudness?: boolean },
+    opts?: {
+      assetId?: string;
+      trackId?: string;
+      replace?: boolean;
+      masterLoudness?: boolean;
+      /** Cut the footage to this length with no reference (story assembly). */
+      targetSeconds?: number;
+    },
   ) =>
-    req<{
-      ops: Array<{ op: string; args: Record<string, unknown> }>;
-      stages: Array<{
-        stage: string;
-        status: "applied" | "skipped";
-        message: string;
-        code?: string;
-      }>;
-      referenceFilename?: string;
-    }>(`/api/projects/${encodeURIComponent(id)}/draft/auto/plan`, {
+    req<AutoEditPlanResult>(`/api/projects/${encodeURIComponent(id)}/draft/auto/plan`, {
       method: "POST",
       body: JSON.stringify(opts ?? {}),
     }),
+
+  /**
+   * "Make a 30s / 60s vlog": the one-button cut from an empty timeline.
+   * Server-side it waits for analysis, assembles story beats to the target,
+   * runs every finishing stage and APPLIES the result (one undo on the
+   * server's history). Read `summary.complete` / `summary.problems` before
+   * telling the user it is done — a build can return normally with stages
+   * skipped, and `problems` is the list of the ones that actually broke.
+   */
+  makeVlog: (
+    id: string,
+    opts?: { targetSeconds?: number; trackId?: string; replace?: boolean; waitForAnalysis?: boolean },
+  ) =>
+    req<AutoEditPlanResult & { projectId: string; version: number }>(
+      `/api/projects/${encodeURIComponent(id)}/draft/vlog`,
+      { method: "POST", body: JSON.stringify(opts ?? {}) },
+    ),
 
   /**
    * Retry media processing for an asset stuck in `status: "error"`. Re-probes
@@ -1462,6 +1510,43 @@ export const engine = {
       summary: string;
       detail?: Record<string, unknown>;
     }>(`/api/projects/${encodeURIComponent(id)}/meme/${move}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  /**
+   * One-click thumbnail: the engine picks the best frame in the cut (scored
+   * frame embeddings, hook-aware), composes a preset on it with the title and
+   * saves it as an asset + a studio doc. `compose:false` returns the pick only.
+   */
+  bestThumbnail: (
+    id: string,
+    body: {
+      assetId?: string;
+      title?: string;
+      subtitle?: string;
+      preset?: string;
+      sizeKey?: string;
+      cutout?: boolean;
+      compose?: boolean;
+      saveAsAsset?: boolean;
+    } = {},
+  ) =>
+    req<{
+      pick: {
+        assetId: string;
+        filename: string;
+        tSeconds: number;
+        score: number;
+        reason: string;
+        candidates: number;
+      };
+      doc?: unknown;
+      thumbnailId?: string;
+      savedAssetId?: string;
+      frameAssetId?: string;
+      pngBase64?: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/thumbnails/best-frame`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

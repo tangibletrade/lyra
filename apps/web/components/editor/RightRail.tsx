@@ -15,7 +15,9 @@ import {
   Activity,
   Loader2,
   Palette,
+  ImageIcon,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useEditorStore } from "@/state/editor-store";
 import { engine } from "@/lib/engine-client";
@@ -66,6 +68,8 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
   const [resizeOpen, setResizeOpen] = React.useState(false);
   const [captioning, setCaptioning] = React.useState(false);
   const [branding, setBranding] = React.useState(false);
+  const [thumbnailing, setThumbnailing] = React.useState(false);
+  const router = useRouter();
   // Live analysis progress, straight off the asset:update broadcasts — the rail
   // shows how many clips are still queued/transcribing so the user can tell the
   // work is in flight instead of re-clicking to find out.
@@ -191,6 +195,36 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
     }
   };
 
+  /**
+   * One click → a thumbnail. The studio page still exists for fine-tuning,
+   * but the default path no longer sends the user to a blank canvas: the
+   * engine picks the best frame in the cut, composes the preset with the
+   * project name and saves it. The toast offers the studio to tweak it.
+   */
+  const makeThumbnail = async () => {
+    const { project } = useEditorStore.getState();
+    if (!project) return;
+    setThumbnailing(true);
+    try {
+      const res = await engine.bestThumbnail(project.id, { title: project.name });
+      const at = `${Math.floor(res.pick.tSeconds / 60)}:${String(Math.floor(res.pick.tSeconds % 60)).padStart(2, "0")}`;
+      toast.success(
+        `Thumbnail saved from ${res.pick.filename} at ${at} — ${res.pick.reason}.`,
+        {
+          action: {
+            label: "Open studio",
+            onClick: () => router.push(`/project/${project.id}/thumbnail`),
+          },
+          duration: 8000,
+        },
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not make a thumbnail");
+    } finally {
+      setThumbnailing(false);
+    }
+  };
+
   const focusEffects = () => {
     const { selection } = useEditorStore.getState();
     if (selection.length === 0) {
@@ -237,6 +271,12 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
         label={branding ? "Applying brand…" : "Apply brand colours + fonts"}
         onClick={applyBrand}
         busy={branding}
+      />
+      <RailButton
+        icon={<ImageIcon />}
+        label={thumbnailing ? "Picking the best frame…" : "Thumbnail — best frame, one click"}
+        onClick={() => void makeThumbnail()}
+        busy={thumbnailing}
       />
       <RailButton
         icon={<LayoutTemplate />}

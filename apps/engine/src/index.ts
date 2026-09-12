@@ -12,7 +12,8 @@ import { authMiddleware } from "./auth/middleware.js";
 import { authRoute } from "./routes/auth.js";
 import { isCloud } from "./auth/context.js";
 import { assertDataKeyForCloud } from "./auth/crypto.js";
-import { attachWebSocketServer } from "./ws.js";
+import { attachWebSocketServer, deliverRelayed } from "./ws.js";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { projectsRoute } from "./routes/projects.js";
 import { libraryRoute } from "./routes/library.js";
 import { exportsRoute } from "./routes/exports.js";
@@ -38,6 +39,7 @@ import { registerLibraryTools } from "./mcp/tools-library.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
 import { resumeAnalysisJobs } from "./ai/analyze.js";
+import { resumeProcessingJobs } from "./media/process.js";
 import {
   reapInterruptedExports,
   sweepStaleRenderCaches,
@@ -134,6 +136,25 @@ app.use(
 );
 
 app.get("/health", (c) => c.json({ ok: true, service: "lyra-engine", cloud: isCloud() }));
+
+// Relay inlet for a sibling engine process (the stdio MCP transport) — see
+// ws.ts. Loopback only: a remote caller must never be able to inject document
+// updates into other people's editors. Registered ahead of the auth middleware
+// because the stdio process has no session; the address check is the auth.
+app.post("/internal/broadcast", async (c) => {
+  const addr = getConnInfo(c).remote.address ?? "";
+  const loopback = addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+  if (!loopback) return c.json({ error: { code: "FORBIDDEN", message: "loopback only" } }, 403);
+  let body: { projectId?: string | null; message?: unknown } = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: { code: "BAD_JSON", message: "expected JSON" } }, 400);
+  }
+  if (body.message == null) return c.json({ error: { code: "NO_MESSAGE", message: "message required" } }, 400);
+  deliverRelayed(body.projectId ?? null, body.message);
+  return c.json({ ok: true });
+});
 
 // Wave H1: auth choke point. Resolves the request's user (session cookie or MCP
 // Bearer) → binds it on the context + enters the ALS user scope so the repo
@@ -252,6 +273,10 @@ async function main(): Promise<void> {
   // silently drops the backlog and assets are left un-analyzed with no error.
   // Best-effort and non-blocking: boot must not depend on it.
   resumeAnalysisJobs().catch(() => {});
+
+  // Same for uploads: the media queue had no restart cover at all, so a clip
+  // caught mid-proxy stayed "processing" forever with nothing behind it.
+  resumeProcessingJobs().catch(() => {});
 
   // Exports get the opposite treatment: fail them rather than resume them. A
   // render is expensive and the user may no longer want it, so a row left

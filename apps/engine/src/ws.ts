@@ -87,14 +87,56 @@ function safeSend(socket: WebSocket, message: unknown): void {
   }
 }
 
+/* ------------------------------ relay ------------------------------------ */
+
+/**
+ * A second engine process (the stdio MCP transport Claude Desktop launches)
+ * shares the SQLite file with the running HTTP engine but has no browser
+ * clients of its own: its `broadcast` reached nobody, so every edit Claude
+ * made through Desktop was invisible in the editor until a reload — the
+ * exact "Claude isn't connected to the editor" symptom, with the DB entirely
+ * correct. When a relay target is set, every broadcast is ALSO posted to the
+ * running engine's loopback-only `/internal/broadcast`, which fans it out to
+ * its clients. Fire-and-forget: a relay failure (engine not running) must
+ * never fail the mutation that triggered it.
+ */
+let relayUrl: string | null = null;
+
+export function setBroadcastRelay(url: string | null): void {
+  relayUrl = url;
+}
+
+function relay(projectId: string | null, message: unknown): void {
+  if (!relayUrl) return;
+  fetch(`${relayUrl}/internal/broadcast`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ projectId, message }),
+  }).catch(() => {
+    /* engine not up — the DB is still right; the editor catches up on reload */
+  });
+}
+
 /** Broadcast a JSON message to every client subscribed to `projectId`. */
 export function broadcast(projectId: string, message: unknown): void {
   for (const client of clients) {
     if (client.projectId === projectId) safeSend(client.socket, message);
   }
+  relay(projectId, message);
 }
 
 /** Broadcast to every connected client regardless of room (e.g. exports). */
 export function broadcastAll(message: unknown): void {
   for (const client of clients) safeSend(client.socket, message);
+  relay(null, message);
+}
+
+/**
+ * Deliver a relayed message to THIS process's clients. Only the HTTP engine
+ * calls this (from /internal/broadcast); it deliberately does not re-relay.
+ */
+export function deliverRelayed(projectId: string | null, message: unknown): void {
+  for (const client of clients) {
+    if (projectId == null || client.projectId === projectId) safeSend(client.socket, message);
+  }
 }

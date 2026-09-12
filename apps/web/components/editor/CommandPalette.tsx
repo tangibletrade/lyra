@@ -7,6 +7,7 @@ import {
   Trash2,
   Type,
   Download,
+  Clapperboard,
   ImageIcon,
   Save,
   Sparkles,
@@ -175,6 +176,13 @@ export function CommandPalette() {
               toast.error(e instanceof Error ? e.message : "Could not add text"),
             );
         },
+      },
+      {
+        id: "makeVlog",
+        title: "Make a 30s / 60s vlog",
+        keywords: "auto edit cut story assemble vlog short reel tiktok",
+        icon: <Clapperboard />,
+        run: () => window.dispatchEvent(new CustomEvent("lyra:make-vlog")),
       },
       {
         id: "export",

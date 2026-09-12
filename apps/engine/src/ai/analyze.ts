@@ -4,7 +4,7 @@ import { getClient } from "../db/client.js";
 import { toAssetJson } from "../media/asset-json.js";
 import { broadcast } from "../ws.js";
 import { MEDIA_DIR } from "../paths.js";
-import { aiQueue } from "./queue.js";
+import { aiQueue, AI_JOB_TIMEOUT_MS } from "./queue.js";
 import { transcribeFile, type Transcript } from "./whisper.js";
 import { detectSceneCuts, pickFrameTimestamps } from "./scenes.js";
 import { analyzeFrames, visionModelOf } from "./vision.js";
@@ -122,20 +122,183 @@ async function setAnalysisState(
   await push(asset);
 }
 
+/** Stage keys `analyzeAsset` writes, in order — used to sweep "pending" on a timeout. */
+const STAGE_KEYS = [
+  "transcription",
+  "diarization",
+  "beats",
+  "scenes",
+  "motion",
+  "textLayout",
+  "palette",
+  "vision",
+  "shots",
+] as const;
+
+/**
+ * A job's deadline flag. `analyzeAsset` checks it between stages and stops
+ * when it has expired, so a job the queue has already given up on cannot
+ * keep writing "pending"/"done" over the "failed" markers the timeout set.
+ */
+interface Deadline {
+  expired: boolean;
+}
+
+/** Stages of `asset` currently marked failed. */
+function failedStages(asset: AssetMeta): string[] {
+  return STAGE_KEYS.filter((k) => asset.analysis?.[k] === "failed");
+}
+
+/**
+ * The watchdog fired: the job has been running past its deadline. Mark every
+ * stage still "pending" as failed with a reason the UI can show, clear the
+ * running state and drop the durable row — a timed-out job must not be
+ * resumed at next boot, or it wedges the queue again.
+ */
+async function failTimedOutJob(
+  projectId: string,
+  assetId: string,
+  ownerId: string,
+  timeoutMs: number,
+): Promise<void> {
+  await runWithUser(ownerId, async () => {
+    const asset = await getAsset(projectId, assetId);
+    if (asset) {
+      const analysis = { ...(asset.analysis ?? {}) };
+      const stuck = STAGE_KEYS.filter((k) => analysis[k] === "pending");
+      for (const k of stuck) analysis[k] = "failed";
+      delete analysis.state;
+      analysis.error = `analysis timed out after ${Math.round(timeoutMs / 1000)}s` + (stuck.length > 0 ? ` during ${stuck.join(", ")}` : "");
+      asset.analysis = analysis;
+      await push(asset).catch(() => {});
+    }
+  });
+  await clearJob(projectId, assetId).catch(() => {});
+  log(`analysis of ${assetId} timed out after ${Math.round(timeoutMs / 1000)}s — marked failed, queue released`);
+}
+
 /** Push the actual work onto the in-memory queue (does NOT write ai_jobs). */
 function pushJob(projectId: string, assetId: string, ownerId: string): void {
-  aiQueue.push(async () => {
-    await markJobRunning(projectId, assetId).catch(() => {});
-    await setAnalysisState(projectId, assetId, "running").catch(() => {});
+  const deadline: Deadline = { expired: false };
+  const timeoutMs = AI_JOB_TIMEOUT_MS;
+  aiQueue.push(
+    async () => {
+      await markJobRunning(projectId, assetId).catch(() => {});
+      await setAnalysisState(projectId, assetId, "running").catch(() => {});
+      try {
+        await runWithUser(ownerId, () => analyzeAsset(projectId, assetId, deadline));
+        // One automatic retry for stages that failed. `stageComplete` skips
+        // everything that already has output, so this re-runs only the
+        // failed stages — a transient model-download hiccup or a decoder
+        // blip should not leave a clip captionless until someone notices.
+        if (!deadline.expired) {
+          const after = await runWithUser(ownerId, () => getAsset(projectId, assetId));
+          const failed = after ? failedStages(after) : [];
+          if (failed.length > 0) {
+            log(`retrying ${failed.join(", ")} for ${assetId} once`);
+            await runWithUser(ownerId, () => analyzeAsset(projectId, assetId, deadline));
+          }
+        }
+      } finally {
+        if (!deadline.expired) {
+          await setAnalysisState(projectId, assetId, undefined).catch(() => {});
+          // Drop the record either way: analyzeAsset already persists per-stage
+          // "failed" markers, so a retained row would re-run on every boot forever.
+          await clearJob(projectId, assetId).catch(() => {});
+        }
+      }
+    },
+    `Analyzing ${assetId}`,
+    {
+      timeoutMs,
+      onTimeout: async () => {
+        deadline.expired = true;
+        await failTimedOutJob(projectId, assetId, ownerId, timeoutMs);
+      },
+    },
+  );
+}
+
+/**
+ * Block until no analysis job for `projectId` is queued or running, or until
+ * `timeoutMs` passes. Reads the durable `ai_jobs` table rather than the
+ * in-memory queue, so it is correct across the restart-resume path too.
+ * Resolves with what is still outstanding; never throws — a build that asked
+ * to wait and ran out of patience reports the pending clips, it does not fail.
+ */
+export async function waitForAnalysis(
+  projectId: string,
+  timeoutMs: number,
+  pollMs = 1000,
+): Promise<{ waitedMs: number; remaining: number }> {
+  const db = getClient();
+  const t0 = Date.now();
+  for (;;) {
+    let remaining = 0;
     try {
-      await runWithUser(ownerId, () => analyzeAsset(projectId, assetId));
-    } finally {
-      await setAnalysisState(projectId, assetId, undefined).catch(() => {});
-      // Drop the record either way: analyzeAsset already persists per-stage
-      // "failed" markers, so a retained row would re-run on every boot forever.
-      await clearJob(projectId, assetId).catch(() => {});
+      const res = await db.execute({
+        sql: `SELECT COUNT(*) AS n FROM ai_jobs WHERE project_id = ?`,
+        args: [projectId],
+      });
+      remaining = Number(res.rows[0]?.n ?? 0);
+    } catch {
+      remaining = 0;
     }
-  }, `Analyzing ${assetId}`);
+    const waitedMs = Date.now() - t0;
+    if (remaining === 0 || waitedMs >= timeoutMs) return { waitedMs, remaining };
+    await new Promise((r) => setTimeout(r, Math.min(pollMs, timeoutMs - waitedMs)));
+  }
+}
+
+export interface AnalysisReport {
+  /** Footage clips considered (video/image, not references or SFX). */
+  analysed: number;
+  /** Clips with a transcript. */
+  transcribed: number;
+  /** Filenames still queued/running. */
+  pending: string[];
+  /** Clips with at least one failed stage, or never analysed at all. */
+  failed: Array<{ assetId: string; filename: string; stages: string[] }>;
+}
+
+/**
+ * What analysis has and has not delivered for a project's footage, as a
+ * planner-facing summary. "ready" says nothing about this: the asset row is
+ * ready as soon as its proxy exists, and every failure after that is a
+ * per-stage marker in `meta.analysis` nothing used to read back. The
+ * auto-edit reports this as its first stage so a cut built on half-read
+ * footage says so up front.
+ */
+export function analysisReport(assets: AssetMeta[]): AnalysisReport {
+  const footage = assets.filter(
+    (a) =>
+      (a.kind === "video" || a.kind === "image") &&
+      !a.isReference &&
+      !a.sfxName &&
+      a.status === "ready",
+  );
+  const report: AnalysisReport = { analysed: 0, transcribed: 0, pending: [], failed: [] };
+  for (const a of footage) {
+    const an = a.analysis ?? {};
+    if (an.state === "queued" || an.state === "running") {
+      report.pending.push(a.filename);
+      continue;
+    }
+    const hasTranscript =
+      a.transcript != null && Array.isArray((a.transcript as { words?: unknown }).words);
+    const stages = failedStages(a);
+    const wantsSpeech = a.kind === "video" && a.hasAudio !== false;
+    // A clip that has audio but neither a transcript nor any record of an
+    // attempt was never analysed — the same hole as a failure, to a planner.
+    if (wantsSpeech && !hasTranscript && an.transcription == null) stages.push("never analysed");
+    if (stages.length > 0) {
+      report.failed.push({ assetId: a.id, filename: a.filename, stages });
+      continue;
+    }
+    report.analysed++;
+    if (hasTranscript) report.transcribed++;
+  }
+  return report;
 }
 
 /**
@@ -217,13 +380,20 @@ function stageComplete(
   return asset.analysis?.[stage] === "done" && hasOutput;
 }
 
-async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
+async function analyzeAsset(
+  projectId: string,
+  assetId: string,
+  deadline: Deadline = { expired: false },
+): Promise<void> {
   const asset = await getAsset(projectId, assetId);
   if (!asset) return;
   const input = originalPathFor(asset);
   if (!input) return;
 
   asset.analysis = { ...(asset.analysis ?? {}) };
+  // A fresh run clears the last run's timeout note; a stage that fails again
+  // writes its own marker.
+  delete asset.analysis.error;
 
   /* ----------------------------- transcription ---------------------------- */
   const wantsSpeech =
@@ -274,6 +444,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
       await push(asset).catch(() => {});
     }
 
+    if (deadline.expired) return;
     /* -------------------------- diarization (14D) ------------------------- */
     // Attribute utterances to speakers when there are ≥2 utterances. Writes
     // `speaker` onto transcript utterances + words. Best-effort: a model-load
@@ -315,6 +486,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     asset.analysis.diarization = "skipped";
   }
 
+  if (deadline.expired) return;
   /* ------------------------------ beat grid ------------------------------- */
   // Wave 12B: onset/beat detection for anything with audio (music without
   // speech still gets a grid — this is independent of transcription success).
@@ -348,6 +520,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     asset.analysis.beats = "skipped";
   }
 
+  if (deadline.expired) return;
   /* ---------------------------- scene detection --------------------------- */
   if (asset.kind === "video" && stageComplete(asset, "scenes", asset.sceneCuts != null)) {
     log(`scene detection already done for ${assetId} — skipping`);
@@ -373,6 +546,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     asset.analysis.scenes = "skipped";
   }
 
+  if (deadline.expired) return;
   /* -------------------------------- motion -------------------------------- */
   // Its own stage for the same reason as palette: folding it into scene
   // detection would mean every already-analyzed asset stays without a motion
@@ -401,6 +575,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     asset.analysis.motion = "skipped";
   }
 
+  if (deadline.expired) return;
   /* --------------------------- caption geometry --------------------------- */
   // Reference assets only: this measures how someone ELSE captioned their video
   // so the look can be matched. Running it over the user's own footage would
@@ -433,6 +608,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     await push(asset).catch(() => {});
   }
 
+  if (deadline.expired) return;
   /* ------------------------------- palette -------------------------------- */
   // Its own stage, not folded into vision: it is orders of magnitude cheaper
   // (ffmpeg + arithmetic, no CLIP), so assets tagged before palettes existed
@@ -469,6 +645,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     asset.analysis.palette = "skipped";
   }
 
+  if (deadline.expired) return;
   /* --------------------------- frame tagging (CLIP) ----------------------- */
   const wantsVision = asset.kind === "video" || asset.kind === "image";
   // A completed vision stage is only reusable if its embeddings came from the
@@ -518,6 +695,7 @@ async function analyzeAsset(projectId: string, assetId: string): Promise<void> {
     await push(asset).catch(() => {});
   }
 
+  if (deadline.expired) return;
   /* ------------------------- per-shot analysis (join) --------------------- */
   // Joins scene cuts + clip frames — both already computed above — into one
   // record per shot: motion measured over that span alone (not the whole-file

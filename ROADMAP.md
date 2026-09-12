@@ -52,6 +52,40 @@ seeking — and none of them landed. Built now, on `main`:
 Not built, deliberately: **active-speaker detection** ("whose mouth moves") —
 CPU-bound, same class as SAM2 propagation.
 
+## Vlog workflow (2026-09-12) — one button from upload to a 30s/60s cut
+A code review of `main` found the auto-edit could decorate a timeline but not
+build one: without a reference video place/pacing/grade skipped themselves,
+there was no target length, and a no-op returned the same shape as a cut.
+Built, on this branch:
+
+- **Story-beat assembly** (`ai/story-draft.ts`) — no reference needed. Beats
+  are runs of utterances cut on whisper's boundaries; hook first, body in the
+  order it was shot, a complete-sentence payoff last, silent clips as short
+  b-roll. Dead air gone by construction. The target is a hard ceiling.
+- **Duration contract** — `targetSeconds` on every draft route; the cast
+  intro's hold is budgeted, and a final `duration` stage trims anything past
+  the target. `POST /draft/vlog` + `makeVlog` MCP tool + a **Make vlog**
+  button in the editor (30s / 60s), with a report that names what broke.
+- **Honest results** — an `analysis` stage up front (pending / failed clips
+  named), and `summary.{complete,durationSeconds,problems}` on every build so
+  callers stop parsing the stage list.
+- **Dependable processing** — AI-queue job deadline + watchdog (a wedged job
+  no longer holds the line; it is marked failed with a reason), one automatic
+  retry of failed stages, upload processing resumed after a restart, and the
+  asset panel names failed analysis stages instead of "Click to add".
+- **Claude ↔ editor** — the stdio MCP process (Claude Desktop bundle) now
+  relays its broadcasts to the running engine, so Desktop edits show up live
+  instead of on reload; the Connect dialog no longer hands out a relative
+  `/mcp` URL when reached via a proxy hostname.
+- **One-click thumbnail** — `services/best-frame.ts` scores the cut's sampled
+  frame embeddings for an expressive, camera-facing subject (hook-aware) and
+  the rail's Thumbnail button composes + saves on that frame; the studio
+  stays for tweaking.
+
+Still open, in priority order: music selection (no library or provider is
+wired into the draft), a real render-inspect-repair pass before "done", and
+an end-to-end run on real footage through upload → export.
+
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud
   gating; Docker cloud compose + Caddy + DEPLOY.md; deploy to GCP VM alongside

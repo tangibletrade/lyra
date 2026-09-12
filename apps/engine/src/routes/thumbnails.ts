@@ -15,6 +15,7 @@ import {
   type BackgroundMode,
 } from "../services/thumbnails.js";
 import { composeThumbnail } from "../services/thumbnail-compose.js";
+import { pickBestFrame } from "../services/best-frame.js";
 import {
   CANVAS_SIZES,
   THUMBNAIL_PRESETS,
@@ -280,6 +281,62 @@ async function renderDocResponse(
     return c.json(err("RENDER_FAILED", message), 500);
   }
 }
+
+/* ------------------------------ best frame ------------------------------- */
+
+/**
+ * The editor's one-click thumbnail. Picks the best frame in the cut (see
+ * services/best-frame.ts), and — unless `compose:false` — composes a preset
+ * thumbnail on it with a title and saves it as a project asset + a studio doc,
+ * so "Thumbnail" in the editor produces something, not a page to go and work
+ * in. Returns the pick either way, so the studio can also use it as a
+ * starting point.
+ */
+thumbnailsRoute.post("/projects/:id/thumbnails/best-frame", async (c) => {
+  const id = c.req.param("id");
+  const project = await getProject(id);
+  if (!project) return c.json(err("NOT_FOUND", "Project not found"), 404);
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+  try {
+    const pick = await pickBestFrame(id, {
+      assetId: body.assetId ? String(body.assetId) : undefined,
+    });
+    if (body.compose === false) return c.json({ pick });
+
+    const title = body.title ? String(body.title) : project.project.name.toUpperCase();
+    const result = await composeThumbnail(
+      {
+        projectId: id,
+        presetName: String(body.preset ?? "big-bold"),
+        title,
+        subtitle: body.subtitle ? String(body.subtitle) : undefined,
+        sizeKey: body.sizeKey ? String(body.sizeKey) : undefined,
+        assetId: pick.assetId,
+        tSeconds: pick.tSeconds,
+        cutout: body.cutout !== false,
+        saveName: body.saveName ? String(body.saveName) : `Thumbnail — ${project.project.name}`,
+      },
+      body.saveAsAsset !== false,
+    );
+    return c.json({
+      pick,
+      doc: result.doc,
+      thumbnailId: result.thumbnailId,
+      savedAssetId: result.savedAssetId,
+      frameAssetId: result.frameAssetId,
+      pngBase64: result.png.toString("base64"),
+    });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    const code = message.split(":")[0] ?? "BEST_FRAME_FAILED";
+    return c.json(err(/^[A-Z_]+$/.test(code) ? code : "BEST_FRAME_FAILED", message), 422);
+  }
+});
 
 /* ------------------------------- compose --------------------------------- */
 

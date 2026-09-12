@@ -546,6 +546,14 @@ function AssetCard({
   const analysisState = asset.analysis?.state;
   const analysing =
     !processing && !failed && (analysisState === "queued" || analysisState === "running");
+  // Analysis can fail while the asset stays "ready" — the proxy exists, the
+  // transcript does not. The row used to fall back to "Click to add" and the
+  // captions/auto-edit that depend on the transcript quietly produced less.
+  // Name the failed stages so the gap is visible where the clip is.
+  const failedStages = Object.entries(asset.analysis ?? {})
+    .filter(([k, v]) => k !== "state" && k !== "error" && v === "failed")
+    .map(([k]) => k);
+  const analysisFailed = !processing && !failed && !analysing && failedStages.length > 0;
   // Name the stage actually running rather than always saying "transcribing".
   // Analysis is several stages and any of them can be the slow one — a re-index
   // after a vision-model change re-embeds frames and transcribes nothing, so a
@@ -571,7 +579,9 @@ function AssetCard({
         ? "Queued for AI analysis"
         : analysisState === "running"
           ? `${runningStage.charAt(0).toUpperCase()}${runningStage.slice(1)}…`
-          : "Click to add at playhead";
+          : analysisFailed
+            ? (asset.analysis?.error ?? `Analysis failed: ${failedStages.join(", ")} — right-click to re-run`)
+            : "Click to add at playhead";
   return (
     <div
       className="group relative flex cursor-pointer items-center gap-2 rounded-card border border-line-0 bg-bg-2 p-2 hover:border-line-1"
@@ -612,6 +622,10 @@ function AssetCard({
             <span className="flex items-center gap-1 text-ink-2">
               <Loader2 className="h-3 w-3 animate-spin" />
               {analysisState === "queued" ? "queued for analysis" : `${runningStage}…`}
+            </span>
+          ) : analysisFailed ? (
+            <span className="flex items-center gap-1 text-warn" title={asset.analysis?.error}>
+              <AlertTriangle className="h-3 w-3" /> {failedStages.join(", ")} failed
             </span>
           ) : (
             <>

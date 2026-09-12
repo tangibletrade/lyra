@@ -4,27 +4,63 @@
  * them to concurrency 1 so we never run two model inferences at once, which on
  * a CPU-only box would just thrash. Media (ffmpeg) work keeps its own
  * concurrency-2 queue and runs in parallel with this one.
+ *
+ * Concurrency 1 has a failure mode of its own: ONE wedged job (a model
+ * download that never completes, a decoder stuck on a corrupt file) holds
+ * every job behind it forever, and nothing ever says so. Each entry therefore
+ * carries a deadline. When it passes, the queue gives up on the entry —
+ * releases its slot, fires `onTimeout` so the owner can mark the work failed,
+ * and moves on. The underlying promise is not cancellable (the work is
+ * in-process CPU inference), so it is left to finish or die on its own; what
+ * changes is that it no longer blocks the line.
  */
 
 type Task = () => Promise<void>;
 
+export interface AiJobOptions {
+  /** Give up waiting on the job after this long. Default AI_JOB_TIMEOUT_MS. */
+  timeoutMs?: number;
+  /** Called once if the deadline passes before the task settles. */
+  onTimeout?: () => void | Promise<void>;
+}
+
 interface Entry {
   task: Task;
   label: string;
+  timeoutMs: number;
+  onTimeout?: AiJobOptions["onTimeout"];
   /** ms epoch when this entry started running; undefined while queued. */
   startedAt?: number;
+  timedOut?: boolean;
 }
 
 export interface AiQueueSnapshot {
   pending: number;
-  running: Array<{ label: string; startedAt: number }>;
+  running: Array<{ label: string; startedAt: number; deadlineAt: number }>;
   queued: string[];
+  /** Jobs the watchdog gave up on since boot. */
+  timedOut: number;
 }
 
-class AiQueue {
+/**
+ * Default deadline for one analysis job. Whisper on CPU runs at roughly
+ * real-time on a slow box, so a 40-minute file legitimately needs most of an
+ * hour; anything past this is not "slow", it is stuck. Override with
+ * LYRA_AI_JOB_TIMEOUT_MS.
+ */
+export const AI_JOB_TIMEOUT_MS = (() => {
+  const raw = Number(process.env.LYRA_AI_JOB_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : 60 * 60 * 1000;
+})();
+
+export class AiQueue {
   private queue: Entry[] = [];
   private activeEntries = new Set<Entry>();
-  constructor(private readonly concurrency: number) {}
+  private timedOutCount = 0;
+  constructor(
+    private readonly concurrency: number,
+    private readonly defaultTimeoutMs = AI_JOB_TIMEOUT_MS,
+  ) {}
 
   /**
    * `label` names the work for the activity view. These jobs are long (Whisper
@@ -32,8 +68,13 @@ class AiQueue {
    * pending count cannot distinguish "transcribing a 40-minute file" from
    * "wedged", which is the exact ambiguity that made stalls so hard to spot.
    */
-  push(task: Task, label = "AI job"): void {
-    this.queue.push({ task, label });
+  push(task: Task, label = "AI job", opts: AiJobOptions = {}): void {
+    this.queue.push({
+      task,
+      label,
+      timeoutMs: opts.timeoutMs ?? this.defaultTimeoutMs,
+      onTimeout: opts.onTimeout,
+    });
     this.pump();
   }
 
@@ -47,8 +88,10 @@ class AiQueue {
       running: [...this.activeEntries].map((e) => ({
         label: e.label,
         startedAt: e.startedAt ?? Date.now(),
+        deadlineAt: (e.startedAt ?? Date.now()) + e.timeoutMs,
       })),
       queued: this.queue.map((e) => e.label),
+      timedOut: this.timedOutCount,
     };
   }
 
@@ -57,15 +100,34 @@ class AiQueue {
       const entry = this.queue.shift()!;
       entry.startedAt = Date.now();
       this.activeEntries.add(entry);
-      entry
-        .task()
-        .catch(() => {
-          /* task owns its errors; never crash the queue */
-        })
-        .finally(() => {
-          this.activeEntries.delete(entry);
-          this.pump();
-        });
+
+      const work = entry.task().catch(() => {
+        /* task owns its errors; never crash the queue */
+      });
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<void>((resolveDeadline) => {
+        timer = setTimeout(() => {
+          entry.timedOut = true;
+          this.timedOutCount++;
+          // eslint-disable-next-line no-console
+          console.warn(
+            `[lyra-ai] "${entry.label}" exceeded its ${Math.round(entry.timeoutMs / 1000)}s deadline — releasing the queue`,
+          );
+          Promise.resolve()
+            .then(() => entry.onTimeout?.())
+            .catch(() => {})
+            .finally(resolveDeadline);
+        }, entry.timeoutMs);
+        // Never keep the process alive just to time out an idle job.
+        timer.unref?.();
+      });
+
+      Promise.race([work, deadline]).finally(() => {
+        if (timer) clearTimeout(timer);
+        this.activeEntries.delete(entry);
+        this.pump();
+      });
     }
   }
 }
