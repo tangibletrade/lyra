@@ -8,6 +8,7 @@ import { engine, type EngineAsset, type AutoEditPlanResult } from "@/lib/engine-
 import { absoluteUrl } from "@/lib/config";
 import { RequireAuth } from "@/state/auth-context";
 import { VlogReport } from "@/components/editor/MakeVlogDialog";
+import { TextEdit } from "@/components/quick/TextEdit";
 import { cn } from "@/lib/utils";
 
 /**
@@ -355,6 +356,9 @@ function QuickCut() {
           )}
         </section>
       )}
+
+      {/* 2.5. Edit by text — only while the cut is still open for changes. */}
+      {step === "cut" && projectId && <TextEdit projectId={projectId} />}
 
       {/* 3. Report + export */}
       {(step === "cut" || step === "exporting" || step === "exported") && result && (

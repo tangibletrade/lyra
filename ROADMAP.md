@@ -123,6 +123,14 @@ resumable chunked uploads (`POST/PUT/GET /uploads`, offset-checked, the
 part file is moved into place on complete; abandoned parts swept at boot).
 Pair with the hosted deployment (DEPLOY.md) and no laptop is involved.
 
+**Loop iteration 1–2 (2026-09-12).** Make vlog reads the project's persona
+(`ai/house-style.ts`: length from the platform matching the canvas, tone to
+the story judge, meme intensity → sound level; explicit request values win).
+Quick Cut gained "Edit by text": tap-to-strike words with gaps closed,
+one-tap Clean up for fillers and silences, and a caption-style strip with a
+live sample — sharing the desktop Transcript panel's cut/ripple math through
+`apps/web/lib/transcript-edit.ts`.
+
 Still open, in priority order: on-device triage + transcription in the phone
 browser so only the cut's spans upload, b-roll overlays from the suggester inside
 Make vlog, loudness-aware caption emphasis, a real render-inspect-repair
