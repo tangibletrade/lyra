@@ -566,6 +566,20 @@ export type PersonaInput = Partial<Omit<Persona, "id" | "builtin" | "createdAt" 
   tonePrompt: string;
 };
 
+/** Mirrors apps/engine/src/ai/style-learn.ts LearnedStyle. */
+export interface LearnedStyle {
+  sampleSize: number;
+  captionTemplate?: string;
+  captionStyle?: Record<string, unknown>;
+  platforms: Array<{ aspect: string; durationTargetSec: number; samples: number }>;
+  memeIntensity?: number;
+  sfxPalette: string[];
+  brollShare?: number;
+  musicVolume?: number;
+  medianBeatSeconds?: number;
+  evidence: string[];
+}
+
 /* ------------------------------ brand kits (M1) --------------------------- */
 
 export interface BrandColors {
@@ -1616,6 +1630,17 @@ export const engine = {
   deletePersona: (id: string) =>
     req<{ ok: boolean }>(`/api/personas/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+
+  learnPersona: (id: string, body: { projectIds?: string[]; apply?: boolean } = {}) =>
+    req<{
+      learned: LearnedStyle;
+      patch: Partial<Persona>;
+      persona?: Persona;
+      sampledProjectIds: string[];
+    }>(`/api/personas/${encodeURIComponent(id)}/learn`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 
   /* ------------------------------ brand kits (M1) ------------------------ */

@@ -642,6 +642,27 @@ export async function listRecentExports(limit = 12): Promise<ExportRow[]> {
   }));
 }
 
+/**
+ * Distinct project ids with at least one successful export, owned by the
+ * current user, newest export first. Backs the style-learner's default
+ * sample: "the vlogs I already finished" means the ones actually rendered,
+ * not just edited.
+ */
+export async function listExportedProjectIds(limit = 10): Promise<string[]> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT exports.project_id AS project_id, MAX(exports.created_at) AS latest
+          FROM exports
+          JOIN projects ON projects.id = exports.project_id
+          WHERE exports.status = 'done' AND projects.owner_id = ?
+          GROUP BY exports.project_id
+          ORDER BY latest DESC
+          LIMIT ?`,
+    args: [currentUserId(), limit],
+  });
+  return res.rows.map((row) => String((row as Record<string, unknown>).project_id));
+}
+
 export async function getExport(jobId: string): Promise<ExportRow | null> {
   const db = getClient();
   const res = await db.execute({

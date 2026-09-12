@@ -9,6 +9,7 @@ import {
   type NewPersona,
   type PersonaPatch,
 } from "../personas/store.js";
+import { learnPersonaStyle, LearnPersonaError } from "../personas/learn.js";
 
 /**
  * Wave 17 — persona ("mode") CRUD REST. Mounted at /api/personas.
@@ -66,6 +67,32 @@ personasRoute.patch("/personas/:id", async (c) => {
     return c.json({ error: { code: "NOT_FOUND", message: "Persona not found" } }, 404);
   }
   return c.json({ persona });
+});
+
+/* ---------------------------------- learn ---------------------------------- */
+
+personasRoute.post("/personas/:id/learn", async (c) => {
+  const id = c.req.param("id");
+  let body: { projectIds?: string[]; apply?: boolean; limit?: number } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    // Empty/absent body is fine — learn from the default sample.
+  }
+  try {
+    const result = await learnPersonaStyle(id, {
+      projectIds: body.projectIds,
+      apply: body.apply,
+      limit: body.limit,
+    });
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof LearnPersonaError) {
+      const status = err.code === "NOT_FOUND" ? 404 : 422;
+      return c.json({ error: { code: err.code, message: err.message } }, status as 404);
+    }
+    throw err;
+  }
 });
 
 /* ------------------------------ duplicate --------------------------------- */

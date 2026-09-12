@@ -16,6 +16,7 @@ import {
   updatePersona,
   type NewPersona,
 } from "../personas/store.js";
+import { learnPersonaStyle } from "../personas/learn.js";
 
 /**
  * Wave 17 persona ("mode") MCP tools, in their own optional module (loaded by
@@ -155,6 +156,30 @@ export function registerPersonaTools(
           throw new Error(`PERSONA_NOT_FOUND: ${personaId}`);
         }
         return jsonContent({ persona, summary: `Updated persona "${persona.name}".` });
+      }),
+  );
+
+  register(
+    "learnPersonaStyle",
+    "Measure the creator's already-finished vlogs (exports, or their most recent edited projects) and propose persona values from what they actually shipped — caption template, per-aspect target length, meme intensity, SFX palette. Use this when the user says 'use my usual style', 'learn from my last videos', or asks to match the vibe of their previous vlogs. Defaults to a preview (apply: false); pass apply: true to write the learned values onto the persona.",
+    {
+      personaId: z.string(),
+      projectIds: z
+        .array(z.string())
+        .optional()
+        .describe("Specific projects to learn from. Omit to sample the creator's exported (or most recent) vlogs automatically."),
+      apply: z
+        .boolean()
+        .optional()
+        .describe("Write the learned values onto the persona (default false: preview only)."),
+    },
+    async (args: { personaId: string; projectIds?: string[]; apply?: boolean }) =>
+      guard(async () => {
+        const result = await learnPersonaStyle(args.personaId, {
+          projectIds: args.projectIds,
+          apply: args.apply,
+        });
+        return jsonContent(result);
       }),
   );
 }

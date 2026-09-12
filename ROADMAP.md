@@ -183,6 +183,16 @@ up while the next loads. Analysis and export progress now arrive over the
 engine WebSocket, with the polls kept only as a slow fallback, and the
 export's inspection report rides the done event.
 
+**Loop iteration 9.** Learn a persona's house style from finished vlogs
+(`ai/style-learn.ts`, pure; `personas/learn.ts` samples the projects with a
+done export, else the recent ones with picture). It proposes the caption
+template (nearest built-in by style distance, else the modal inline style),
+a length per canvas aspect (median, to 5s), meme intensity from SFX density,
+the SFX palette actually used, plus b-roll share, bed volume and median beat
+length as evidence. `POST /personas/:id/learn` and the `learnPersonaStyle`
+MCP tool preview or apply it; the persona dialog has "Learn from my
+exports", which fills the form and shows the evidence before you save.
+
 Still open, in priority order: on-device triage + transcription in the phone
 browser so only the cut's spans upload, and an end-to-end run on real
 footage through upload → export.

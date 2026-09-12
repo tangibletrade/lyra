@@ -9,7 +9,7 @@ import {
   type StylePreset,
 } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
-import { engine, type Persona, type PersonaInput, type BrandKit } from "@/lib/engine-client";
+import { engine, EngineError, type Persona, type PersonaInput, type BrandKit } from "@/lib/engine-client";
 import { BrandDialog } from "./BrandDialog";
 import { ENGINE_URL } from "@/lib/config";
 import { Button } from "@/components/ui/button";
@@ -670,18 +670,21 @@ function PersonasDialog({
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState<Persona | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [learnNotes, setLearnNotes] = React.useState<string[]>([]);
 
   // Sync the editor draft to the selected persona.
   React.useEffect(() => {
     const sel = personas.find((p) => p.id === selectedId) ?? personas[0] ?? null;
     setSelectedId(sel?.id ?? null);
     setDraft(sel ? { ...sel } : null);
+    setLearnNotes([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, personas.length]);
 
   const selectPersona = (p: Persona) => {
     setSelectedId(p.id);
     setDraft({ ...p });
+    setLearnNotes([]);
   };
 
   const activate = async (id: string | null) => {
@@ -715,6 +718,26 @@ function PersonasDialog({
       onChanged();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const learnFromExports = async () => {
+    if (!draft) return;
+    setBusy(true);
+    try {
+      const res = await engine.learnPersona(draft.id, { apply: false });
+      patch(res.patch);
+      setLearnNotes(res.learned.evidence);
+      const n = res.learned.sampleSize;
+      toast.success(`Learned from ${n} vlog${n === 1 ? "" : "s"}`);
+    } catch (e) {
+      if (e instanceof EngineError && e.code === "NO_SAMPLES") {
+        toast.error("Export a vlog first, then learn from it.");
+      } else {
+        toast.error(e instanceof Error ? e.message : "Learn failed");
+      }
     } finally {
       setBusy(false);
     }
@@ -849,6 +872,23 @@ function PersonasDialog({
             <Field label="Tone prompt (steers Claude)">
               <textarea value={draft.tonePrompt} onChange={(e) => patch({ tonePrompt: e.target.value })} rows={4} className="w-full rounded-control border border-line-0 bg-bg-2 px-2 py-1 text-ink-0" />
             </Field>
+
+            <div className="space-y-1.5">
+              <button
+                onClick={learnFromExports}
+                disabled={busy || draft.builtin}
+                className="flex items-center gap-1.5 rounded-card border border-dashed border-line-1 bg-bg-2 px-2.5 py-1.5 text-[11px] text-ink-1 hover:border-accent hover:text-ink-0 disabled:opacity-40"
+              >
+                <Sparkles className="h-3 w-3" /> Learn from my exports
+              </button>
+              {learnNotes.length > 0 && (
+                <ul className="space-y-0.5 pl-1 text-[11px] text-ink-2">
+                  {learnNotes.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
 
             <div className="grid grid-cols-2 gap-3">
               <Field label="Caption template">
