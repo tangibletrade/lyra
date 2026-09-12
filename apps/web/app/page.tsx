@@ -3,7 +3,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Film, Plus, Trash2, Loader2, PlugZap, Pencil, Copy, Sparkles } from "lucide-react";
+import { Film, Plus, Trash2, Loader2, PlugZap, Pencil, Copy, Sparkles, Clapperboard } from "lucide-react";
 import { toast } from "sonner";
 import { engine, type ProjectSummary } from "@/lib/engine-client";
 import { timeAgo } from "@/lib/format";
@@ -73,6 +73,12 @@ function HomeContent() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Link href="/quick">
+            <Button variant="outline" title="Pick clips, get a 30s vlog — built for the phone">
+              <Clapperboard className="h-4 w-4 text-accent" />
+              Quick cut
+            </Button>
+          </Link>
           <Link href="/farm">
             <Button variant="outline">
               <Sparkles className="h-4 w-4 text-ai" />

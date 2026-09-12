@@ -17,7 +17,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { projectsRoute } from "./routes/projects.js";
 import { libraryRoute } from "./routes/library.js";
 import { exportsRoute } from "./routes/exports.js";
-import { assetsRoute } from "./media/assets.js";
+import { assetsRoute, sweepStaleUploads } from "./media/assets.js";
 import { mediaRoute } from "./media/static.js";
 import { mcpRoute } from "./mcp/index.js";
 import { chatRoute } from "./chat/routes.js";
@@ -277,6 +277,13 @@ async function main(): Promise<void> {
   // Same for uploads: the media queue had no restart cover at all, so a clip
   // caught mid-proxy stayed "processing" forever with nothing behind it.
   resumeProcessingJobs().catch(() => {});
+
+  // Abandoned resumable-upload parts (a phone that never came back).
+  sweepStaleUploads()
+    .then((n) => {
+      if (n > 0) console.log(`[lyra-media] swept ${n} abandoned upload part(s)`);
+    })
+    .catch(() => {});
 
   // Exports get the opposite treatment: fail them rather than resume them. A
   // render is expensive and the user may no longer want it, so a row left

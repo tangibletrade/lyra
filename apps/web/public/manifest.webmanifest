@@ -1,0 +1,32 @@
+{
+  "name": "Lyra",
+  "short_name": "Lyra",
+  "description": "Cut your footage into a vlog",
+  "id": "/quick",
+  "start_url": "/quick",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e0f13",
+  "theme_color": "#0b0b0d",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "files": [
+        { "name": "media", "accept": ["video/*", "image/*", "audio/*"] }
+      ]
+    }
+  },
+  "shortcuts": [
+    { "name": "Quick cut", "url": "/quick", "description": "Pick clips, get a 30s vlog" }
+  ]
+}

@@ -170,7 +170,7 @@ export function MakeVlogDialog({ open, onClose }: { open: boolean; onClose: () =
       )}
 
       {phase === "done" && result && (
-        <Report
+        <VlogReport
           result={result}
           onAgain={() => {
             setPhase("idle");
@@ -226,7 +226,7 @@ function FootageStatus({
   );
 }
 
-function Report({
+export function VlogReport({
   result,
   onAgain,
   onExport,

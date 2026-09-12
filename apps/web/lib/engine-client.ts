@@ -721,6 +721,96 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+const UPLOAD_CHUNK = 8 * 1024 * 1024;
+const UPLOAD_RETRIES = 6;
+
+function uploadKey(projectId: string, f: File): string {
+  return `lyra.upload.${projectId}.${f.name}.${f.size}.${f.lastModified}`;
+}
+
+/** One file, resumable. See `engine.uploadAssets`. */
+async function uploadOneResumable(
+  projectId: string,
+  f: File,
+  onSent?: (bytes: number) => void,
+): Promise<EngineAsset> {
+  const base = `/api/projects/${encodeURIComponent(projectId)}/uploads`;
+  const key = uploadKey(projectId, f);
+
+  // Reuse an open upload for this exact file when one exists and the engine
+  // still knows it; otherwise open a fresh one.
+  let uploadId: string | null = null;
+  let received = 0;
+  try {
+    uploadId = window.localStorage.getItem(key);
+  } catch {
+    /* storage may be unavailable */
+  }
+  if (uploadId) {
+    try {
+      const st = await req<{ received: number; size: number }>(`${base}/${encodeURIComponent(uploadId)}`);
+      received = st.size === f.size ? st.received : 0;
+      if (st.size !== f.size) uploadId = null;
+    } catch {
+      uploadId = null;
+    }
+  }
+  if (!uploadId) {
+    const opened = await req<{ uploadId: string; received: number }>(base, {
+      method: "POST",
+      body: JSON.stringify({ filename: f.name, size: f.size, mime: f.type }),
+    });
+    uploadId = opened.uploadId;
+    received = opened.received;
+    try {
+      window.localStorage.setItem(key, uploadId);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  while (received < f.size) {
+    const chunk = f.slice(received, Math.min(f.size, received + UPLOAD_CHUNK));
+    let attempt = 0;
+    for (;;) {
+      try {
+        const res = await fetch(`${ENGINE_URL}${base}/${encodeURIComponent(uploadId)}?offset=${received}`, {
+          method: "PUT",
+          body: chunk,
+          credentials: "include",
+          headers: { "content-type": "application/octet-stream" },
+        });
+        if (res.status === 409) {
+          // The engine is at a different byte than we think — trust it.
+          const body = (await res.json().catch(() => ({}))) as { received?: number };
+          if (typeof body.received === "number") received = body.received;
+          break;
+        }
+        if (!res.ok) throw new EngineError(res.status, `chunk upload failed (${res.status})`);
+        const body = (await res.json()) as { received: number };
+        received = body.received;
+        onSent?.(received);
+        break;
+      } catch (err) {
+        attempt++;
+        if (attempt > UPLOAD_RETRIES) throw err;
+        await new Promise((r) => setTimeout(r, Math.min(15_000, 500 * 2 ** attempt)));
+      }
+    }
+  }
+
+  const asset = await req<EngineAsset>(`${base}/${encodeURIComponent(uploadId)}/complete`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+  return asset;
+}
+
 export const engine = {
   health: () => req<{ ok: boolean }>("/health"),
 
@@ -899,36 +989,33 @@ export const engine = {
     ),
 
   /**
-   * Upload files one per request as a raw streamed body (PUT /assets/stream).
-   * A multipart POST of a day's footage buffered every file in the browser and
-   * again in the engine; fetch streams a File body, and the engine pipes it to
-   * disk, so a 3 GB clip costs no memory on either side. Files go up
-   * sequentially so a slow link does not open ten parallel multi-GB bodies.
-   * `onProgress` fires as each file lands (per-byte progress needs XHR; the
-   * asset row's own processing/analysis state covers the rest).
+   * Upload files resumably: each file is opened on the engine, sent in 8 MiB
+   * chunks at explicit offsets, and completed when the last byte lands. A
+   * dropped connection (a phone walking between cells) retries the chunk with
+   * backoff and, after a reload, resumes from the byte the engine reports —
+   * the upload id is remembered per file in localStorage. Files go up
+   * sequentially so a slow link never has ten multi-GB bodies in flight.
+   *
+   * `onProgress(done, total, current, fraction)` fires per chunk; `fraction`
+   * is bytes sent across the whole batch, 0–1.
    */
   uploadAssets: async (
     id: string,
     files: File[],
-    onProgress?: (done: number, total: number, current: File) => void,
+    onProgress?: (done: number, total: number, current: File, fraction: number) => void,
   ) => {
     const created: EngineAsset[] = [];
+    const totalBytes = files.reduce((n, f) => n + f.size, 0) || 1;
+    let sentBytes = 0;
     for (const f of files) {
-      onProgress?.(created.length, files.length, f);
-      const asset = await req<EngineAsset>(
-        `/api/projects/${encodeURIComponent(id)}/assets/stream`,
-        {
-          method: "PUT",
-          body: f,
-          headers: {
-            "x-filename": encodeURIComponent(f.name),
-            "content-type": f.type || "application/octet-stream",
-          },
-        },
-      );
+      const before = sentBytes;
+      const asset = await uploadOneResumable(id, f, (sent) => {
+        onProgress?.(created.length, files.length, f, (before + sent) / totalBytes);
+      });
+      sentBytes = before + f.size;
       created.push(asset);
     }
-    onProgress?.(created.length, files.length, files[files.length - 1]!);
+    onProgress?.(created.length, files.length, files[files.length - 1]!, 1);
     return created;
   },
 
@@ -1231,6 +1318,13 @@ export const engine = {
     id: string,
     body: { width?: number; height?: number; fps?: number; codec?: string; crf?: number },
   ) =>
+    req<{ jobId: string }>(`/api/projects/${encodeURIComponent(id)}/export`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  /** Queue an MP4 export of the project as it stands; poll `getExport` for progress. */
+  startExportJob: (id: string, body: { width?: number; height?: number; fps?: number } = {}) =>
     req<{ jobId: string }>(`/api/projects/${encodeURIComponent(id)}/export`, {
       method: "POST",
       body: JSON.stringify(body),

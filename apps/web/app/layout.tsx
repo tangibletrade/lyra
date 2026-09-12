@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
+import { RegisterServiceWorker } from "@/components/pwa/RegisterServiceWorker";
 
 const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],
@@ -22,6 +23,9 @@ export const metadata: Metadata = {
   description: "Self-hosted AI video editor",
   // Standalone/home-screen launch on iOS so the editor gets the full viewport.
   appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Lyra" },
+  // Installable on Android with a share target: "Share to Lyra" from Photos
+  // lands clips on the Quick Cut page (public/manifest.webmanifest, public/sw.js).
+  manifest: "/manifest.webmanifest",
 };
 
 /**
@@ -52,6 +56,7 @@ export default function RootLayout({
     >
       <body className="min-h-[100dvh] overscroll-none bg-bg-0 text-ink-0 antialiased">
         <Providers>{children}</Providers>
+        <RegisterServiceWorker />
       </body>
     </html>
   );

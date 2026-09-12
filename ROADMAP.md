@@ -113,7 +113,18 @@ speech" is on, and a click on a marker pin parks the playhead there so S
 splits on the beat. Agents get the same structure through `markers` and a
 note in the overview.
 
-Still open, in priority order: b-roll overlays from the suggester inside
+**Phone-first (2026-09-12, follow-up).** Most footage lives on the phone
+and the laptop was a detour. Now: an installable web app with an Android
+share target ("Share to Lyra" from Photos lands clips on `/quick`, via a
+tiny service worker that only parks shared files), a Quick Cut screen
+(pick or receive clips → resumable upload with per-file progress → 30/60 →
+Make vlog → report → Export → the phone's share sheet with the MP4), and
+resumable chunked uploads (`POST/PUT/GET /uploads`, offset-checked, the
+part file is moved into place on complete; abandoned parts swept at boot).
+Pair with the hosted deployment (DEPLOY.md) and no laptop is involved.
+
+Still open, in priority order: on-device triage + transcription in the phone
+browser so only the cut's spans upload, b-roll overlays from the suggester inside
 Make vlog, loudness-aware caption emphasis, a real render-inspect-repair
 pass before "done", and an end-to-end run on real footage through upload →
 export.
