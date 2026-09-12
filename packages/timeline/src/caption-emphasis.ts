@@ -133,3 +133,25 @@ export function detectCaptionEmphasis(
     return scoreWordEmphasis(w.text, frequency) >= EMPHASIS_THRESHOLD;
   });
 }
+
+/**
+ * Resolve which words in a caption should render emphasised, preferring an
+ * explicit per-word `emphasis` flag (set by the engine from vocal stress —
+ * see CaptionWord in schema.ts) over the text-only heuristic above.
+ *
+ * The flags win as a SET, not per-word: if any word in the caption carries
+ * `emphasis`, every word's rendered state comes from its own flag (defaulting
+ * to false when absent), because a caption built with stress data marks
+ * "no stressed word here" by omitting the flag on every word, not by leaving
+ * it undefined on some and set on others. Captions with no flags at all
+ * (every document created before this field existed, and any chunk the
+ * engine didn't find a stressed word in) fall back to `detectCaptionEmphasis`
+ * so they keep rendering exactly as they always have.
+ */
+export function resolveEmphasis(
+  words: ReadonlyArray<{ text: string; emphasis?: boolean }>,
+): boolean[] {
+  const hasExplicit = words.some((w) => w.emphasis !== undefined);
+  if (hasExplicit) return words.map((w) => !!w.emphasis);
+  return detectCaptionEmphasis(words);
+}

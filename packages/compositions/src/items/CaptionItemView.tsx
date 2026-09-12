@@ -1,6 +1,6 @@
 import React from "react";
 import { useCurrentFrame, useVideoConfig } from "remotion";
-import { detectCaptionEmphasis, type CaptionItem } from "@lyra/timeline";
+import { resolveEmphasis, type CaptionItem } from "@lyra/timeline";
 import { useProjectStyle } from "../lyra-context.js";
 import { resolveCaptionStyle } from "../style-apply.js";
 import { resolveLoadedFamily } from "../fonts.js";
@@ -88,11 +88,13 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
     }
   }
 
-  // Emphasis is a pure function of word text (packages/timeline/caption-emphasis.ts,
-  // shared with apps/engine). Gated to the new entrance modes so `default` and
-  // `highlight` stay pixel-identical to the pre-emphasis renderer.
+  // Emphasis prefers the engine's explicit per-word vocal-stress flags and
+  // falls back to the text-only heuristic when none are set
+  // (packages/timeline/caption-emphasis.ts, shared with apps/engine). Gated
+  // to the new entrance modes so `default` and `highlight` stay
+  // pixel-identical to the pre-emphasis renderer.
   const emphasisModes = renderMode === "word-by-word" || renderMode === "slide-up" || renderMode === "slide-left";
-  const emphasis = emphasisModes ? detectCaptionEmphasis(words) : undefined;
+  const emphasis = emphasisModes ? resolveEmphasis(words) : undefined;
 
   let visible = words.map((w, i) => ({ w, i }));
   if (renderMode === "word-by-word") {

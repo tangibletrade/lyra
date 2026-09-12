@@ -138,8 +138,16 @@ overlays the OTHER footage over talking body beats, matched to the words
 (`ai/broll-overlay.ts`): one per beat, clear of the beat's edges, ≤30% of
 the picture, muted, on its own track.
 
+**Loop iteration 4.** The web app confirms cloud mode from the engine's
+`/health` at runtime (a mismatched build flag no longer breaks Connect
+Claude or the login gate). Caption emphasis is loudness-aware: the engine
+flags the word the speaker actually stressed (`CaptionWord.emphasis`, from
+cue-points' vocal-stress ranking) and the renderer uses the flags when
+present, falling back to the text rule for chunks with no stressed word and
+for every caption built before the field existed.
+
 Still open, in priority order: on-device triage + transcription in the phone
-browser so only the cut's spans upload, loudness-aware caption emphasis, a real render-inspect-repair
+browser so only the cut's spans upload, a real render-inspect-repair
 pass before "done", and an end-to-end run on real footage through upload →
 export.
 

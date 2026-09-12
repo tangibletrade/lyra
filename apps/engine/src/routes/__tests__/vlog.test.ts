@@ -225,6 +225,18 @@ describe("30-second vlog from an empty timeline, no reference", () => {
     // Captions land on the placed beats — the transcript is real.
     expect(byStage.get("captions")?.status, byStage.get("captions")?.message).toBe("applied");
 
+    // This fixture's video files don't exist, so cue-point loudness ranking
+    // never decodes audio and every word's rms is 0 — no word counts as
+    // "stressed". Captions must therefore carry no emphasis flags at all
+    // (leaving the text-only detectCaptionEmphasis rule as the fallback)
+    // rather than the punch-in-style "half the words are stressed anyway"
+    // fallback, which would misrepresent silence as vocal stress.
+    const captionWords = doc.tracks
+      .flatMap((t) => t.items)
+      .filter((i) => i.type === "caption")
+      .flatMap((i) => (i as { words: Array<{ emphasis?: boolean }> }).words);
+    expect(captionWords.some((w) => w.emphasis === true)).toBe(false);
+
     if (process.env.LYRA_TEST_VERBOSE) {
       for (const st of plan.stages) {
         console.log(`  ${st.stage.padEnd(12)} ${st.status.padEnd(8)} ${st.code ?? ""} ${st.message}`);

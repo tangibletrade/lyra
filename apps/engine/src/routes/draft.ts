@@ -17,7 +17,7 @@ import { planCastIntro, CastIntroError } from "../ai/cast-intro.js";
 import { planRetentionPunchIns, PunchInError, type PunchInSnap } from "../meme/punch-ins.js";
 import { planSoundDesign, SoundDesignError } from "../ai/sound-design.js";
 import { planBrollOverlay, type BrollOverlay } from "../ai/broll-overlay.js";
-import { collectCuePoints, type CuePoints } from "../ai/cue-points.js";
+import { collectCuePoints, stressCutoff, type CuePoints } from "../ai/cue-points.js";
 import { resolveHouseStyle } from "../ai/house-style.js";
 import { applyOps, type OpSpec } from "../services/apply-ops.js";
 import { applyOp } from "../ops-registry.js";
@@ -702,7 +702,31 @@ export async function planAutoEdit(
   /* Stage 3: captions — onlyGaps so a re-run never stacks a second set.   */
   /* -------------------------------------------------------------------- */
   try {
-    const capPlan = await buildCaptionOps({ projectId, project: doc, assets, onlyGaps: true });
+    // Best-effort: give captions the speaker's actual vocal stress instead of
+    // a text-only guess (see caption-ops.ts `stressed`). Failure here must
+    // not block captions — it just falls back to the text heuristic.
+    const cuesForCaptions = await collectCuePoints(projectId, doc, assets).catch(() => undefined);
+    const stressedForCaptions = cuesForCaptions
+      ? (() => {
+          const cutoff = stressCutoff(cuesForCaptions.keywords);
+          // cutoff === 0 means no audio was decodable (every rms is 0) rather
+          // than a genuine stress signal — punch-ins falls back to a
+          // duration-ordered head in that case, but captions have no such
+          // fallback that makes sense here, so leave `stressed` empty and let
+          // `detectCaptionEmphasis`'s text rule apply instead.
+          if (cutoff <= 0) return [];
+          return cuesForCaptions.keywords
+            .filter((k) => k.rms >= cutoff)
+            .map((k) => ({ t: k.t, rms: k.rms }));
+        })()
+      : undefined;
+    const capPlan = await buildCaptionOps({
+      projectId,
+      project: doc,
+      assets,
+      onlyGaps: true,
+      stressed: stressedForCaptions,
+    });
     if (fold(capPlan.ops, "captions")) {
       // buildCaptionOps maps each caption to its underlying transcript word
       // timing verbatim, so the last utterance's last word can run a couple
