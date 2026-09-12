@@ -238,9 +238,20 @@ fraction meant for mixed footage and came out at a quarter of the ask. The
 planner now recognises a montage and fills the target from silent footage
 spread across every clip.
 
-Still open, in priority order: on-device triage + transcription in the phone
-browser so only the cut's spans upload, and a run on real talking footage
-with models present (the smoke test covers everything but the speech path).
+Still open: a run on real talking footage with models present (the smoke
+test covers everything but the speech path).
+
+**Tabled for a later version: native Android shell.** Quick Cut uploads the
+whole clip and the engine does the work; a browser cannot read a 10 GB file
+in place. The path that removes most of the upload is a Capacitor wrapper
+around the existing web app plus one Kotlin plugin: MediaExtractor +
+MediaCodec decode the audio track on the phone for the same silence-first
+triage the engine runs, MediaMuxer copies the kept spans between keyframes
+with no re-encode, and only those spans go through the resumable upload,
+tagged with the source clip and offset. About 15% of a talking day's
+footage is speech, so a 10 GB shoot becomes roughly 1.5 GB of uploads. A
+few focused days, and it needs a real Android device in the loop from day
+one. Decided 2026-09-12 to wait until the upload is the bottleneck.
 
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud
