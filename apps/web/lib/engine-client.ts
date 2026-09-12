@@ -48,7 +48,34 @@ export interface AutoEditPlanResult {
     trimEnd: number;
     length: number;
     text?: string;
+    speaker?: string;
   }>;
+  /** How the story was chosen: the judge's provider and notes, or "heuristic". */
+  story?: { by: string; notes: string };
+  /** Music brief plus a library pick or stock suggestions. */
+  music?: {
+    brief: {
+      mood: string;
+      energy: number;
+      bpm: { target: number; min: number; max: number };
+      durationSeconds: number;
+      query: string;
+      rationale: string;
+    };
+    pick?: { assetId: string; filename: string; bpm?: number; score: number; reason: string };
+    stock?: Array<{
+      provider: string;
+      id: string;
+      title: string;
+      previewUrl?: string;
+      downloadUrl: string;
+      filename: string;
+      duration?: number;
+      attribution: string;
+      sourceUrl?: string;
+    }>;
+    note?: string;
+  };
 }
 
 export interface EngineAsset {

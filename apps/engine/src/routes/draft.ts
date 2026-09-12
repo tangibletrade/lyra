@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import type { Project } from "@lyra/timeline";
 import { getProject, listAssets, type AssetMeta } from "../db/repo.js";
 import { planReferenceDraft, ReferenceDraftError } from "../ai/reference-draft.js";
-import { planStoryDraft, StoryDraftError, type StoryBeat } from "../ai/story-draft.js";
+import { planStoryDraft, collectStoryCandidates, StoryDraftError, type StoryBeat } from "../ai/story-draft.js";
+import { judgeStory, type JudgeVerdict } from "../ai/story-judge.js";
+import { suggestMusic, planMusicBed, type MusicSuggestion } from "../ai/music.js";
 import { castHoldSeconds } from "../ai/cast-intro.js";
 import { asTranscript } from "../ai/reference-draft.js";
 import { analysisReport, waitForAnalysis } from "../ai/analyze.js";
@@ -30,6 +32,7 @@ export interface DraftStageReport {
     | "grade"
     | "punchIns"
     | "soundDesign"
+    | "music"
     | "audio"
     | "duration";
   status: "applied" | "skipped";
@@ -68,6 +71,10 @@ export interface DraftBuildResult {
   summary: DraftSummary;
   /** The story beats laid down by a target-duration build, in timeline order. */
   beats?: StoryBeat[];
+  /** How the story was chosen: the judge's provider and notes, or "heuristic". */
+  story?: { by: string; notes: string };
+  /** The music brief, and the pick or stock suggestions that came of it. */
+  music?: MusicSuggestion;
 }
 
 /** What `planAutoEdit` returns: the batch, unapplied. */
@@ -77,6 +84,8 @@ export interface AutoEditPlan {
   referenceFilename?: string;
   summary: DraftSummary;
   beats?: StoryBeat[];
+  story?: { by: string; notes: string };
+  music?: MusicSuggestion;
 }
 
 export interface DraftBuildOptions {
@@ -123,6 +132,19 @@ export interface DraftBuildOptions {
    * "all": every stage on every clip.
    */
   waitFor?: "speech" | "all";
+  /**
+   * Ask the configured chat model to choose the hook, payoff and body order
+   * (ai/story-judge.ts). Default true for a targetSeconds build; without a
+   * configured model the planner's heuristics run and the report says so.
+   */
+  judge?: boolean;
+  /** Free-text style notes handed to the judge (house style, learned preferences). */
+  styleNotes?: string;
+  /**
+   * Suggest (and, when a library track fits, lay) a music bed matched to the
+   * cut's tempo and mood (ai/music.ts). Default true for a targetSeconds build.
+   */
+  music?: boolean;
 }
 
 const DEFAULT_ANALYSIS_WAIT_MS = 10 * 60 * 1000;
@@ -286,6 +308,8 @@ export async function planAutoEdit(
   let doc: Project = row.project;
   const pending: OpSpec[] = [];
   let beats: StoryBeat[] | undefined;
+  let story: AutoEditPlan["story"];
+  let music: MusicSuggestion | undefined;
 
   /**
    * Fold one stage's ops into the in-memory doc and queue them for the batch.
@@ -366,15 +390,31 @@ export async function planAutoEdit(
       const reserve = opts.castIntro && speakers.size > 0 ? castHoldSeconds(speakers.size) : 0;
       const budget = Math.max(5, opts.targetSeconds! - reserve);
       try {
+        // The judge sees the talking beats as text and returns ids; the
+        // planner still owns every number. No model → null → heuristics.
+        let verdict: JudgeVerdict | null = null;
+        if (opts.judge !== false) {
+          const speakerNames: Record<string, string> = {};
+          for (const a of assets) Object.assign(speakerNames, a.speakerNames ?? {});
+          const candidates = collectStoryCandidates(
+            { project: doc, assets, targetSeconds: budget },
+            speakerNames,
+          );
+          verdict = await judgeStory(candidates, { targetSeconds: budget, styleNotes: opts.styleNotes });
+        }
         const plan = planStoryDraft({
           project: doc,
           assets,
           targetSeconds: budget,
           trackId: opts.trackId,
+          verdict,
         });
         if (fold(plan.ops, "place")) {
           didPlace = true;
           beats = plan.beats;
+          story = plan.judged
+            ? { by: plan.judged.provider, notes: plan.judged.notes }
+            : { by: "heuristic", notes: opts.judge === false ? "judge disabled" : "no chat model configured — keyword hook/payoff picks" };
           const roles = plan.beats.reduce<Record<string, number>>((m, b) => {
             m[b.role] = (m[b.role] ?? 0) + 1;
             return m;
@@ -384,7 +424,9 @@ export async function planAutoEdit(
             stage: "place",
             status: plan.shortfall > 0 ? "skipped" : "applied",
             message:
-              `Cut ${plan.beats.length} beat(s) (${breakdown}) from ${plan.assetsUsed.length} clip(s) — ` +
+              `Cut ${plan.beats.length} beat(s) (${breakdown}) from ${plan.assetsUsed.length} clip(s)` +
+              (plan.judged ? `, story chosen by ${plan.judged.provider}` : ", story chosen by heuristics") +
+              ` — ` +
               `${plan.totalSeconds}s of a ${budget}s budget` +
               (reserve > 0 ? ` (${reserve.toFixed(1)}s reserved for the cast intro)` : "") +
               (plan.shortfall > 0
@@ -714,6 +756,49 @@ export async function planAutoEdit(
   }
 
   /* -------------------------------------------------------------------- */
+  /* Stage 4d: music — a bed matched to the cut's tempo and mood.           */
+  /*                                                                        */
+  /* Before the audio stage so the duck lowers it under speech like any     */
+  /* other bed. A library track that fits is laid; otherwise the brief and  */
+  /* any stock suggestions ride the result for the UI to offer.             */
+  /* -------------------------------------------------------------------- */
+  if (opts.music && opts.targetSeconds != null) {
+    try {
+      music = await suggestMusic(doc, assets, beats);
+      if (music.pick) {
+        const bed = planMusicBed(doc, music.pick, assets.find((a) => a.id === music!.pick!.assetId));
+        if (fold(bed.ops, "music")) {
+          stages.push({
+            stage: "music",
+            status: "applied",
+            message: `Laid ${music.pick.filename} under the cut (${music.brief.mood}, ${music.brief.bpm.target} BPM wanted; ${music.pick.reason}).`,
+          });
+        }
+      } else {
+        stages.push({
+          stage: "music",
+          status: "skipped",
+          message:
+            `Wants ${music.brief.mood}, ~${music.brief.bpm.target} BPM (${music.brief.rationale}). ` +
+            (music.stock?.length
+              ? `${music.stock.length} stock suggestion(s) attached — import one to lay it.`
+              : (music.note ?? "no track found") + `. Search: "${music.brief.query}".`),
+          code: "NO_MUSIC",
+        });
+      }
+    } catch (err) {
+      stages.push({
+        stage: "music",
+        status: "skipped",
+        message: err instanceof Error ? err.message : "Music suggestion failed.",
+        code: "MUSIC_ERROR",
+      });
+    }
+  } else {
+    stages.push({ stage: "music", status: "skipped", message: "music not requested.", code: "NOT_REQUESTED" });
+  }
+
+  /* -------------------------------------------------------------------- */
   /* Stage 5: audio — clean/normalize the placed clips' own audio, then    */
   /* duck any remaining bed under speech. 11 clips off 11 different        */
   /* cameras otherwise play back at whatever level each one recorded at.   */
@@ -819,6 +904,8 @@ export async function planAutoEdit(
     referenceFilename: reference?.filename,
     summary: summarize(doc, pending, stages, opts.targetSeconds),
     beats,
+    story,
+    music,
   };
 }
 
@@ -848,6 +935,8 @@ export async function buildReferenceDraft(
       stages: plan.stages,
       summary: plan.summary,
       beats: plan.beats,
+      story: plan.story,
+      music: plan.music,
     };
   }
 
@@ -862,6 +951,8 @@ export async function buildReferenceDraft(
     stages: plan.stages,
     summary: plan.summary,
     beats: plan.beats,
+    story: plan.story,
+    music: plan.music,
   };
 }
 
@@ -873,6 +964,9 @@ interface DraftBody {
   masterLoudness?: boolean;
   targetSeconds?: number;
   waitForAnalysis?: boolean | number;
+  judge?: boolean;
+  styleNotes?: string;
+  music?: boolean;
 }
 
 /** Reject a nonsense target before any stage runs. */
@@ -968,6 +1062,7 @@ function withAutoDefaults(body: DraftBuildOptions): DraftBuildOptions {
     castIntro: true,
     punchIns: true,
     soundDesign: true,
+    music: true,
     ...body,
   };
 }

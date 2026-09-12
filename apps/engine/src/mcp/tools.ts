@@ -2671,10 +2671,22 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
         waitForAnalysis: z
           .boolean()
           .optional()
-          .describe("Block until analysis finishes on every clip before cutting (default true; max 10 min)."),
+          .describe("Block until every clip's transcript has settled before cutting (default true; max 10 min)."),
+        styleNotes: z
+          .string()
+          .optional()
+          .describe("House style / preferences for the story judge, in plain words (e.g. 'open on a question, keep it chronological, end on the sign-off')."),
+        judge: z
+          .boolean()
+          .optional()
+          .describe("Let the configured chat model choose hook, payoff and body order (default true). false = keyword heuristics."),
+        music: z
+          .boolean()
+          .optional()
+          .describe("Suggest a music bed matched to the cut's tempo and mood, laying it when a library track fits (default true)."),
       },
     },
-    async ({ projectId, targetSeconds, trackId, replace, waitForAnalysis }) =>
+    async ({ projectId, targetSeconds, trackId, replace, waitForAnalysis, styleNotes, judge, music }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         try {
@@ -2686,6 +2698,9 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
             castIntro: true,
             punchIns: true,
             soundDesign: true,
+            music: music ?? true,
+            judge,
+            styleNotes,
             label: "makeVlog",
           });
           return jsonContent(result);

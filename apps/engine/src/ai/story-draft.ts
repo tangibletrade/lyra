@@ -2,6 +2,7 @@ import type { Project } from "@lyra/timeline";
 import type { AssetMeta } from "../db/repo.js";
 import type { Transcript, TranscriptUtterance } from "./whisper.js";
 import { asTranscript, coverScale, hookScore, speechDensity } from "./reference-draft.js";
+import type { JudgeCandidate, JudgeVerdict } from "./story-judge.js";
 
 /**
  * Story-beat assembly: rough footage → a 30s / 60s cut, with NO reference.
@@ -58,11 +59,20 @@ export interface StoryDraftInput {
    * piece is a tight cut; ten under is missing footage.
    */
   minFill?: number;
+  /**
+   * The story judge's picks (ai/story-judge.ts), by candidate id from
+   * `collectStoryCandidates`. When present they replace the heuristic
+   * hook/payoff/body choice; the budget, boundary and b-roll rules still
+   * apply, and leftover time is filled heuristically.
+   */
+  verdict?: JudgeVerdict | null;
 }
 
 export type StoryBeatRole = "hook" | "body" | "broll" | "payoff";
 
 export interface StoryBeat {
+  /** Candidate id — the handle the judge's verdict refers to. */
+  id: number;
   role: StoryBeatRole;
   assetId: string;
   filename: string;
@@ -73,6 +83,8 @@ export interface StoryBeat {
   length: number;
   /** Words inside the beat, for a human (or an LLM pass) to read the cut. */
   text?: string;
+  /** Dominant diarized speaker label inside the beat, when known. */
+  speaker?: string;
   /** Chronological rank of the source clip among the project's footage. */
   sourceOrder: number;
   score: number;
@@ -97,6 +109,8 @@ export interface StoryDraftPlan {
   shortfall: number;
   /** Distinct source clips the cut draws from. */
   assetsUsed: string[];
+  /** Whether the judge's verdict shaped this cut, and its notes. */
+  judged?: { provider: string; notes: string };
   /** Footage that contributed nothing, with why — surfaced so "it ignored my
    *  clip" is answerable without reading the planner. */
   assetsSkipped: Array<{ assetId: string; filename: string; reason: string }>;
@@ -190,6 +204,9 @@ function talkingBeat(
   const length = end - start;
   if (length < MIN_BEAT) return null;
   const text = run.map((u) => u.text.trim()).join(" ");
+  const speakerCounts = new Map<string, number>();
+  for (const u of run) for (const w of u.words) if (w.speaker) speakerCounts.set(w.speaker, (speakerCounts.get(w.speaker) ?? 0) + 1);
+  const speaker = [...speakerCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const signals = {
     hook: hookScore(transcript, start, end),
     speech: speechDensity(transcript, start, end),
@@ -197,6 +214,7 @@ function talkingBeat(
     filler: fillerRatio(text),
   };
   return {
+    id: -1,
     role: "body",
     assetId: asset.id,
     filename: asset.filename,
@@ -205,6 +223,7 @@ function talkingBeat(
     trimEnd: round(end),
     length: round(length),
     text,
+    speaker,
     sourceOrder,
     score: round(beatScore(signals)),
     signals,
@@ -272,6 +291,7 @@ function brollBeats(asset: AssetMeta, sourceOrder: number): Candidate[] {
     const motion = asset.motion ?? 0.5;
     const signals = { hook: 0, speech: 0, complete: 1, filler: 0 };
     return {
+      id: -1,
       role: "broll" as const,
       assetId: asset.id,
       filename: asset.filename,
@@ -292,6 +312,7 @@ function brollBeats(asset: AssetMeta, sourceOrder: number): Candidate[] {
 
 function imageBeat(asset: AssetMeta, sourceOrder: number): Candidate {
   return {
+    id: -1,
     role: "broll",
     assetId: asset.id,
     filename: asset.filename,
@@ -372,7 +393,16 @@ function overlaps(a: Candidate, b: Candidate): boolean {
   return a.assetId === b.assetId && a.trimStart < b.trimEnd && a.trimEnd > b.trimStart;
 }
 
-export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
+interface Collected {
+  footage: AssetMeta[];
+  candidates: Candidate[];
+  skipped: StoryDraftPlan["assetsSkipped"];
+  maxBeat: number;
+  maxHook: number;
+  minFill: number;
+}
+
+function collect(input: StoryDraftInput): Collected {
   const { assets, targetSeconds } = input;
   if (!Number.isFinite(targetSeconds) || targetSeconds < 5) {
     throw new StoryDraftError("BAD_TARGET", "targetSeconds must be at least 5 seconds.");
@@ -390,7 +420,6 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
   const maxBeat = clamp(targetSeconds * MAX_BEAT_FRACTION, MAX_BEAT_ABS.lo, MAX_BEAT_ABS.hi);
   const maxHook = clamp(targetSeconds * MAX_HOOK_FRACTION, 3, MAX_BEAT_ABS.hi);
 
-  /* ------------------------------ candidates ----------------------------- */
   const candidates: Candidate[] = [];
   const skipped: StoryDraftPlan["assetsSkipped"] = [];
   footage.forEach((asset, order) => {
@@ -420,6 +449,43 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
   if (candidates.length === 0) {
     throw new StoryDraftError("NOTHING_TO_PLACE", "No usable beat could be cut from the footage.");
   }
+  // Stable ids: the judge refers to candidates by these.
+  candidates.forEach((c, i) => (c.id = i));
+  return { footage, candidates, skipped, maxBeat, maxHook, minFill };
+}
+
+/**
+ * The talking beats as the judge sees them — text, speaker, source, order.
+ * Silent b-roll and stills are never sent: there is nothing to read, and the
+ * planner places them itself. `speakerNames` maps diarized labels to the
+ * names the user gave them.
+ */
+export function collectStoryCandidates(
+  input: StoryDraftInput,
+  speakerNames: Record<string, string> = {},
+): JudgeCandidate[] {
+  const { candidates } = collect(input);
+  return candidates
+    .filter((c) => c.utterances.length > 0 && c.text)
+    .map((c) => ({
+      id: c.id,
+      text: c.text!,
+      speaker: c.speaker ? (speakerNames[c.speaker] ?? c.speaker) : undefined,
+      source: c.filename,
+      order: c.sourceOrder,
+      at: c.sourceTime,
+      length: c.length,
+      hook: c.signals.hook,
+      complete: c.signals.complete === 1,
+    }));
+}
+
+export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
+  const { targetSeconds } = input;
+  const { footage, candidates, skipped, maxBeat, maxHook, minFill } = collect(input);
+  const { assets } = input;
+  const verdict = input.verdict ?? null;
+  const byId = new Map(candidates.map((c) => [c.id, c]));
 
   const talking = candidates.filter((c) => c.utterances.length > 0);
   const chosen: Candidate[] = [];
@@ -435,6 +501,7 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
   // read as a hook (HOOK_FLOOR) — otherwise the earliest clean, complete
   // sentence opens the piece, which at least starts where the day started.
   let hook: Candidate | null = null;
+  const judgedHook = verdict?.hook != null ? byId.get(verdict.hook) : undefined;
   const byHook = [...talking].sort(
     (a, b) =>
       b.signals.hook - a.signals.hook ||
@@ -443,6 +510,7 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
       a.sourceTime - b.sourceTime,
   );
   const hookPick =
+    judgedHook ??
     byHook.find((c) => c.signals.hook >= HOOK_FLOOR) ??
     [...talking]
       .filter((c) => c.signals.complete === 1)
@@ -458,7 +526,8 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
   // now so the body cannot spend the whole budget before the ending is cut.
   let payoff: Candidate | null = null;
   const lastThirdFrom = Math.floor((footage.length * 2) / 3);
-  const payoffPool = talking
+  const judgedPayoff = verdict?.payoff != null ? byId.get(verdict.payoff) : undefined;
+  const payoffPool = (judgedPayoff && free(judgedPayoff) ? [judgedPayoff] : []).concat(talking
     .filter((c) => free(c) && c.signals.complete === 1)
     .sort((a, b) => {
       const aLate = a.sourceOrder >= lastThirdFrom ? 1 : 0;
@@ -469,10 +538,12 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
         b.sourceOrder - a.sourceOrder ||
         b.sourceTime - a.sourceTime
       );
-    });
+    }));
   for (const c of payoffPool) {
     const fitted = fitToBudget(c, Math.min(maxBeat, budget));
-    if (fitted && fitted.signals.complete === 1) {
+    // The judge may close on a line that trails off if it chose to; the
+    // heuristic only ever closes on a full stop.
+    if (fitted && (fitted.signals.complete === 1 || c === judgedPayoff)) {
       payoff = { ...fitted, role: "payoff" };
       take(payoff);
       break;
@@ -486,6 +557,21 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
   let brollBudget = targetSeconds * MAX_BROLL_FRACTION;
   const perSource = new Map<string, number>();
   for (const c of chosen) perSource.set(c.assetId, (perSource.get(c.assetId) ?? 0) + 1);
+
+  // The judge's body, in its play order, before any heuristic fill. Each pick
+  // is still fitted to what is left of the budget; one that no longer fits
+  // is dropped rather than squeezed into a fragment.
+  const judgedBody: Candidate[] = [];
+  for (const id of verdict?.body ?? []) {
+    const c = byId.get(id);
+    if (!c || !free(c) || budget < MIN_BEAT) continue;
+    const fitted = fitToBudget(c, budget);
+    if (!fitted) continue;
+    take(fitted);
+    judgedBody.push(fitted);
+    perSource.set(fitted.assetId, (perSource.get(fitted.assetId) ?? 0) + 1);
+  }
+
   const pool = candidates.filter((c) => free(c));
   while (budget >= MIN_BEAT && pool.length > 0) {
     let bestIdx = -1;
@@ -513,9 +599,25 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
   }
 
   /* -------------------------------- order -------------------------------- */
-  const middle = chosen
-    .filter((c) => c.role !== "hook" && c.role !== "payoff")
+  // Judged body keeps the judge's order; heuristic fillers slot in at their
+  // chronological position between judged neighbours (or all in shot order
+  // when there is no verdict).
+  const fillers = chosen
+    .filter((c) => c.role !== "hook" && c.role !== "payoff" && !judgedBody.includes(c))
     .sort((a, b) => a.sourceOrder - b.sourceOrder || a.sourceTime - b.sourceTime);
+  const middle: Candidate[] = [];
+  if (judgedBody.length === 0) {
+    middle.push(...fillers);
+  } else {
+    const key = (c: Candidate): number => c.sourceOrder * 1e6 + c.sourceTime;
+    let fi = 0;
+    for (let i = 0; i < judgedBody.length; i++) {
+      const j = judgedBody[i]!;
+      while (fi < fillers.length && key(fillers[fi]!) < key(j)) middle.push(fillers[fi++]!);
+      middle.push(j);
+    }
+    while (fi < fillers.length) middle.push(fillers[fi++]!);
+  }
   const ordered: Candidate[] = [
     ...chosen.filter((c) => c.role === "hook"),
     ...middle,
@@ -574,6 +676,10 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
     shortfall: totalSeconds < floor ? round(floor - totalSeconds) : 0,
     assetsUsed: used,
     assetsSkipped: skipped,
+    judged:
+      verdict && (judgedHook || judgedPayoff || judgedBody.length > 0)
+        ? { provider: verdict.provider, notes: verdict.notes }
+        : undefined,
   };
 }
 

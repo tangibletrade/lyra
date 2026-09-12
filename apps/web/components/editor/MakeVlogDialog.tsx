@@ -38,6 +38,7 @@ const STAGE_LABEL: Record<string, string> = {
   grade: "Colour",
   punchIns: "Punch-ins",
   soundDesign: "Sound design",
+  music: "Music",
   audio: "Audio levels",
   duration: "Length",
 };
@@ -234,7 +235,7 @@ function Report({
   onAgain: () => void;
   onExport: () => void;
 }) {
-  const { summary, stages, beats } = result;
+  const { summary, stages, beats, story, music } = result;
   const ok = summary.complete && summary.problems.length === 0;
   const target = summary.targetSeconds ?? 0;
   const fill = target > 0 ? Math.min(1, summary.durationSeconds / target) : 0;
@@ -295,6 +296,54 @@ function Report({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {story && (
+        <div className="rounded-card border border-line-1 bg-bg-1 px-3 py-2 text-[12px] leading-snug">
+          <span className="font-medium text-ink-0">Story</span>
+          <span className="text-ink-2"> · {story.by === "heuristic" ? "keyword heuristics" : `chosen by ${story.by}`}</span>
+          {story.notes && <div className="mt-0.5 text-ink-1">{story.notes}</div>}
+        </div>
+      )}
+
+      {music && (
+        <div className="rounded-card border border-line-1 bg-bg-1 px-3 py-2 text-[12px] leading-snug">
+          <span className="font-medium text-ink-0">Music</span>
+          <span className="text-ink-2">
+            {" "}· {music.brief.mood}, ~{music.brief.bpm.target} BPM
+          </span>
+          {music.pick ? (
+            <div className="mt-0.5 text-ink-1">
+              Laid <span className="text-ink-0">{music.pick.filename}</span> under the cut ({music.pick.reason}).
+            </div>
+          ) : music.stock && music.stock.length > 0 ? (
+            <ul className="mt-1 space-y-0.5">
+              {music.stock.slice(0, 3).map((s) => (
+                <li key={s.id} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-ink-1" title={s.attribution}>
+                    {s.title}
+                  </span>
+                  {s.previewUrl && (
+                    <a
+                      href={s.previewUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="shrink-0 text-accent hover:underline"
+                    >
+                      preview
+                    </a>
+                  )}
+                </li>
+              ))}
+              <li className="text-ink-2">Import one from the stock panel to lay it under the cut.</li>
+            </ul>
+          ) : (
+            <div className="mt-0.5 text-ink-1">
+              {music.note ?? "No track found."} Search for{" "}
+              <span className="font-mono text-[11px] text-ink-0">{music.brief.query}</span>.
+            </div>
+          )}
         </div>
       )}
 
