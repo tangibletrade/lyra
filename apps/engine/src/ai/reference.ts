@@ -1,6 +1,7 @@
 import type { CaptionStyle } from "@lyra/timeline";
 import type { AssetMeta } from "../db/repo.js";
 import { rhythmFromCuts, paceLabel } from "./rhythm.js";
+import { profileMoves } from "./reference-moves.js";
 
 /**
  * Reference-video style report (Wave 3b parity feature). Turns an asset's
@@ -100,6 +101,17 @@ export function buildReferenceReport(asset: AssetMeta): ReferenceReport {
             ? `, avg ${avgShotLength}s each — ${pace} pace`
             : ""),
       );
+    }
+  }
+  // The moves profile names specific tricks (jump cuts, beat-synced cuts,
+  // freeze frames) that the rhythm line above can't — it needs per-shot
+  // clip frames to compare adjacent framing, so it only prints once both are
+  // present. This is the pure half (no ffmpeg pass); see ai/reference-moves.ts
+  // and the /reference-moves route for the freeze-frame-inclusive profile.
+  if (Array.isArray(asset.shots) && Array.isArray(asset.clipFrames)) {
+    const moves = profileMoves(asset);
+    if (moves.lines.length > 0) {
+      lines.push("Moves:", ...moves.lines.map((l) => `  ${l}`));
     }
   }
   if (tags.length) {

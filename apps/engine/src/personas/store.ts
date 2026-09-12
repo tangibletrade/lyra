@@ -58,6 +58,14 @@ export interface Persona {
    * against the engine `brand_kits` table.
    */
   brandKitId?: string;
+  /**
+   * Learned house style from `alignPostedToRaw` over this creator's own
+   * finished vlogs vs. their raw footage — how much talking they keep, how
+   * they pace beats, past openers/closers. Set by `learnPersonaStyle` when
+   * an export's project has both raw clips and a reference posted video with
+   * transcripts; fed to the story judge alongside tonePrompt/description.
+   */
+  editNotes: string;
   /** True for the 4 shipped defaults (still editable, never auto-deleted). */
   builtin: boolean;
   createdAt: number;
@@ -78,6 +86,7 @@ export interface NewPersona {
   cta?: string;
   emojiPolicy?: EmojiPolicy;
   brandKitId?: string | null;
+  editNotes?: string;
 }
 
 /** Partial update; any present field replaces the stored value. */
@@ -108,23 +117,24 @@ function ensureTable(): Promise<void> {
         builtin INTEGER NOT NULL DEFAULT 0,
         owner_id TEXT NOT NULL DEFAULT '${LOCAL_USER_ID}',
         brand_kit_id TEXT NOT NULL DEFAULT '',
+        edit_notes TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`,
     );
-    // M1: additive column for personas created before brand kits shipped.
-    try {
-      const info = await db.execute(`PRAGMA table_info(personas)`);
-      const hasCol = info.rows.some(
-        (r) => String((r as Record<string, unknown>).name) === "brand_kit_id",
-      );
-      if (!hasCol) {
-        await db.execute(
-          `ALTER TABLE personas ADD COLUMN brand_kit_id TEXT NOT NULL DEFAULT ''`,
+    // Additive columns for personas created before these fields shipped.
+    for (const col of ["brand_kit_id", "edit_notes"]) {
+      try {
+        const info = await db.execute(`PRAGMA table_info(personas)`);
+        const hasCol = info.rows.some(
+          (r) => String((r as Record<string, unknown>).name) === col,
         );
+        if (!hasCol) {
+          await db.execute(`ALTER TABLE personas ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+        }
+      } catch {
+        // best-effort; a fresh table already has the column
       }
-    } catch {
-      // best-effort; a fresh table already has the column
     }
     await seedDefaults();
   })();
@@ -165,6 +175,7 @@ function rowToPersona(row: Record<string, unknown>): Persona {
     cta: String(row.cta ?? ""),
     emojiPolicy,
     brandKitId: String(row.brand_kit_id ?? "") || undefined,
+    editNotes: String(row.edit_notes ?? ""),
     builtin: Number(row.builtin) === 1,
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
@@ -197,6 +208,7 @@ export const DEFAULT_PERSONAS: Array<Omit<Persona, "createdAt" | "updatedAt">> =
     hashtags: ["#leadership", "#buildinpublic"],
     cta: "Follow for more.",
     emojiPolicy: "sparing",
+    editNotes: "",
     builtin: true,
   },
   {
@@ -214,6 +226,7 @@ export const DEFAULT_PERSONAS: Array<Omit<Persona, "createdAt" | "updatedAt">> =
     hashtags: ["#fyp", "#reels", "#viral"],
     cta: "Follow for daily chaos.",
     emojiPolicy: "expressive",
+    editNotes: "",
     builtin: true,
   },
   {
@@ -234,6 +247,7 @@ export const DEFAULT_PERSONAS: Array<Omit<Persona, "createdAt" | "updatedAt">> =
     hashtags: ["#Got2Eat", "#foodie", "#foodreels"],
     cta: "Tag someone who needs this.",
     emojiPolicy: "food",
+    editNotes: "",
     builtin: true,
   },
   {
@@ -254,6 +268,7 @@ export const DEFAULT_PERSONAS: Array<Omit<Persona, "createdAt" | "updatedAt">> =
     hashtags: [],
     cta: "",
     emojiPolicy: "none",
+    editNotes: "",
     builtin: true,
   },
 ];
@@ -346,6 +361,7 @@ export async function createPersona(input: NewPersona): Promise<Persona> {
     cta: input.cta ?? "",
     emojiPolicy: input.emojiPolicy ?? "sparing",
     brandKitId: input.brandKitId || undefined,
+    editNotes: input.editNotes ?? "",
     builtin: false,
     createdAt: now,
     updatedAt: now,
@@ -354,8 +370,8 @@ export async function createPersona(input: NewPersona): Promise<Persona> {
     sql: `INSERT INTO personas
       (id, name, description, tone_prompt, platforms, caption_template,
        style_preset, meme_intensity, sfx_palette, hashtags, cta,
-       emoji_policy, builtin, owner_id, brand_kit_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+       emoji_policy, builtin, owner_id, brand_kit_id, edit_notes, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
     args: [
       persona.id,
       persona.name,
@@ -371,6 +387,7 @@ export async function createPersona(input: NewPersona): Promise<Persona> {
       persona.emojiPolicy,
       currentUserId(),
       persona.brandKitId ?? "",
+      persona.editNotes,
       now,
       now,
     ],
@@ -405,6 +422,7 @@ export async function updatePersona(
       patch.brandKitId !== undefined
         ? patch.brandKitId || undefined
         : current.brandKitId,
+    editNotes: patch.editNotes ?? current.editNotes,
     updatedAt: Date.now(),
   };
   const db = getClient();
@@ -413,7 +431,7 @@ export async function updatePersona(
       name = ?, description = ?, tone_prompt = ?, platforms = ?,
       caption_template = ?, style_preset = ?, meme_intensity = ?,
       sfx_palette = ?, hashtags = ?, cta = ?, emoji_policy = ?,
-      brand_kit_id = ?, updated_at = ?
+      brand_kit_id = ?, edit_notes = ?, updated_at = ?
       WHERE id = ?`,
     args: [
       next.name,
@@ -428,6 +446,7 @@ export async function updatePersona(
       next.cta,
       next.emojiPolicy,
       next.brandKitId ?? "",
+      next.editNotes,
       next.updatedAt,
       id,
     ],
@@ -451,6 +470,7 @@ export async function duplicatePersona(id: string): Promise<Persona | null> {
     hashtags: src.hashtags,
     cta: src.cta,
     emojiPolicy: src.emojiPolicy,
+    editNotes: src.editNotes,
   });
 }
 

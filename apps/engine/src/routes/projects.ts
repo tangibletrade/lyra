@@ -16,6 +16,9 @@ import {
 } from "../db/repo.js";
 import { semanticSearch } from "../ai/search.js";
 import { buildReferenceReport } from "../ai/reference.js";
+import { referenceMoves } from "../ai/reference-moves.js";
+import { asTranscript } from "../ai/reference-draft.js";
+import { alignPostedToRaw, type RawSource } from "../ai/edit-alignment.js";
 import { detectFillers } from "../ai/fillers.js";
 import { suggestBroll } from "../ai/broll.js";
 import { reframeProject } from "../ai/reframe.js";
@@ -195,6 +198,70 @@ projectsRoute.get("/:id/reference-report", async (c) => {
   const asset = assets.find((a) => a.id === targetId);
   if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
   return c.json(buildReferenceReport(asset));
+});
+
+/**
+ * Reference edit's tricks — jump-cut cadence, beat-synced cuts, freeze
+ * frames, and the punch-in settings that match it (ai/reference-moves.ts).
+ * Same asset resolution / 404s as /reference-report.
+ */
+projectsRoute.get("/:id/reference-moves", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const targetId =
+    c.req.query("assetId") ??
+    (row.project as { referenceAssetId?: string }).referenceAssetId;
+  if (!targetId) {
+    return c.json({ error: { code: "NO_REFERENCE", message: "No reference set" } }, 404);
+  }
+  const assets = await listAssets(id);
+  const asset = assets.find((a) => a.id === targetId);
+  if (!asset) return c.json({ error: { code: "NOT_FOUND", message: "Asset not found" } }, 404);
+  const profile = await referenceMoves(asset);
+  return c.json({ assetId: asset.id, profile });
+});
+
+/**
+ * "Learn from my editing" — aligns the project's posted reference transcript
+ * back onto its raw (non-reference) footage transcripts. 404s when the
+ * project has no reference asset, or when neither the reference nor at least
+ * one raw video clip has been transcribed yet.
+ */
+projectsRoute.get("/:id/edit-alignment", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+
+  const referenceAssetId = (row.project as { referenceAssetId?: string }).referenceAssetId;
+  if (!referenceAssetId) {
+    return c.json({ error: { code: "NO_REFERENCE", message: "No reference set" } }, 404);
+  }
+  const assets = await listAssets(id);
+  const referenceAsset = assets.find((a) => a.id === referenceAssetId);
+  const postedTranscript = referenceAsset ? asTranscript(referenceAsset.transcript) : undefined;
+
+  const rawAssets = assets.filter(
+    (a) => a.id !== referenceAssetId && a.kind === "video" && asTranscript(a.transcript),
+  );
+  if (!postedTranscript || !rawAssets.length) {
+    return c.json({ error: { code: "NO_TRANSCRIPT", message: "Reference or raw footage not transcribed yet" } }, 404);
+  }
+
+  const ordered = [...rawAssets].sort((a, b) => {
+    if (a.recordedAt && b.recordedAt) return a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : 0;
+    if (a.recordedAt) return -1;
+    if (b.recordedAt) return 1;
+    return 0;
+  });
+  const rawSources: RawSource[] = ordered.map((a, i) => ({
+    assetId: a.id,
+    filename: a.filename,
+    order: i,
+    transcript: asTranscript(a.transcript)!,
+  }));
+  const alignment = alignPostedToRaw(rawSources, postedTranscript);
+  return c.json({ alignment, referenceAssetId, rawAssetIds: ordered.map((a) => a.id) });
 });
 
 projectsRoute.delete("/:id", async (c) => {

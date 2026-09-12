@@ -95,9 +95,152 @@ speech pass before any picture pass; scene detection scores a 320px copy;
 mezzanines build at export for placed clips only; Make vlog waits for
 speech, not for frame tagging.
 
-Still open, in priority order: music selection (no library or provider is
-wired into the draft), a real render-inspect-repair pass before "done", and
-an end-to-end run on real footage through upload → export.
+**Story judge + music (2026-09-12, follow-up).** `ai/story-judge.ts` hands
+the talking beats (text, speaker, source, order) to the configured chat
+model and takes back hook / payoff / body order as candidate ids; the
+planner still owns budget, boundaries and fill, and degrades to its
+heuristics with no model. `ai/music.ts` reads tempo off the cut (median
+beat length → BPM) and mood off the words, lays a library track whose
+measured BPM fits, else attaches Freesound suggestions, else the search
+brief. Both ride the vlog report and the `makeVlog` tool.
+
+**Beats on the timeline (2026-09-12, follow-up).** A build now leaves a
+marker at every beat's final start (`beat_1..N`: "HOOK · …", "BEAT 3 · …",
+"B-ROLL · …", "PAYOFF · …"), replaced on re-run. The editor wears the role
+as a badge on the clip, draws utterance boundaries as ticks on video clips,
+snaps trims/drags to those boundaries and to markers when "Snap to beats &
+speech" is on, and a click on a marker pin parks the playhead there so S
+splits on the beat. Agents get the same structure through `markers` and a
+note in the overview.
+
+**Phone-first (2026-09-12, follow-up).** Most footage lives on the phone
+and the laptop was a detour. Now: an installable web app with an Android
+share target ("Share to Lyra" from Photos lands clips on `/quick`, via a
+tiny service worker that only parks shared files), a Quick Cut screen
+(pick or receive clips → resumable upload with per-file progress → 30/60 →
+Make vlog → report → Export → the phone's share sheet with the MP4), and
+resumable chunked uploads (`POST/PUT/GET /uploads`, offset-checked, the
+part file is moved into place on complete; abandoned parts swept at boot).
+Pair with the hosted deployment (DEPLOY.md) and no laptop is involved.
+
+**Loop iteration 1–2 (2026-09-12).** Make vlog reads the project's persona
+(`ai/house-style.ts`: length from the platform matching the canvas, tone to
+the story judge, meme intensity → sound level; explicit request values win).
+Quick Cut gained "Edit by text": tap-to-strike words with gaps closed,
+one-tap Clean up for fillers and silences, and a caption-style strip with a
+live sample — sharing the desktop Transcript panel's cut/ripple math through
+`apps/web/lib/transcript-edit.ts`.
+
+**Loop iteration 3.** CI on every push/PR (`.github/workflows/ci.yml`).
+Sound design's level now governs density (min gap, one caption click per
+2.5s, per-minute cap; climax and freeze never dropped). New `broll` stage
+overlays the OTHER footage over talking body beats, matched to the words
+(`ai/broll-overlay.ts`): one per beat, clear of the beat's edges, ≤30% of
+the picture, muted, on its own track.
+
+**Loop iteration 4.** The web app confirms cloud mode from the engine's
+`/health` at runtime (a mismatched build flag no longer breaks Connect
+Claude or the login gate). Caption emphasis is loudness-aware: the engine
+flags the word the speaker actually stressed (`CaptionWord.emphasis`, from
+cue-points' vocal-stress ranking) and the renderer uses the flags when
+present, falling back to the text rule for chunks with no stressed word and
+for every caption built before the field existed.
+
+**Loop iteration 5.** A final check stage (`ai/draft-check.ts`) runs after
+the duration trim and before the beat markers. It repairs what is arithmetic
+(a leading gap, holes between clips with everything after them pulled in
+step, one-frame slivers, captions and overlays that outlive the picture,
+captions overlapping on a track) and reports what is a judgement call
+(missing or unprocessed footage, a mix stacked loud over dialogue, a cut
+with no sound) as `summary.warnings`, separate from `summary.problems`. The
+Make vlog report shows the warnings under "Heads up" and a one-line
+"Auto-fixed" note.
+
+**Loop iteration 6.** Subject-aware framing at placement (`ai/framing.ts`).
+A clip whose aspect differs from the canvas by more than 2% (a landscape
+phone clip on a vertical vlog) no longer gets a centre crop: right after
+the place stage, the same subject-following pan math the export matrix
+uses (`collectReframeOps`) writes a cover scale plus x/y keyframes that keep
+the person in frame. Clips that already match the canvas cost nothing. Runs
+before punch-ins, which read the cover scale as their loose rest value and
+leave the pan keyframes alone. Off with `framing:false`.
+
+**Loop iteration 7.** Post-render inspection (`render/inspect.ts`). After
+the master bus, the finished MP4 is probed and measured in parallel
+(duration, size, integrated loudness, true peak, black stretches, silent
+stretches), judged against what the composition was meant to produce, and
+the report is stored on the export row, returned by the job endpoint,
+broadcast with the done event, and shown under the download button in the
+Export dialog and on Quick Cut. Bounded by a timeout and never fails an
+export. Findings: DURATION_MISMATCH, SIZE_MISMATCH, NO_AUDIO (errors);
+BLACK_FRAMES, SILENT_STRETCH, TOO_QUIET, TOO_LOUD, PEAK_HOT (warnings).
+
+**Loop iteration 8.** Quick Cut on the phone: a real composited still of
+the cut (the engine's frame endpoint at the first caption's midpoint) sits
+above the caption-style strip, so tapping a style shows it on the footage;
+edits and style taps debounce into one refresh and the previous frame stays
+up while the next loads. Analysis and export progress now arrive over the
+engine WebSocket, with the polls kept only as a slow fallback, and the
+export's inspection report rides the done event.
+
+**Loop iteration 9.** Learn a persona's house style from finished vlogs
+(`ai/style-learn.ts`, pure; `personas/learn.ts` samples the projects with a
+done export, else the recent ones with picture). It proposes the caption
+template (nearest built-in by style distance, else the modal inline style),
+a length per canvas aspect (median, to 5s), meme intensity from SFX density,
+the SFX palette actually used, plus b-roll share, bed volume and median beat
+length as evidence. `POST /personas/:id/learn` and the `learnPersonaStyle`
+MCP tool preview or apply it; the persona dialog has "Learn from my
+exports", which fills the form and shows the evidence before you save.
+
+**Loop iteration 10.** Learn from the raw footage and the posted video
+(`ai/edit-alignment.ts`). When a project holds raw clips and the finished
+video the creator posted as its reference, both transcribed, the posted
+transcript is aligned back onto the raw utterances by token overlap: which
+lines survived, in what order, how much was cut, the opener and the closer.
+`editNotesFrom` turns one or more alignments into a short brief ("keeps
+about 18% of the talking, in 4 to 7 second beats, mostly in shot order;
+past openers …"), stored on the persona as `editNotes` and fed to the story
+judge as house style. Persona learning fills it from any sampled project
+with a posted reference; `GET /projects/:id/edit-alignment` exposes the raw
+alignment.
+
+**Loop iteration 11.** Moves from a reference edit (`ai/reference-moves.ts`).
+A reference's analysis (scene cuts, per-shot CLIP frames, beats, motion) plus
+one cheap ffmpeg freeze-frame pass become a moves profile: jump cuts and
+their cadence (adjacent shots with near-identical framing), the share of
+cuts landing on the beat, freeze frames, camera energy, and the punch-in
+settings that match. The reference style report gains a Moves block, the
+Reference panel lists the moves, `GET /projects/:id/reference-moves` and the
+`referenceMoves` MCP tool expose the profile, and the vlog builder's
+punch-ins stage takes its cadence, intensity and cap from the reference
+when one is present (`referenceMoves:false` turns it off).
+
+**Loop iteration 12.** Freeze frame at the climax (`ai/freeze-move.ts`).
+When the reference's moves profile says it used freeze frames, a `freeze`
+stage runs after punch-ins and before sound design: the climax (the loudest
+stressed word in the last third) is located on the main track, nudged clear
+of the clip's edges and of the cast intro's cues, and the existing
+freeze-scratch move places the held frame on a `t_moves` overlay track with
+the record scratch. Sound design pins its bright ding to the same instant.
+
+**Loop iteration 13.** End-to-end smoke test, in-process
+(`apps/engine/src/__tests__/e2e-vlog.test.ts`, `npm run e2e`). Four
+ffmpeg-generated clips (three landscape, one vertical, each with a tone) go
+through the real ingest, the real processing and analysis queues with the
+AI models offline, the real vlog build with every stage on, and the final
+check; assertions cover ready assets, a complete cut that fills the target,
+framing and check applied, no folded-op failures, and no gaps repaired
+after the fact. `LYRA_E2E_EXPORT=1` adds a real export plus inspection.
+Writing it surfaced a planner gap, now fixed: footage with no speech at all
+(scenic clips, or every transcription failed) was capped at the b-roll
+fraction meant for mixed footage and came out at a quarter of the ask. The
+planner now recognises a montage and fills the target from silent footage
+spread across every clip.
+
+Still open, in priority order: on-device triage + transcription in the phone
+browser so only the cut's spans upload, and a run on real talking footage
+with models present (the smoke test covers everything but the speech path).
 
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud

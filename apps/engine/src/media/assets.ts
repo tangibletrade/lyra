@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { mkdir, writeFile, rm, copyFile, rename } from "node:fs/promises";
+import { nanoid } from "nanoid";
+import { mkdir, writeFile, rm, copyFile, rename, readFile, stat, readdir, open as openFile } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
@@ -36,7 +37,7 @@ import { planBrandApply } from "../ai/brand-apply-ops.js";
 import { brandKitForProject } from "../brand/apply.js";
 import type { Transcript } from "../ai/whisper.js";
 import { aiQueue } from "../ai/queue.js";
-import { MEDIA_DIR } from "../paths.js";
+import { MEDIA_DIR, DATA_DIR } from "../paths.js";
 
 /**
  * Asset upload / list / delete. Upload saves the original, inserts a
@@ -232,6 +233,189 @@ assetsRoute.put("/:id/assets/stream", async (c) => {
     if (message.startsWith("UNSUPPORTED_FILE_TYPE")) {
       return c.json({ error: { code: "UNSUPPORTED_FILE_TYPE", message } }, 415);
     }
+    return c.json({ error: { code: "UPLOAD_FAILED", message } }, 500);
+  }
+});
+
+/* ------------------------------ resumable ---------------------------------- */
+
+/**
+ * Resumable, chunked uploads for phones.
+ *
+ * The streaming route above is one request per file. On Wi-Fi that is fine;
+ * on a phone that walks between cells a dropped connection restarts a 3 GB
+ * clip from byte zero. Here the client opens an upload, PUTs chunks at
+ * explicit offsets, can ask where it got to after a drop, and completes it
+ * when the last byte lands — at which point the part file is MOVED into the
+ * asset's directory (no second copy) and ingested exactly like any upload.
+ *
+ *   POST /:id/uploads                      {filename, size, mime} → {uploadId, received}
+ *   GET  /:id/uploads/:uploadId            → {received, size}
+ *   PUT  /:id/uploads/:uploadId?offset=N   body = chunk bytes → {received}
+ *   POST /:id/uploads/:uploadId/complete   → asset
+ *
+ * Parts live under data/uploads/<uploadId>.part with a sidecar .json. An
+ * offset that is not exactly the bytes received so far is refused with the
+ * real offset, so a retried chunk never double-writes.
+ */
+const UPLOADS_DIR = resolve(DATA_DIR, "uploads");
+/** Parts nobody has touched for this long are swept at boot. */
+const STALE_UPLOAD_MS = 48 * 60 * 60 * 1000;
+
+interface UploadMeta {
+  uploadId: string;
+  projectId: string;
+  filename: string;
+  size: number;
+  mime: string;
+  createdAt: number;
+}
+
+function partPath(uploadId: string): string {
+  return resolve(UPLOADS_DIR, `${uploadId}.part`);
+}
+function metaPath(uploadId: string): string {
+  return resolve(UPLOADS_DIR, `${uploadId}.json`);
+}
+function safeUploadId(raw: string): string | null {
+  return /^[A-Za-z0-9_-]{8,64}$/.test(raw) ? raw : null;
+}
+async function readUploadMeta(uploadId: string): Promise<UploadMeta | null> {
+  try {
+    return JSON.parse(await readFile(metaPath(uploadId), "utf8")) as UploadMeta;
+  } catch {
+    return null;
+  }
+}
+async function receivedBytes(uploadId: string): Promise<number> {
+  try {
+    return (await stat(partPath(uploadId))).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** Remove abandoned part files. Best-effort, called once at boot. */
+export async function sweepStaleUploads(now = Date.now()): Promise<number> {
+  let removed = 0;
+  try {
+    await mkdir(UPLOADS_DIR, { recursive: true });
+    for (const name of await readdir(UPLOADS_DIR)) {
+      if (!name.endsWith(".json")) continue;
+      const id = name.slice(0, -".json".length);
+      const meta = await readUploadMeta(id);
+      let lastTouch = meta?.createdAt ?? 0;
+      try {
+        lastTouch = Math.max(lastTouch, (await stat(partPath(id))).mtimeMs);
+      } catch {
+        /* no part yet */
+      }
+      if (now - lastTouch > STALE_UPLOAD_MS) {
+        await rm(partPath(id), { force: true }).catch(() => {});
+        await rm(metaPath(id), { force: true }).catch(() => {});
+        removed++;
+      }
+    }
+  } catch {
+    /* sweeping is a courtesy */
+  }
+  return removed;
+}
+
+assetsRoute.post("/:id/uploads", async (c) => {
+  const projectId = c.req.param("id");
+  if (!(await getProject(projectId))) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
+  let body: { filename?: string; size?: number; mime?: string } = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    /* fall through */
+  }
+  const filename = String(body.filename ?? "").trim();
+  const size = Number(body.size);
+  if (!filename || !Number.isFinite(size) || size <= 0) {
+    return c.json({ error: { code: "INVALID_ARGS", message: "filename and size required" } }, 400);
+  }
+  if (!detectKind(filename, String(body.mime ?? ""))) {
+    return c.json({ error: { code: "UNSUPPORTED_FILE_TYPE", message: `UNSUPPORTED_FILE_TYPE: ${filename}` } }, 415);
+  }
+  await mkdir(UPLOADS_DIR, { recursive: true });
+  const uploadId = nanoid(21);
+  const meta: UploadMeta = {
+    uploadId,
+    projectId,
+    filename,
+    size,
+    mime: String(body.mime ?? ""),
+    createdAt: Date.now(),
+  };
+  await writeFile(metaPath(uploadId), JSON.stringify(meta), "utf8");
+  await writeFile(partPath(uploadId), Buffer.alloc(0));
+  return c.json({ uploadId, received: 0, size }, 201);
+});
+
+assetsRoute.get("/:id/uploads/:uploadId", async (c) => {
+  const uploadId = safeUploadId(c.req.param("uploadId"));
+  const meta = uploadId ? await readUploadMeta(uploadId) : null;
+  if (!uploadId || !meta || meta.projectId !== c.req.param("id")) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Upload not found" } }, 404);
+  }
+  return c.json({ uploadId, received: await receivedBytes(uploadId), size: meta.size });
+});
+
+assetsRoute.put("/:id/uploads/:uploadId", async (c) => {
+  const uploadId = safeUploadId(c.req.param("uploadId"));
+  const meta = uploadId ? await readUploadMeta(uploadId) : null;
+  if (!uploadId || !meta || meta.projectId !== c.req.param("id")) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Upload not found" } }, 404);
+  }
+  const offset = Number(c.req.query("offset") ?? NaN);
+  const received = await receivedBytes(uploadId);
+  if (!Number.isFinite(offset) || offset !== received) {
+    // The client is ahead or behind us (a retried chunk, a lost reply). Tell
+    // it where we really are; it resumes from there. Nothing is written.
+    return c.json({ error: { code: "OFFSET_MISMATCH", message: `expected offset ${received}` }, received }, 409);
+  }
+  const body = c.req.raw.body;
+  if (!body) return c.json({ error: { code: "INVALID_ARGS", message: "empty chunk" } }, 400);
+  const fh = await openFile(partPath(uploadId), "a");
+  try {
+    await pipeline(Readable.fromWeb(body as never), fh.createWriteStream());
+  } finally {
+    await fh.close().catch(() => {});
+  }
+  const now = await receivedBytes(uploadId);
+  if (now > meta.size) {
+    await rm(partPath(uploadId), { force: true }).catch(() => {});
+    await rm(metaPath(uploadId), { force: true }).catch(() => {});
+    return c.json({ error: { code: "TOO_LARGE", message: "more bytes than declared" } }, 400);
+  }
+  return c.json({ received: now, size: meta.size });
+});
+
+assetsRoute.post("/:id/uploads/:uploadId/complete", async (c) => {
+  const projectId = c.req.param("id");
+  const uploadId = safeUploadId(c.req.param("uploadId"));
+  const meta = uploadId ? await readUploadMeta(uploadId) : null;
+  if (!uploadId || !meta || meta.projectId !== projectId) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Upload not found" } }, 404);
+  }
+  const received = await receivedBytes(uploadId);
+  if (received !== meta.size) {
+    return c.json(
+      { error: { code: "INCOMPLETE", message: `received ${received} of ${meta.size} bytes` }, received },
+      409,
+    );
+  }
+  try {
+    const asset = await ingestAssetFromPath(projectId, meta.filename, partPath(uploadId), meta.mime, { move: true });
+    await rm(metaPath(uploadId), { force: true }).catch(() => {});
+    await rm(partPath(uploadId), { force: true }).catch(() => {});
+    return c.json(toAssetJson(asset), 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: { code: "UPLOAD_FAILED", message } }, 500);
   }
 });

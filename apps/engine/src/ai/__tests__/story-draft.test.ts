@@ -215,6 +215,19 @@ describe("planStoryDraft", () => {
     expect(brollSeconds).toBeLessThanOrEqual(60 * 0.25 + 1e-6);
   });
 
+  it("fills the target from silent footage alone (montage) instead of capping it", () => {
+    const silent = dayFootage()
+      .filter((a) => a.kind === "video")
+      .map((a) => ({ ...a, transcript: undefined }));
+    const plan = planStoryDraft({ project: project(), assets: silent, targetSeconds: 30 });
+    expect(plan.beats.every((b) => b.role === "broll")).toBe(true);
+    expect(plan.totalSeconds).toBeGreaterThanOrEqual(30 * 0.85);
+    expect(plan.totalSeconds).toBeLessThanOrEqual(30 + 0.5);
+    expect(plan.shortfall).toBe(0);
+    // Spread across the day, not stacked on one clip.
+    expect(new Set(plan.beats.map((b) => b.assetId)).size).toBeGreaterThan(1);
+  });
+
   it("reports a shortfall instead of padding when there is not enough speech", () => {
     const short = transcriptOf([{ text: "That is all I have to say.", seconds: 2 }]);
     const plan = planStoryDraft({

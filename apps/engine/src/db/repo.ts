@@ -2,6 +2,7 @@ import { Project, type Asset, projectDuration } from "@lyra/timeline";
 import { getClient } from "./client.js";
 import { currentUserId, LOCAL_USER_ID } from "../auth/context.js";
 import type { Shot } from "../ai/shots.js";
+import type { RenderReport } from "../render/inspect.js";
 
 /**
  * Ownership choke point (Wave H1).
@@ -250,6 +251,18 @@ export interface ExportRow {
   outputPath?: string;
   error?: string;
   createdAt: number;
+  /** Post-render inspection of the finished file (see render/inspect.ts). */
+  report?: RenderReport;
+}
+
+/** Best-effort JSON parse of a stored report; a corrupt/old row loses it, not the export. */
+function parseReport(raw: unknown): RenderReport | undefined {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(String(raw)) as RenderReport;
+  } catch {
+    return undefined;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -557,8 +570,8 @@ export async function appendOpLog(
 export async function createExport(row: ExportRow): Promise<void> {
   const db = getClient();
   await db.execute({
-    sql: `INSERT INTO exports (job_id, project_id, status, progress, output_path, error, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO exports (job_id, project_id, status, progress, output_path, error, created_at, report)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       row.jobId,
       row.projectId,
@@ -567,6 +580,7 @@ export async function createExport(row: ExportRow): Promise<void> {
       row.outputPath ?? null,
       row.error ?? null,
       row.createdAt,
+      row.report ? JSON.stringify(row.report) : null,
     ],
   });
 }
@@ -574,16 +588,35 @@ export async function createExport(row: ExportRow): Promise<void> {
 export async function updateExport(row: ExportRow): Promise<void> {
   const db = getClient();
   await db.execute({
-    sql: `UPDATE exports SET status = ?, progress = ?, output_path = ?, error = ?
+    sql: `UPDATE exports SET status = ?, progress = ?, output_path = ?, error = ?, report = ?
           WHERE job_id = ?`,
     args: [
       row.status,
       row.progress,
       row.outputPath ?? null,
       row.error ?? null,
+      row.report ? JSON.stringify(row.report) : null,
       row.jobId,
     ],
   });
+}
+
+/**
+ * Add `report` to `exports` for a database created before this wave.
+ * Idempotent; call at boot right after `ensureOwnerColumns`.
+ */
+export async function ensureExportReportColumn(): Promise<void> {
+  const db = getClient();
+  const info = await db.execute(`PRAGMA table_info(exports)`);
+  const hasReport = info.rows.some(
+    (r) => String((r as Record<string, unknown>).name) === "report",
+  );
+  if (hasReport) return;
+  try {
+    await db.execute(`ALTER TABLE exports ADD COLUMN report TEXT`);
+  } catch {
+    // Added concurrently by another boot — fine as long as it's there now.
+  }
 }
 
 /**
@@ -605,7 +638,29 @@ export async function listRecentExports(limit = 12): Promise<ExportRow[]> {
     outputPath: row.output_path ? String(row.output_path) : undefined,
     error: row.error ? String(row.error) : undefined,
     createdAt: Number(row.created_at),
+    report: parseReport(row.report),
   }));
+}
+
+/**
+ * Distinct project ids with at least one successful export, owned by the
+ * current user, newest export first. Backs the style-learner's default
+ * sample: "the vlogs I already finished" means the ones actually rendered,
+ * not just edited.
+ */
+export async function listExportedProjectIds(limit = 10): Promise<string[]> {
+  const db = getClient();
+  const res = await db.execute({
+    sql: `SELECT exports.project_id AS project_id, MAX(exports.created_at) AS latest
+          FROM exports
+          JOIN projects ON projects.id = exports.project_id
+          WHERE exports.status = 'done' AND projects.owner_id = ?
+          GROUP BY exports.project_id
+          ORDER BY latest DESC
+          LIMIT ?`,
+    args: [currentUserId(), limit],
+  });
+  return res.rows.map((row) => String((row as Record<string, unknown>).project_id));
 }
 
 export async function getExport(jobId: string): Promise<ExportRow | null> {
@@ -624,5 +679,6 @@ export async function getExport(jobId: string): Promise<ExportRow | null> {
     outputPath: row.output_path ? String(row.output_path) : undefined,
     error: row.error ? String(row.error) : undefined,
     createdAt: Number(row.created_at),
+    report: parseReport(row.report),
   };
 }

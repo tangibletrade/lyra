@@ -1,6 +1,6 @@
 import {
   resolveCaptionStyle,
-  detectCaptionEmphasis,
+  resolveEmphasis,
   type Project,
 } from "@lyra/timeline";
 import { timelineUtterances } from "./transcript-map.js";
@@ -28,6 +28,15 @@ export interface CaptionWord {
   text: string;
   start: number;
   end: number;
+  emphasis?: boolean;
+}
+
+/** A vocally-stressed timeline instant, as ranked by `collectCuePoints`. */
+export interface StressedCue {
+  /** Timeline seconds. */
+  t: number;
+  /** PCM RMS at that instant — used to pick the loudest when a chunk has several. */
+  rms: number;
 }
 
 export interface CaptionUtterance {
@@ -66,6 +75,46 @@ export interface BuildCaptionOpsInput {
    * time — impossible to service without redoing everything.
    */
   onlyGaps?: boolean;
+  /**
+   * Timeline instants (seconds) the speaker vocally stressed, loudest-first
+   * ties broken by rms — typically `collectCuePoints(...).keywords` filtered
+   * to `stressCutoff`, mapped to `{t, rms}`. When given, each caption chunk
+   * gets at most one word's `emphasis: true` (the one containing, or nearest
+   * within 0.15s to, the loudest stressed instant that falls in it) so the
+   * highlighted word is the one actually hit rather than a text guess;
+   * chunks with no stressed instant get no flags at all, so
+   * `detectCaptionEmphasis` still applies to them via `resolveEmphasis`.
+   */
+  stressed?: StressedCue[];
+}
+
+/** Words within this of a stressed instant still count as containing it. */
+const STRESS_SNAP_SECONDS = 0.15;
+
+/**
+ * Mark at most one word per chunk as vocally stressed. Exported as a pure
+ * unit for testing independent of the transcript/style plumbing above.
+ */
+export function applyStressedEmphasis(
+  chunk: CaptionWord[],
+  stressed: StressedCue[],
+): CaptionWord[] {
+  if (stressed.length === 0) return chunk;
+  let best: { index: number; rms: number } | undefined;
+  for (const cue of stressed) {
+    for (let i = 0; i < chunk.length; i++) {
+      const w = chunk[i]!;
+      const inWord = cue.t >= w.start && cue.t <= w.end;
+      const near =
+        !inWord &&
+        (Math.abs(cue.t - w.start) <= STRESS_SNAP_SECONDS ||
+          Math.abs(cue.t - w.end) <= STRESS_SNAP_SECONDS);
+      if (!inWord && !near) continue;
+      if (!best || cue.rms > best.rms) best = { index: i, rms: cue.rms };
+    }
+  }
+  if (!best) return chunk;
+  return chunk.map((w, i) => ({ ...w, emphasis: i === best!.index }));
 }
 
 export interface CaptionOpsResult {
@@ -90,10 +139,12 @@ export interface CaptionOpsResult {
   /** Words dropped because that stretch already had a caption (`onlyGaps`). */
   skippedAlreadyCaptioned: number;
   /**
-   * Count of words across the produced captions that `detectCaptionEmphasis`
-   * (packages/timeline, pure text-based scoring — no model, no network) marked
-   * as a key phrase/hook. Surfaced so the UI can report "N key moments found"
-   * without the caller re-deriving it from every item's words.
+   * Count of words across the produced captions that will actually render
+   * emphasised: `resolveEmphasis` (packages/timeline) — the engine's own
+   * vocal-stress flags where `stressed` produced any, else
+   * `detectCaptionEmphasis`'s pure text-based scoring. Surfaced so the UI can
+   * report "N key moments found" without the caller re-deriving it from
+   * every item's words.
    */
   emphasisHighlights: number;
 }
@@ -122,6 +173,7 @@ export async function buildCaptionOps(
     trackId,
     transform,
     onlyGaps,
+    stressed,
   } = input;
   const chunkSize = input.maxWordsPerCaption ?? 5;
 
@@ -276,11 +328,15 @@ export async function buildCaptionOps(
     const resolvedStyle = styleForSpeaker(group.speaker);
     if (group.speaker) speakersSeen.add(group.speaker);
     for (let i = 0; i < words.length; i += chunkSize) {
-      const chunk = words.slice(i, i + chunkSize);
+      let chunk = words.slice(i, i + chunkSize);
       if (chunk.length === 0) continue;
       const start = Math.min(...chunk.map((w) => w.start));
       const end = Math.max(...chunk.map((w) => w.end));
       if (!(end > start)) continue; // skip degenerate
+      if (stressed && stressed.length > 0) {
+        const inChunk = stressed.filter((c) => c.t >= start - STRESS_SNAP_SECONDS && c.t <= end + STRESS_SNAP_SECONDS);
+        chunk = applyStressedEmphasis(chunk, inChunk);
+      }
       const item: Record<string, unknown> = {
         type: "caption",
         start,
@@ -292,7 +348,7 @@ export async function buildCaptionOps(
       if (group.speaker) item.speaker = group.speaker;
       ops.push({ op: "addItem", args: { item, trackId } });
       count++;
-      emphasisHighlights += detectCaptionEmphasis(chunk).filter(Boolean).length;
+      emphasisHighlights += resolveEmphasis(chunk).filter(Boolean).length;
     }
   }
   if (ops.length === 0) {

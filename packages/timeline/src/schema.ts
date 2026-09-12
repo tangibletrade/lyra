@@ -351,6 +351,13 @@ export const CaptionWord = z.object({
   text: z.string(),
   start: NonNegativeTime,
   end: NonNegativeTime,
+  /**
+   * Set by the engine from vocal stress (ai/cue-points.ts). When ANY word in
+   * a caption carries the flag the renderer uses the flags verbatim; when
+   * none does it falls back to the text-only detectCaptionEmphasis rule, so
+   * captions built before this field existed render unchanged.
+   */
+  emphasis: z.boolean().optional(),
 });
 export type CaptionWord = z.infer<typeof CaptionWord>;
 

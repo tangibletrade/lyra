@@ -1,0 +1,46 @@
+# This workflow mirrors scripts/verify.mjs --fast minus the web build (too slow for every push)
+# and the isolation test (needs a clean env).
+
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: npm ci
+        run: npm ci
+
+      - name: TypeScript check (timeline)
+        run: npx tsc --noEmit -p packages/timeline
+
+      - name: TypeScript check (engine)
+        run: npx tsc --noEmit -p apps/engine
+
+      - name: TypeScript check (web)
+        run: npx tsc --noEmit -p apps/web
+
+      - name: Test timeline
+        run: npm test -w @lyra/timeline
+
+      - name: Test engine
+        run: npm test -w engine
+        env:
+          LYRA_MODELS_OFFLINE: "1"

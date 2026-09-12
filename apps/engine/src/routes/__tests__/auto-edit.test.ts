@@ -175,7 +175,7 @@ describe("planAutoEdit with no reference video", () => {
 
     // Every stage is accounted for — a silently missing stage is a bug.
     expect([...byStage.keys()].sort()).toEqual(
-      ["analysis", "audio", "captions", "castIntro", "grade", "pacing", "place", "punchIns", "soundDesign"],
+      ["analysis", "audio", "broll", "captions", "castIntro", "check", "framing", "freeze", "grade", "music", "pacing", "place", "punchIns", "soundDesign"],
     );
 
     // No stage may fail to fold. OP_FOLD_FAILED means a planner emitted ops

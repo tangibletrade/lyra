@@ -128,7 +128,7 @@ export async function applyMasterBusInPlace(
  * decode (`-vn`), so it is cheap next to the render. Measurement failure is
  * never fatal — the limiting already happened.
  */
-async function measureLoudness(
+export async function measureLoudness(
   path: string,
 ): Promise<{ truePeakDb?: number; lufs?: number }> {
   try {

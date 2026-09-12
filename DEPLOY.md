@@ -211,6 +211,11 @@ node scripts/cloud-dryrun.mjs          # boots engine+web+proxy on one origin, r
 node scripts/isolation-test.mjs        # the engine-level 31-check isolation suite
 ```
 
+Note: `NEXT_PUBLIC_LYRA_CLOUD` only decides the web app's first paint — on
+load it confirms cloud mode at runtime against the engine's `GET /health`
+(`{ cloud }`), so a mismatched build flag self-corrects instead of silently
+skipping the login gate.
+
 ---
 
 ## 8. How the model cache + data persist

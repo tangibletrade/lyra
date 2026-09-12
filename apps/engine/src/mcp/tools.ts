@@ -2654,7 +2654,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
     "makeVlog",
     {
       description:
-        "Rough footage → a finished 30s or 60s vlog, from an EMPTY timeline, with no reference video. Waits for AI analysis on every uploaded clip to finish (up to 10 min), then cuts the footage into story beats on utterance boundaries (ai/story-draft.ts): a hook opener, body beats laid down in the order they were shot, a complete-sentence payoff to close, silent clips as short b-roll — dead air removed by construction — then runs captions, cast intro, punch-ins, sound design and audio levelling/ducking on top, and finally trims anything past the target so the length is exact. ONE undo step. Rebuilds the timeline by default (replace:true) — a second call is a second cut, not a no-op. READ summary.complete and summary.problems before calling it done: a build can return normally having skipped stages, and summary.problems names the ones that broke (analysis pending/failed, under target, a stage that errored). Use this for 'make me a vlog', 'cut this into 30 seconds', 'turn my clips into a short'; use autoEdit to decorate a timeline someone already assembled.",
+        "Rough footage → a finished 30s or 60s vlog, from an EMPTY timeline, with no reference video. Length, tone and sound level default to the project's persona (platform matching the canvas) when not given. Waits for AI analysis on every uploaded clip to finish (up to 10 min), then cuts the footage into story beats on utterance boundaries (ai/story-draft.ts): a hook opener, body beats laid down in the order they were shot, a complete-sentence payoff to close, silent clips as short b-roll — dead air removed by construction — then runs captions, cast intro, punch-ins, sound design and audio levelling/ducking on top, and finally trims anything past the target so the length is exact. ONE undo step. Rebuilds the timeline by default (replace:true) — a second call is a second cut, not a no-op. READ summary.complete and summary.problems before calling it done: a build can return normally having skipped stages, and summary.problems names the ones that broke (analysis pending/failed, under target, a stage that errored) — summary.warnings separately lists non-blocking issues the final check found (missing footage, a loud mix, a silent cut) that never affect summary.complete. Use this for 'make me a vlog', 'cut this into 30 seconds', 'turn my clips into a short'; use autoEdit to decorate a timeline someone already assembled.",
       inputSchema: {
         ...projectIdParam,
         targetSeconds: z
@@ -2671,21 +2671,43 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
         waitForAnalysis: z
           .boolean()
           .optional()
-          .describe("Block until analysis finishes on every clip before cutting (default true; max 10 min)."),
+          .describe("Block until every clip's transcript has settled before cutting (default true; max 10 min)."),
+        styleNotes: z
+          .string()
+          .optional()
+          .describe("House style / preferences for the story judge, in plain words (e.g. 'open on a question, keep it chronological, end on the sign-off')."),
+        judge: z
+          .boolean()
+          .optional()
+          .describe("Let the configured chat model choose hook, payoff and body order (default true). false = keyword heuristics."),
+        music: z
+          .boolean()
+          .optional()
+          .describe("Suggest a music bed matched to the cut's tempo and mood, laying it when a library track fits (default true)."),
+        framing: z
+          .boolean()
+          .optional()
+          .describe("Subject-aware reframe of clips whose aspect differs from the canvas (default true)."),
       },
     },
-    async ({ projectId, targetSeconds, trackId, replace, waitForAnalysis }) =>
+    async ({ projectId, targetSeconds, trackId, replace, waitForAnalysis, styleNotes, judge, music, framing }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         try {
           const result = await buildReferenceDraft(id, {
             trackId,
             replace: replace ?? true,
-            targetSeconds: targetSeconds ?? 30,
+            targetSeconds,
             waitForAnalysis: waitForAnalysis ?? true,
             castIntro: true,
             punchIns: true,
             soundDesign: true,
+            music: music ?? true,
+            broll: true,
+            framing: framing ?? true,
+            judge,
+            styleNotes,
+            useHouseStyle: true,
             label: "makeVlog",
           });
           return jsonContent(result);

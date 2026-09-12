@@ -37,6 +37,7 @@ import {
 } from "@/state/editor-store";
 import { absoluteUrl } from "@/lib/config";
 import { findAsset } from "@/lib/assets";
+import type { EngineAsset } from "@/lib/engine-client";
 import { useTimelineActions, findItemById } from "./timeline-actions";
 import { filmstripStyle, WaveformCanvas } from "./clip-visuals";
 import { Button } from "@/components/ui/button";
@@ -193,19 +194,30 @@ export function Timeline({ height = 320 }: { height?: number }) {
   // Wave 12B: beat snap targets — timeline-time beats of every placed audio
   // item whose asset carries a `beats` grid. A source beat `b` maps to
   // `b - item.trimStart + item.start`, kept only within the item's span.
+  // Plus, for video items, the SPEECH boundaries — every utterance start and
+  // end in the clip's transcript, mapped to timeline time. A trim that lands
+  // on one keeps the sentence whole; that is what the story planner cuts on,
+  // and what a human wants when tightening a beat by hand.
   const beatTargets = React.useMemo(() => {
     if (!snapToBeats || !project) return [] as number[];
     const out: number[] = [];
     for (const t of project.tracks) {
       for (const i of t.items) {
-        if (i.type !== "audio" || !("assetId" in i)) continue;
+        if (!("assetId" in i)) continue;
         const asset = findAsset(storeAssets, (i as { assetId: string }).assetId);
-        const grid = asset?.beats?.beats;
-        if (!grid || grid.length === 0) continue;
         const trimStart = (i as { trimStart?: number }).trimStart ?? 0;
-        for (const b of grid) {
-          const tl = b - trimStart + i.start;
-          if (tl >= i.start - 1e-6 && tl <= i.end + 1e-6) out.push(tl);
+        if (i.type === "audio") {
+          const grid = asset?.beats?.beats;
+          if (!grid || grid.length === 0) continue;
+          for (const b of grid) {
+            const tl = b - trimStart + i.start;
+            if (tl >= i.start - 1e-6 && tl <= i.end + 1e-6) out.push(tl);
+          }
+        } else if (i.type === "video") {
+          for (const b of speechBoundaries(asset)) {
+            const tl = b - trimStart + i.start;
+            if (tl >= i.start - 1e-6 && tl <= i.end + 1e-6) out.push(tl);
+          }
         }
       }
     }
@@ -224,8 +236,10 @@ export function Timeline({ height = 320 }: { height?: number }) {
           pts.push(i.start, i.end);
         }
       }
-      // Beat grid targets (Wave 12B, only when "Snap to beats" is on).
+      // Beat grid + speech boundaries (only when "Snap to beats" is on).
       for (const b of beatTargets) pts.push(b);
+      // Markers are explicit intent (story beats, notes) — always a target.
+      for (const m of project.markers) pts.push(m.time);
       return pts;
     },
     [project, beatTargets],
@@ -846,7 +860,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
         </Tooltip>
         <div className="ml-auto flex items-center gap-1">
           <Tooltip
-            label={snapToBeats ? "Snap to beats: on" : "Snap to beats: off"}
+            label={snapToBeats ? "Snap to beats & speech: on" : "Snap to beats & speech: off"}
             hint="View"
           >
             <Button
@@ -926,6 +940,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
               fps={project.fps}
               height={RULER_HEIGHT}
               onSeek={seekFromClientX}
+              onSeekTime={(t) => useEditorStore.getState().setPlayhead(t)}
               markers={project.markers}
             />
 
@@ -1226,12 +1241,15 @@ function Ruler({
   height,
   onSeek,
   markers,
+  onSeekTime,
 }: {
   duration: number;
   zoom: number;
   fps: number;
   height: number;
   onSeek: (clientX: number) => void;
+  /** Seek to an exact time — a marker pin click puts the playhead on the beat so S splits there. */
+  onSeekTime?: (t: number) => void;
   markers?: import("@lyra/timeline").Marker[];
 }) {
   // Choose a tick interval (seconds) so ticks are ~80px apart.
@@ -1326,7 +1344,8 @@ function Ruler({
             e.stopPropagation();
             e.preventDefault();
           }}
-          className="absolute top-0 z-20 flex -translate-x-1/2 cursor-default flex-col items-center"
+          onClick={() => onSeekTime?.(m.time)}
+          className="absolute top-0 z-20 flex -translate-x-1/2 cursor-pointer flex-col items-center"
           style={{ left: m.time * zoom }}
         >
           <div
@@ -1706,6 +1725,35 @@ function ClipView({
     return xs;
   }, [item.type, asset?.beats, trimStart, trimEnd, zoom, dispWidth]);
 
+  // Speech boundaries (utterance starts/ends) inside the trimmed window, as
+  // item-local pixels — the points a trim or split should land on.
+  const speechTickXs = React.useMemo(() => {
+    if (item.type !== "video") return [] as number[];
+    const minGapPx = 4;
+    const xs: number[] = [];
+    let lastX = -Infinity;
+    for (const b of speechBoundaries(asset)) {
+      if (b < trimStart - 1e-6 || b > trimEnd + 1e-6) continue;
+      const x = (b - trimStart) * zoom;
+      if (x < 1 || x > dispWidth - 1) continue;
+      if (x - lastX < minGapPx) continue;
+      xs.push(x);
+      lastX = x;
+    }
+    return xs;
+  }, [item.type, asset, trimStart, trimEnd, zoom, dispWidth]);
+
+  // The story beat this clip IS, when a build placed it: the beat marker
+  // sitting at its start. Worn as a badge so the cut reads without the ruler.
+  const beatMarker = useEditorStore((s) =>
+    item.type === "video" || item.type === "image"
+      ? s.project?.markers.find(
+          (m) => m.id.startsWith("beat_") && Math.abs(m.time - item.start) < 0.05,
+        )
+      : undefined,
+  );
+  const beatRole = beatMarker?.label.split(" · ")[0];
+
   // Unique keyframe times (item-local seconds) for the diamond markers.
   const kfTimes = React.useMemo(() => {
     if (item.keyframes.length === 0) return [] as number[];
@@ -1791,6 +1839,19 @@ function ClipView({
         </div>
       )}
 
+      {/* Speech boundary ticks (video): where sentences start and end. */}
+      {speechTickXs.length > 0 && (
+        <div className="pointer-events-none absolute inset-y-0 left-0 right-0">
+          {speechTickXs.map((x, idx) => (
+            <div
+              key={idx}
+              className="absolute bottom-0 top-0 w-px"
+              style={{ left: x, background: "var(--warn)", opacity: 0.45 }}
+            />
+          ))}
+        </div>
+      )}
+
       {/* Trim handles. The visual bar stays thin (w-1.5, desktop-familiar), but
           the actual pointer-hit target is padded out to touch-friendly width
           via the wrapper's `w-6` + centered bar, and touch-action:none stops
@@ -1831,6 +1892,19 @@ function ClipView({
           <Captions className="h-3 w-3 shrink-0" aria-label="Captions" />
         )}
         {locked && <Lock className="h-3 w-3 shrink-0 text-ink-2" aria-label="Locked" />}
+        {beatRole && (
+          <span
+            className="shrink-0 rounded-[4px] px-1 font-mono text-[9px] font-bold uppercase leading-[14px] tracking-wide"
+            style={{
+              background: `${beatMarker?.color ?? "var(--ink-2)"}33`,
+              color: beatMarker?.color ?? "var(--ink-1)",
+              boxShadow: `inset 0 0 0 1px ${beatMarker?.color ?? "var(--ink-2)"}66`,
+            }}
+            title={beatMarker?.label}
+          >
+            {beatRole}
+          </span>
+        )}
         {asset?.generation && (
           <span
             className="shrink-0 text-[11px] leading-none text-white"
@@ -1919,6 +1993,21 @@ function agentCentroid(
     x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
     y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
   };
+}
+
+/**
+ * Utterance starts and ends from an asset's transcript (asset time, sorted,
+ * deduped). Empty when the asset has no transcript yet.
+ */
+function speechBoundaries(asset: EngineAsset | undefined): number[] {
+  const t = asset?.transcript as { utterances?: Array<{ start: number; end: number }> } | undefined;
+  if (!t || !Array.isArray(t.utterances)) return [];
+  const out = new Set<number>();
+  for (const u of t.utterances) {
+    out.add(Math.round(u.start * 1000) / 1000);
+    out.add(Math.round(u.end * 1000) / 1000);
+  }
+  return [...out].sort((a, b) => a - b);
 }
 
 function clipLabel(item: Item): string {

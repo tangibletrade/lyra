@@ -40,6 +40,7 @@ type Mod = {
   initDb: typeof import("../../db/client.js").initDb;
   ensureOwnerColumns: typeof import("../../auth/ownership.js").ensureOwnerColumns;
   ProjectSchema: typeof import("@lyra/timeline").Project;
+  createPersona: typeof import("../../personas/store.js").createPersona;
 };
 let m: Mod;
 let seq = 0;
@@ -79,6 +80,7 @@ beforeAll(async () => {
   const client = await import("../../db/client.js");
   const timeline = await import("@lyra/timeline");
   const ownership = await import("../../auth/ownership.js");
+  const personas = await import("../../personas/store.js");
   m = {
     planAutoEdit: draft.planAutoEdit,
     buildReferenceDraft: draft.buildReferenceDraft,
@@ -89,13 +91,14 @@ beforeAll(async () => {
     initDb: client.initDb,
     ensureOwnerColumns: ownership.ensureOwnerColumns,
     ProjectSchema: timeline.Project,
+    createPersona: personas.createPersona,
   };
   await m.initDb();
   await m.ensureOwnerColumns();
 });
 
 /** Three talking clips and one silent one, empty timeline, analysis done. */
-async function seed() {
+async function seed(opts: { personaId?: string } = {}) {
   const projectId = `proj_vlog${seq++}`;
   const doc = m.ProjectSchema.parse({
     id: projectId,
@@ -105,6 +108,7 @@ async function seed() {
     fps: FPS,
     version: 1,
     tracks: [],
+    personaId: opts.personaId,
   });
   await m.createProject(doc);
 
@@ -221,6 +225,18 @@ describe("30-second vlog from an empty timeline, no reference", () => {
     // Captions land on the placed beats — the transcript is real.
     expect(byStage.get("captions")?.status, byStage.get("captions")?.message).toBe("applied");
 
+    // This fixture's video files don't exist, so cue-point loudness ranking
+    // never decodes audio and every word's rms is 0 — no word counts as
+    // "stressed". Captions must therefore carry no emphasis flags at all
+    // (leaving the text-only detectCaptionEmphasis rule as the fallback)
+    // rather than the punch-in-style "half the words are stressed anyway"
+    // fallback, which would misrepresent silence as vocal stress.
+    const captionWords = doc.tracks
+      .flatMap((t) => t.items)
+      .filter((i) => i.type === "caption")
+      .flatMap((i) => (i as { words: Array<{ emphasis?: boolean }> }).words);
+    expect(captionWords.some((w) => w.emphasis === true)).toBe(false);
+
     if (process.env.LYRA_TEST_VERBOSE) {
       for (const st of plan.stages) {
         console.log(`  ${st.stage.padEnd(12)} ${st.status.padEnd(8)} ${st.code ?? ""} ${st.message}`);
@@ -229,6 +245,17 @@ describe("30-second vlog from an empty timeline, no reference", () => {
         console.log(`  [${b.role.padEnd(6)}] ${b.filename} ${b.trimStart}-${b.trimEnd} (${b.length}s) ${b.text ?? ""}`);
       }
       console.log(`  -> ${end.toFixed(2)}s of 30s, ${plan.ops.length} ops`);
+    }
+
+    // Every beat left a marker at its clip's final start, in role order, so
+    // the timeline (and an agent reading the doc) can see the story.
+    const beatMarkers = doc.markers.filter((m) => m.id.startsWith("beat_"));
+    expect(beatMarkers.length).toBe(plan.beats!.length);
+    expect(beatMarkers[0]!.label).toMatch(/^HOOK · /);
+    expect(beatMarkers[beatMarkers.length - 1]!.label).toMatch(/^PAYOFF · /);
+    const starts = picture.map((i) => i.start).sort((a, b) => a - b);
+    for (const m of beatMarkers) {
+      expect(starts.some((st) => Math.abs(st - m.time) < 0.01), `marker ${m.id} at ${m.time}`).toBe(true);
     }
 
     // The summary says what happened without reading the stage list.
@@ -274,6 +301,9 @@ describe("30-second vlog from an empty timeline, no reference", () => {
     const end = Math.max(...picture.map((i) => i.end));
     expect(end).toBeLessThanOrEqual(60 + 1e-6);
     expect(end).toBeGreaterThan(30);
+    // ...and the first build's beat markers were replaced, not stacked.
+    const beatMarkers = row!.project.markers.filter((m) => m.id.startsWith("beat_"));
+    expect(beatMarkers.length).toBe(picture.length);
   });
 
   it("reports an empty result honestly instead of returning normally", async () => {
@@ -325,5 +355,30 @@ describe("30-second vlog from an empty timeline, no reference", () => {
     expect(analysis?.code).toBe("ANALYSIS_FAILED");
     expect(analysis?.message).toMatch(/raw\.mp4/);
     expect(plan.summary.problems.map((p) => p.code)).toContain("ANALYSIS_FAILED");
+  });
+});
+
+describe("useHouseStyle: persona defaults for length and tone", () => {
+  it("takes target length and style notes from the project's persona when the caller passes neither", async () => {
+    const persona = await m.createPersona({
+      name: "Vlog House Style",
+      tonePrompt: "Fast, punchy, self-deprecating",
+      platforms: [{ platform: "instagram", aspect: "9:16", durationTargetSec: 45 }],
+      memeIntensity: 1,
+    });
+    const projectId = await seed({ personaId: persona.id });
+    const plan = await m.planAutoEdit(projectId, {
+      useHouseStyle: true,
+      castIntro: false,
+      punchIns: true,
+      soundDesign: true,
+    });
+
+    expect(plan.summary.targetSeconds).toBe(45);
+    expect(plan.house?.targetFrom).toBe("persona");
+    expect(plan.house?.styleNotesFrom).toBe("persona");
+
+    const place = plan.stages.find((s) => s.stage === "place");
+    expect(place?.message).toContain("Length from persona");
   });
 });
