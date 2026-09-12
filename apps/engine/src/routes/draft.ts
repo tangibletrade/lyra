@@ -2,6 +2,10 @@ import { Hono } from "hono";
 import type { Project } from "@lyra/timeline";
 import { getProject, listAssets, type AssetMeta } from "../db/repo.js";
 import { planReferenceDraft, ReferenceDraftError } from "../ai/reference-draft.js";
+import { planStoryDraft, StoryDraftError, type StoryBeat } from "../ai/story-draft.js";
+import { castHoldSeconds } from "../ai/cast-intro.js";
+import { asTranscript } from "../ai/reference-draft.js";
+import { analysisReport, waitForAnalysis } from "../ai/analyze.js";
 import { planPacing, PacingError } from "../ai/pacing-ops.js";
 import { buildCaptionOps, CaptionBuildError } from "../ai/caption-ops.js";
 import { planGradeMatch, GradeError } from "../ai/grade-ops.js";
@@ -18,6 +22,7 @@ export const draftRoute = new Hono();
 
 export interface DraftStageReport {
   stage:
+    | "analysis"
     | "place"
     | "pacing"
     | "captions"
@@ -25,10 +30,33 @@ export interface DraftStageReport {
     | "grade"
     | "punchIns"
     | "soundDesign"
-    | "audio";
+    | "audio"
+    | "duration";
   status: "applied" | "skipped";
   message: string;
   code?: string;
+}
+
+/**
+ * One-glance verdict on a build, so a caller never has to parse the stage
+ * list to tell "finished a cut" from "returned normally having done nothing".
+ * Both of those returned the same shape before: an ops array and a list of
+ * stage reports, every one of which might say "skipped".
+ */
+export interface DraftSummary {
+  /** The timeline has picture on it and the build contributed ops. */
+  complete: boolean;
+  /** Length of the video track after the build, in seconds. */
+  durationSeconds: number;
+  /** Requested length, when the caller asked for one. */
+  targetSeconds?: number;
+  applied: DraftStageReport["stage"][];
+  skipped: DraftStageReport["stage"][];
+  /** Stages that skipped because something BROKE (fold failures, thrown
+   *  errors, analysis that never finished) — as opposed to stages that
+   *  correctly had nothing to do. Non-empty means the cut is missing
+   *  something the user asked for. */
+  problems: Array<{ stage: DraftStageReport["stage"]; code: string; message: string }>;
 }
 
 export interface DraftBuildResult {
@@ -37,6 +65,9 @@ export interface DraftBuildResult {
   /** Absent on a no-reference auto-edit. */
   referenceFilename?: string;
   stages: DraftStageReport[];
+  summary: DraftSummary;
+  /** The story beats laid down by a target-duration build, in timeline order. */
+  beats?: StoryBeat[];
 }
 
 /** What `planAutoEdit` returns: the batch, unapplied. */
@@ -44,6 +75,8 @@ export interface AutoEditPlan {
   ops: OpSpec[];
   stages: DraftStageReport[];
   referenceFilename?: string;
+  summary: DraftSummary;
+  beats?: StoryBeat[];
 }
 
 export interface DraftBuildOptions {
@@ -65,6 +98,71 @@ export interface DraftBuildOptions {
   castIntro?: boolean;
   punchIns?: boolean;
   soundDesign?: boolean;
+  /**
+   * Length of the finished piece in seconds. With no reference this is what
+   * turns the build from "decorate whatever is on the timeline" into "cut the
+   * uploaded footage into a 30s/60s story" (ai/story-draft.ts): the place
+   * stage assembles beats to this budget and the final duration stage trims
+   * anything that crept past it. With a reference it only enforces the
+   * ceiling. Absent = no duration contract, exactly as before.
+   */
+  targetSeconds?: number;
+  /**
+   * Block until every asset on the project has finished AI analysis before
+   * planning, up to this many milliseconds (true = 10 minutes). A cut planned
+   * while transcription is still running silently treats un-transcribed
+   * clips as silent b-roll — the single most common way a build "ignored my
+   * footage". Default off for /draft/build and /draft/auto (they are
+   * interactive and the editor shows analysis state); on for /draft/vlog.
+   */
+  waitForAnalysis?: boolean | number;
+}
+
+const DEFAULT_ANALYSIS_WAIT_MS = 10 * 60 * 1000;
+/** Over-length tolerance before the duration stage trims (seconds). */
+const DURATION_SLACK = 0.5;
+
+/** Codes that mean "something broke", not "nothing to do". */
+const PROBLEM_CODES = new Set([
+  "OP_FOLD_FAILED",
+  "CAST_INTRO_ERROR",
+  "PUNCH_IN_ERROR",
+  "SOUND_DESIGN_ERROR",
+  "AUDIO_STAGE_ERROR",
+  "ANALYSIS_PENDING",
+  "ANALYSIS_FAILED",
+  "UNDER_TARGET",
+  "OVER_TARGET",
+  "NO_FOOTAGE",
+  "NOTHING_TO_PLACE",
+]);
+
+function videoEnd(doc: Project): number {
+  return Math.max(
+    0,
+    ...doc.tracks.flatMap((t) =>
+      t.items.filter((i) => i.type === "video" || i.type === "image").map((i) => i.end),
+    ),
+  );
+}
+
+function summarize(
+  doc: Project,
+  ops: OpSpec[],
+  stages: DraftStageReport[],
+  targetSeconds?: number,
+): DraftSummary {
+  const durationSeconds = Math.round(videoEnd(doc) * 100) / 100;
+  return {
+    complete: ops.length > 0 && durationSeconds > 0,
+    durationSeconds,
+    targetSeconds,
+    applied: stages.filter((s) => s.status === "applied").map((s) => s.stage),
+    skipped: stages.filter((s) => s.status === "skipped").map((s) => s.stage),
+    problems: stages
+      .filter((s) => s.status === "skipped" && s.code && PROBLEM_CODES.has(s.code))
+      .map((s) => ({ stage: s.stage, code: s.code!, message: s.message })),
+  };
 }
 
 /** Thrown with a stable HTTP-shaped code so both REST and MCP can map it. */
@@ -118,13 +216,60 @@ export async function planAutoEdit(
 ): Promise<AutoEditPlan> {
   const row = await getProject(projectId);
   if (!row) throw new DraftBuildRequestError("NOT_FOUND", "Project not found", 404);
+
+  const stages: DraftStageReport[] = [];
+
+  /* -------------------------------------------------------------------- */
+  /* Stage 0: analysis — the footage has to be READ before it can be cut.  */
+  /*                                                                       */
+  /* "ready" only means the proxy exists; transcription and vision run     */
+  /* afterwards on a concurrency-1 queue and can fail while the asset      */
+  /* stays ready. Every planner below degrades silently when they have:    */
+  /* an un-transcribed clip is b-roll to the story planner and nothing to  */
+  /* the caption planner. So: optionally wait, and ALWAYS report — a build */
+  /* that ran on half-analysed footage says so instead of looking done.    */
+  /* -------------------------------------------------------------------- */
+  if (opts.waitForAnalysis) {
+    const timeoutMs =
+      typeof opts.waitForAnalysis === "number" ? opts.waitForAnalysis : DEFAULT_ANALYSIS_WAIT_MS;
+    await waitForAnalysis(projectId, timeoutMs);
+  }
   const assets = await listAssets(projectId);
+  {
+    const report = analysisReport(assets);
+    if (report.pending.length > 0) {
+      stages.push({
+        stage: "analysis",
+        status: "skipped",
+        message:
+          `${report.pending.length} clip(s) still being analysed (${report.pending.slice(0, 4).join(", ")}` +
+          `${report.pending.length > 4 ? ", …" : ""}) — they are cut as silent b-roll and get no captions.`,
+        code: "ANALYSIS_PENDING",
+      });
+    } else if (report.failed.length > 0) {
+      stages.push({
+        stage: "analysis",
+        status: "skipped",
+        message:
+          `Analysis failed on ${report.failed.length} clip(s): ` +
+          report.failed.map((f) => `${f.filename} (${f.stages.join(", ")})`).join("; ") +
+          ". Re-run analysis on them to bring their speech into the cut.",
+        code: "ANALYSIS_FAILED",
+      });
+    } else {
+      stages.push({
+        stage: "analysis",
+        status: "applied",
+        message: `${report.analysed} clip(s) analysed — ${report.transcribed} with speech.`,
+      });
+    }
+  }
 
   const reference = pickReference(assets, opts.assetId);
 
-  const stages: DraftStageReport[] = [];
   let doc: Project = row.project;
   const pending: OpSpec[] = [];
+  let beats: StoryBeat[] | undefined;
 
   /**
    * Fold one stage's ops into the in-memory doc and queue them for the batch.
@@ -161,13 +306,88 @@ export async function planAutoEdit(
   // Did THIS call actually (re)place clips against the reference's own
   // per-shot lengths? If so, pacing must not run afterwards — see stage 2.
   let didPlace = false;
-  if (!reference) {
+  if (!reference && opts.targetSeconds == null) {
     stages.push({
       stage: "place",
       status: "skipped",
-      message: "No reference video on this project — placing footage against one needs it.",
+      message:
+        "No reference video on this project and no targetSeconds — pass targetSeconds (30/60) to cut the footage into a story, or add a reference to shot-match.",
       code: "NO_REFERENCE",
     });
+  } else if (!reference && alreadyPlaced && !opts.replace) {
+    stages.push({
+      stage: "place",
+      status: "skipped",
+      message: "Timeline already has placed clips — pass replace:true to rebuild the cut from the footage.",
+    });
+  } else if (!reference) {
+    /*
+     * Story assembly (ai/story-draft.ts): no reference, a target length. Clear
+     * any prior draft first for the same reason the reference path does —
+     * captions timed against clips that are about to vanish would orphan.
+     */
+    let cleared = true;
+    if (alreadyPlaced) {
+      const priorIds = doc.tracks.flatMap((t) =>
+        t.items
+          .filter((i) => i.type === "video" || i.type === "image" || i.type === "caption" || i.type === "text")
+          .map((i) => i.id),
+      );
+      if (priorIds.length > 0) {
+        cleared = fold([{ op: "deleteItems", args: { itemIds: priorIds } }], "place");
+      }
+    }
+    if (cleared) {
+      // The cast intro freezes the picture for castHoldSeconds(n) and ripples
+      // everything later — real time the viewer sits through. Budget for it
+      // up front so a 30s ask does not come back as 33s, but only when the
+      // intro can actually run (it needs diarized speakers to name).
+      const speakers = new Set<string>();
+      for (const a of assets) {
+        const t = asTranscript(a.transcript);
+        for (const w of t?.words ?? []) if (w.speaker) speakers.add(w.speaker);
+      }
+      const reserve = opts.castIntro && speakers.size > 0 ? castHoldSeconds(speakers.size) : 0;
+      const budget = Math.max(5, opts.targetSeconds! - reserve);
+      try {
+        const plan = planStoryDraft({
+          project: doc,
+          assets,
+          targetSeconds: budget,
+          trackId: opts.trackId,
+        });
+        if (fold(plan.ops, "place")) {
+          didPlace = true;
+          beats = plan.beats;
+          const roles = plan.beats.reduce<Record<string, number>>((m, b) => {
+            m[b.role] = (m[b.role] ?? 0) + 1;
+            return m;
+          }, {});
+          const breakdown = Object.entries(roles).map(([r, n]) => `${n} ${r}`).join(", ");
+          stages.push({
+            stage: "place",
+            status: plan.shortfall > 0 ? "skipped" : "applied",
+            message:
+              `Cut ${plan.beats.length} beat(s) (${breakdown}) from ${plan.assetsUsed.length} clip(s) — ` +
+              `${plan.totalSeconds}s of a ${budget}s budget` +
+              (reserve > 0 ? ` (${reserve.toFixed(1)}s reserved for the cast intro)` : "") +
+              (plan.shortfall > 0
+                ? `. ${plan.shortfall}s short: the footage does not have enough usable speech.`
+                : ".") +
+              (plan.assetsSkipped.length > 0
+                ? ` Unused: ${plan.assetsSkipped.map((s) => `${s.filename} — ${s.reason}`).join("; ")}.`
+                : ""),
+            code: plan.shortfall > 0 ? "UNDER_TARGET" : undefined,
+          });
+        }
+      } catch (err) {
+        if (err instanceof StoryDraftError) {
+          stages.push({ stage: "place", status: "skipped", message: err.message, code: err.code });
+        } else {
+          throw err;
+        }
+      }
+    }
   } else if (alreadyPlaced && !opts.replace) {
     stages.push({
       stage: "place",
@@ -234,8 +454,10 @@ export async function planAutoEdit(
     stages.push({
       stage: "pacing",
       status: "skipped",
-      message: "Retiming toward a reference's shot rhythm needs a reference.",
-      code: "NO_REFERENCE",
+      message: didPlace
+        ? "beats were cut on utterance boundaries to the target length — nothing to retime"
+        : "Retiming toward a reference's shot rhythm needs a reference.",
+      code: didPlace ? undefined : "NO_REFERENCE",
     });
   } else if (didPlace) {
     stages.push({
@@ -528,7 +750,60 @@ export async function planAutoEdit(
     });
   }
 
-  return { ops: pending, stages, referenceFilename: reference?.filename };
+  /* -------------------------------------------------------------------- */
+  /* Stage 6: duration — the deliverable is N seconds, not "about N".      */
+  /*                                                                       */
+  /* Last, because the cast intro grows the piece and captions/SFX can     */
+  /* hang past the last picture. Anything beyond the target (plus a hair   */
+  /* of slack) is trimmed back or, if it starts past the target, dropped.  */
+  /* trimItem keeps a video's trimEnd in step with its end, so the cut     */
+  /* stays honest to the source. Under-length is reported, never padded.   */
+  /* -------------------------------------------------------------------- */
+  if (opts.targetSeconds != null) {
+    const target = opts.targetSeconds;
+    const before = videoEnd(doc);
+    if (before > target + DURATION_SLACK) {
+      const deleteIds: string[] = [];
+      const trimOps: OpSpec[] = [];
+      for (const t of doc.tracks) {
+        for (const i of t.items) {
+          if (i.start >= target - 0.04) deleteIds.push(i.id);
+          else if (i.end > target) trimOps.push({ op: "trimItem", args: { itemId: i.id, end: target } });
+        }
+      }
+      const ops: OpSpec[] = [];
+      if (deleteIds.length > 0) ops.push({ op: "deleteItems", args: { itemIds: deleteIds } });
+      ops.push(...trimOps);
+      if (fold(ops, "duration")) {
+        stages.push({
+          stage: "duration",
+          status: "applied",
+          message: `Trimmed ${before.toFixed(1)}s back to the ${target}s target (${trimOps.length} item(s) shortened, ${deleteIds.length} dropped).`,
+        });
+      }
+    } else if (before < target * 0.85) {
+      stages.push({
+        stage: "duration",
+        status: "skipped",
+        message: `${before.toFixed(1)}s of a ${target}s target — not enough usable footage to fill it.`,
+        code: "UNDER_TARGET",
+      });
+    } else {
+      stages.push({
+        stage: "duration",
+        status: "applied",
+        message: `${before.toFixed(1)}s, within the ${target}s target.`,
+      });
+    }
+  }
+
+  return {
+    ops: pending,
+    stages,
+    referenceFilename: reference?.filename,
+    summary: summarize(doc, pending, stages, opts.targetSeconds),
+    beats,
+  };
 }
 
 /**
@@ -555,6 +830,8 @@ export async function buildReferenceDraft(
       version: row?.version ?? 0,
       referenceFilename: plan.referenceFilename,
       stages: plan.stages,
+      summary: plan.summary,
+      beats: plan.beats,
     };
   }
 
@@ -567,7 +844,33 @@ export async function buildReferenceDraft(
     version,
     referenceFilename: plan.referenceFilename,
     stages: plan.stages,
+    summary: plan.summary,
+    beats: plan.beats,
   };
+}
+
+/** Body shape shared by every build/plan route below. */
+interface DraftBody {
+  assetId?: string;
+  trackId?: string;
+  replace?: boolean;
+  masterLoudness?: boolean;
+  targetSeconds?: number;
+  waitForAnalysis?: boolean | number;
+}
+
+/** Reject a nonsense target before any stage runs. */
+function validTarget(v: unknown): number | undefined {
+  if (v == null) return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 5 || n > 600) {
+    throw new DraftBuildRequestError(
+      "BAD_TARGET",
+      "targetSeconds must be a number between 5 and 600.",
+      422,
+    );
+  }
+  return n;
 }
 
 /**
@@ -622,12 +925,13 @@ draftRoute.post("/:id/draft/plan", async (c) => {
  */
 draftRoute.post("/:id/draft/build", async (c) => {
   const projectId = c.req.param("id");
-  const body = await c.req
-    .json<{ assetId?: string; trackId?: string; replace?: boolean; masterLoudness?: boolean }>()
-    .catch(() => ({}) as Record<string, never>);
+  const body = await c.req.json<DraftBody>().catch(() => ({}) as DraftBody);
 
   try {
-    const result = await buildReferenceDraft(projectId, body);
+    const result = await buildReferenceDraft(projectId, {
+      ...body,
+      targetSeconds: validTarget(body.targetSeconds),
+    });
     return c.json(result);
   } catch (err) {
     if (err instanceof DraftBuildRequestError) {
@@ -664,12 +968,13 @@ function withAutoDefaults(body: DraftBuildOptions): DraftBuildOptions {
  */
 draftRoute.post("/:id/draft/auto/plan", async (c) => {
   const projectId = c.req.param("id");
-  const body = await c.req
-    .json<{ assetId?: string; trackId?: string; replace?: boolean; masterLoudness?: boolean }>()
-    .catch(() => ({}) as Record<string, never>);
+  const body = await c.req.json<DraftBody>().catch(() => ({}) as DraftBody);
 
   try {
-    const plan = await planAutoEdit(projectId, withAutoDefaults(body));
+    const plan = await planAutoEdit(
+      projectId,
+      withAutoDefaults({ ...body, targetSeconds: validTarget(body.targetSeconds) }),
+    );
     return c.json(plan);
   } catch (err) {
     if (err instanceof DraftBuildRequestError) {
@@ -685,14 +990,46 @@ draftRoute.post("/:id/draft/auto/plan", async (c) => {
  */
 draftRoute.post("/:id/draft/auto", async (c) => {
   const projectId = c.req.param("id");
-  const body = await c.req
-    .json<{ assetId?: string; trackId?: string; replace?: boolean; masterLoudness?: boolean }>()
-    .catch(() => ({}) as Record<string, never>);
+  const body = await c.req.json<DraftBody>().catch(() => ({}) as DraftBody);
+
+  try {
+    const result = await buildReferenceDraft(projectId, {
+      ...withAutoDefaults({ ...body, targetSeconds: validTarget(body.targetSeconds) }),
+      label: "draft/auto",
+    });
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof DraftBuildRequestError) {
+      return c.json({ error: { code: err.code, message: err.message } }, err.httpStatus);
+    }
+    throw err;
+  }
+});
+
+/**
+ * The one-button product: "make me a 30s / 60s vlog from what I uploaded".
+ *
+ * Differs from /draft/auto in its DEFAULTS, not its machinery: it waits for
+ * analysis to finish (a cut planned mid-transcription treats clips as silent),
+ * it always has a target length (30s unless told otherwise), and it rebuilds
+ * the timeline rather than declining because clips are already on it — a
+ * second press should give a second cut, not a no-op. Every creative stage is
+ * on. Nothing here needs a reference video.
+ *
+ * Returns the same DraftBuildResult, whose `summary.complete` and
+ * `summary.problems` are the fields to read before calling it a vlog.
+ */
+draftRoute.post("/:id/draft/vlog", async (c) => {
+  const projectId = c.req.param("id");
+  const body = await c.req.json<DraftBody>().catch(() => ({}) as DraftBody);
 
   try {
     const result = await buildReferenceDraft(projectId, {
       ...withAutoDefaults(body),
-      label: "draft/auto",
+      targetSeconds: validTarget(body.targetSeconds) ?? 30,
+      waitForAnalysis: body.waitForAnalysis ?? true,
+      replace: body.replace ?? true,
+      label: "draft/vlog",
     });
     return c.json(result);
   } catch (err) {

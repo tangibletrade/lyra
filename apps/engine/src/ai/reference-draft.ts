@@ -304,7 +304,7 @@ const MIN_LENGTH_RATIO = 0.6;
  * from) or it already fills the frame, so the caller can leave transform off
  * entirely rather than writing a redundant scale of 1.
  */
-function coverScale(
+export function coverScale(
   asset: AssetMeta | undefined,
   canvasW: number,
   canvasH: number,
@@ -802,7 +802,7 @@ const HOOK_KEYWORDS = [
 ];
 const HOOK_BOUNDARY_WINDOW = 0.75;
 
-function hookScore(transcript: unknown, start: number, end: number): number {
+export function hookScore(transcript: unknown, start: number, end: number): number {
   const t = asTranscript(transcript);
   if (!t || end - start <= 0) return 0;
 
@@ -834,7 +834,7 @@ function hookScore(transcript: unknown, start: number, end: number): number {
  * span or an asset with no transcript yet — absence reads as "no evidence of
  * speech", not as a gate, so it never disqualifies a candidate outright.
  */
-function speechDensity(transcript: unknown, start: number, end: number): number {
+export function speechDensity(transcript: unknown, start: number, end: number): number {
   const t = asTranscript(transcript);
   const len = end - start;
   if (!t || len <= 0) return 0;
@@ -850,14 +850,14 @@ function speechDensity(transcript: unknown, start: number, end: number): number 
  * duplicated rather than imported, since that module works in TIMELINE
  * placement (trimStart/trimEnd/speed) and this one works in raw asset-time
  * spans before any item exists. */
-function asTranscript(v: unknown): Transcript | undefined {
+export function asTranscript(v: unknown): Transcript | undefined {
   const t = v as Transcript | undefined;
   return t && Array.isArray(t.words) && Array.isArray(t.utterances) ? t : undefined;
 }
 
 /** Nearest utterance start/end boundary to `t` in `transcript`, or null when
  * the asset has no transcript or no utterances at all. */
-function nearestUtteranceBoundary(transcript: unknown, t: number): number | null {
+export function nearestUtteranceBoundary(transcript: unknown, t: number): number | null {
   const tr = asTranscript(transcript);
   if (!tr || tr.utterances.length === 0) return null;
   let best: number | null = null;

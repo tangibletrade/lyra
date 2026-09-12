@@ -38,6 +38,7 @@ import { registerLibraryTools } from "./mcp/tools-library.js";
 import { scheduleTrendScout } from "./trends/schedule.js";
 import { scanSfx } from "./meme/sfx.js";
 import { resumeAnalysisJobs } from "./ai/analyze.js";
+import { resumeProcessingJobs } from "./media/process.js";
 import {
   reapInterruptedExports,
   sweepStaleRenderCaches,
@@ -252,6 +253,10 @@ async function main(): Promise<void> {
   // silently drops the backlog and assets are left un-analyzed with no error.
   // Best-effort and non-blocking: boot must not depend on it.
   resumeAnalysisJobs().catch(() => {});
+
+  // Same for uploads: the media queue had no restart cover at all, so a clip
+  // caught mid-proxy stayed "processing" forever with nothing behind it.
+  resumeProcessingJobs().catch(() => {});
 
   // Exports get the opposite treatment: fail them rather than resume them. A
   // render is expensive and the user may no longer want it, so a row left

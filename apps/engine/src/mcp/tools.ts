@@ -2619,19 +2619,74 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
           .boolean()
           .optional()
           .describe("Rebuild the placed clips even if the timeline already has some (default false = no-op)."),
+        targetSeconds: z
+          .number()
+          .min(5)
+          .max(600)
+          .optional()
+          .describe("Cut the footage to this length (story assembly, no reference needed) and enforce it as a ceiling. Omit to leave existing clips as they are."),
       },
     },
-    async ({ projectId, trackId, replace }) =>
+    async ({ projectId, trackId, replace, targetSeconds }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         try {
           const result = await buildReferenceDraft(id, {
             trackId,
             replace,
+            targetSeconds,
             castIntro: true,
             punchIns: true,
             soundDesign: true,
             label: "autoEdit",
+          });
+          return jsonContent(result);
+        } catch (err) {
+          if (err instanceof DraftBuildRequestError) {
+            throw new Error(`${err.code}: ${err.message}`);
+          }
+          throw err;
+        }
+      }),
+  );
+
+  server.registerTool(
+    "makeVlog",
+    {
+      description:
+        "Rough footage → a finished 30s or 60s vlog, from an EMPTY timeline, with no reference video. Waits for AI analysis on every uploaded clip to finish (up to 10 min), then cuts the footage into story beats on utterance boundaries (ai/story-draft.ts): a hook opener, body beats laid down in the order they were shot, a complete-sentence payoff to close, silent clips as short b-roll — dead air removed by construction — then runs captions, cast intro, punch-ins, sound design and audio levelling/ducking on top, and finally trims anything past the target so the length is exact. ONE undo step. Rebuilds the timeline by default (replace:true) — a second call is a second cut, not a no-op. READ summary.complete and summary.problems before calling it done: a build can return normally having skipped stages, and summary.problems names the ones that broke (analysis pending/failed, under target, a stage that errored). Use this for 'make me a vlog', 'cut this into 30 seconds', 'turn my clips into a short'; use autoEdit to decorate a timeline someone already assembled.",
+      inputSchema: {
+        ...projectIdParam,
+        targetSeconds: z
+          .number()
+          .min(5)
+          .max(600)
+          .optional()
+          .describe("Length of the finished piece in seconds. Default 30. Use 60 for the longer format."),
+        trackId: z.string().optional().describe("Target track for the placed clips."),
+        replace: z
+          .boolean()
+          .optional()
+          .describe("Clear any clips already on the timeline and rebuild (default true)."),
+        waitForAnalysis: z
+          .boolean()
+          .optional()
+          .describe("Block until analysis finishes on every clip before cutting (default true; max 10 min)."),
+      },
+    },
+    async ({ projectId, targetSeconds, trackId, replace, waitForAnalysis }) =>
+      guard(async () => {
+        const id = await resolveProjectId(projectId);
+        try {
+          const result = await buildReferenceDraft(id, {
+            trackId,
+            replace: replace ?? true,
+            targetSeconds: targetSeconds ?? 30,
+            waitForAnalysis: waitForAnalysis ?? true,
+            castIntro: true,
+            punchIns: true,
+            soundDesign: true,
+            label: "makeVlog",
           });
           return jsonContent(result);
         } catch (err) {
