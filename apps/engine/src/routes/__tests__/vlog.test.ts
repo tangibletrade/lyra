@@ -40,6 +40,7 @@ type Mod = {
   initDb: typeof import("../../db/client.js").initDb;
   ensureOwnerColumns: typeof import("../../auth/ownership.js").ensureOwnerColumns;
   ProjectSchema: typeof import("@lyra/timeline").Project;
+  createPersona: typeof import("../../personas/store.js").createPersona;
 };
 let m: Mod;
 let seq = 0;
@@ -79,6 +80,7 @@ beforeAll(async () => {
   const client = await import("../../db/client.js");
   const timeline = await import("@lyra/timeline");
   const ownership = await import("../../auth/ownership.js");
+  const personas = await import("../../personas/store.js");
   m = {
     planAutoEdit: draft.planAutoEdit,
     buildReferenceDraft: draft.buildReferenceDraft,
@@ -89,13 +91,14 @@ beforeAll(async () => {
     initDb: client.initDb,
     ensureOwnerColumns: ownership.ensureOwnerColumns,
     ProjectSchema: timeline.Project,
+    createPersona: personas.createPersona,
   };
   await m.initDb();
   await m.ensureOwnerColumns();
 });
 
 /** Three talking clips and one silent one, empty timeline, analysis done. */
-async function seed() {
+async function seed(opts: { personaId?: string } = {}) {
   const projectId = `proj_vlog${seq++}`;
   const doc = m.ProjectSchema.parse({
     id: projectId,
@@ -105,6 +108,7 @@ async function seed() {
     fps: FPS,
     version: 1,
     tracks: [],
+    personaId: opts.personaId,
   });
   await m.createProject(doc);
 
@@ -339,5 +343,30 @@ describe("30-second vlog from an empty timeline, no reference", () => {
     expect(analysis?.code).toBe("ANALYSIS_FAILED");
     expect(analysis?.message).toMatch(/raw\.mp4/);
     expect(plan.summary.problems.map((p) => p.code)).toContain("ANALYSIS_FAILED");
+  });
+});
+
+describe("useHouseStyle: persona defaults for length and tone", () => {
+  it("takes target length and style notes from the project's persona when the caller passes neither", async () => {
+    const persona = await m.createPersona({
+      name: "Vlog House Style",
+      tonePrompt: "Fast, punchy, self-deprecating",
+      platforms: [{ platform: "instagram", aspect: "9:16", durationTargetSec: 45 }],
+      memeIntensity: 1,
+    });
+    const projectId = await seed({ personaId: persona.id });
+    const plan = await m.planAutoEdit(projectId, {
+      useHouseStyle: true,
+      castIntro: false,
+      punchIns: true,
+      soundDesign: true,
+    });
+
+    expect(plan.summary.targetSeconds).toBe(45);
+    expect(plan.house?.targetFrom).toBe("persona");
+    expect(plan.house?.styleNotesFrom).toBe("persona");
+
+    const place = plan.stages.find((s) => s.stage === "place");
+    expect(place?.message).toContain("Length from persona");
   });
 });

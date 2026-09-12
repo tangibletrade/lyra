@@ -17,6 +17,7 @@ import { planCastIntro, CastIntroError } from "../ai/cast-intro.js";
 import { planRetentionPunchIns, PunchInError, type PunchInSnap } from "../meme/punch-ins.js";
 import { planSoundDesign, SoundDesignError } from "../ai/sound-design.js";
 import { collectCuePoints, type CuePoints } from "../ai/cue-points.js";
+import { resolveHouseStyle } from "../ai/house-style.js";
 import { applyOps, type OpSpec } from "../services/apply-ops.js";
 import { applyOp } from "../ops-registry.js";
 
@@ -75,6 +76,8 @@ export interface DraftBuildResult {
   story?: { by: string; notes: string };
   /** The music brief, and the pick or stock suggestions that came of it. */
   music?: MusicSuggestion;
+  /** How the project's persona (if any) shaped this build's defaults. */
+  house?: HouseStyleReport;
 }
 
 /** What `planAutoEdit` returns: the batch, unapplied. */
@@ -86,6 +89,19 @@ export interface AutoEditPlan {
   beats?: StoryBeat[];
   story?: { by: string; notes: string };
   music?: MusicSuggestion;
+  /** How the project's persona (if any) shaped this build's defaults. */
+  house?: HouseStyleReport;
+}
+
+/**
+ * Where each house-style default actually came from, so a caller (and the
+ * "Length from persona" note in the place stage) can tell a persona's length
+ * from a caller-supplied one without re-deriving it.
+ */
+export interface HouseStyleReport {
+  personaName?: string;
+  targetFrom: "request" | "persona" | "default";
+  styleNotesFrom: "request" | "persona" | "none";
 }
 
 export interface DraftBuildOptions {
@@ -145,6 +161,16 @@ export interface DraftBuildOptions {
    * cut's tempo and mood (ai/music.ts). Default true for a targetSeconds build.
    */
   music?: boolean;
+  /**
+   * Read the project's persona (ai/house-style.ts) for defaults the caller
+   * did not supply: target length from the platform whose aspect matches the
+   * canvas, style notes for the story judge from the persona's tone, and a
+   * sound-design level from its meme intensity. The vlog route and makeVlog
+   * set this; /draft/build and /draft/auto do not, so a project with no
+   * persona (or a caller who passed explicit values) behaves exactly as
+   * before.
+   */
+  useHouseStyle?: boolean;
 }
 
 const DEFAULT_ANALYSIS_WAIT_MS = 10 * 60 * 1000;
@@ -311,6 +337,31 @@ export async function planAutoEdit(
   const stages: DraftStageReport[] = [];
 
   /* -------------------------------------------------------------------- */
+  /* House style — the project's persona (if any) fills in defaults the    */
+  /* caller left unset. Computed once, up front, into local `const`s so    */
+  /* every stage below reads the SAME effective values rather than opts    */
+  /* directly; opts itself is never mutated.                               */
+  /* -------------------------------------------------------------------- */
+  const house = opts.useHouseStyle ? await resolveHouseStyle(row.project) : {};
+  // Only the house-style-aware callers (the vlog route, makeVlog) get a
+  // persona/30s default when they left targetSeconds/styleNotes unset — every
+  // other caller (/draft/build, /draft/auto, autoEdit) must see the exact
+  // same undefined it always has, so their "no target requested" branches
+  // (NO_REFERENCE, NOT_REQUESTED music) keep behaving exactly as before.
+  const targetSeconds = opts.useHouseStyle
+    ? (opts.targetSeconds ?? house.targetSeconds ?? 30)
+    : opts.targetSeconds;
+  const styleNotes = opts.useHouseStyle ? (opts.styleNotes ?? house.styleNotes) : opts.styleNotes;
+  const soundLevel = house.soundLevel;
+  const houseReport: HouseStyleReport | undefined = opts.useHouseStyle
+    ? {
+        personaName: house.personaName,
+        targetFrom: opts.targetSeconds != null ? "request" : house.targetSeconds != null ? "persona" : "default",
+        styleNotesFrom: opts.styleNotes != null ? "request" : house.styleNotes != null ? "persona" : "none",
+      }
+    : undefined;
+
+  /* -------------------------------------------------------------------- */
   /* Stage 0: analysis — the footage has to be READ before it can be cut.  */
   /*                                                                       */
   /* "ready" only means the proxy exists; transcription and vision run     */
@@ -410,7 +461,7 @@ export async function planAutoEdit(
   // Did THIS call actually (re)place clips against the reference's own
   // per-shot lengths? If so, pacing must not run afterwards — see stage 2.
   let didPlace = false;
-  if (!reference && opts.targetSeconds == null) {
+  if (!reference && targetSeconds == null) {
     stages.push({
       stage: "place",
       status: "skipped",
@@ -454,7 +505,7 @@ export async function planAutoEdit(
         for (const w of t?.words ?? []) if (w.speaker) speakers.add(w.speaker);
       }
       const reserve = opts.castIntro && speakers.size > 0 ? castHoldSeconds(speakers.size) : 0;
-      const budget = Math.max(5, opts.targetSeconds! - reserve);
+      const budget = Math.max(5, targetSeconds! - reserve);
       try {
         // The judge sees the talking beats as text and returns ids; the
         // planner still owns every number. No model → null → heuristics.
@@ -466,7 +517,7 @@ export async function planAutoEdit(
             { project: doc, assets, targetSeconds: budget },
             speakerNames,
           );
-          verdict = await judgeStory(candidates, { targetSeconds: budget, styleNotes: opts.styleNotes });
+          verdict = await judgeStory(candidates, { targetSeconds: budget, styleNotes });
         }
         const plan = planStoryDraft({
           project: doc,
@@ -522,7 +573,8 @@ export async function planAutoEdit(
                 : ".") +
               (plan.assetsSkipped.length > 0
                 ? ` Unused: ${plan.assetsSkipped.map((s) => `${s.filename} — ${s.reason}`).join("; ")}.`
-                : ""),
+                : "") +
+              (houseReport?.targetFrom === "persona" ? ` Length from persona "${houseReport.personaName}".` : ""),
             code: plan.shortfall > 0 ? "UNDER_TARGET" : undefined,
           });
         }
@@ -813,6 +865,7 @@ export async function planAutoEdit(
         snaps,
         dingCues,
         cuePoints: cues,
+        level: soundLevel,
       });
       if (fold(plan.ops, "soundDesign")) {
         sfxAssetIds = plan.sfxAssetIds;
@@ -850,7 +903,7 @@ export async function planAutoEdit(
   /* other bed. A library track that fits is laid; otherwise the brief and  */
   /* any stock suggestions ride the result for the UI to offer.             */
   /* -------------------------------------------------------------------- */
-  if (opts.music && opts.targetSeconds != null) {
+  if (opts.music && targetSeconds != null) {
     try {
       music = await suggestMusic(doc, assets, beats);
       if (music.pick) {
@@ -948,8 +1001,8 @@ export async function planAutoEdit(
   /* trimItem keeps a video's trimEnd in step with its end, so the cut     */
   /* stays honest to the source. Under-length is reported, never padded.   */
   /* -------------------------------------------------------------------- */
-  if (opts.targetSeconds != null) {
-    const target = opts.targetSeconds;
+  if (targetSeconds != null) {
+    const target = targetSeconds;
     const before = videoEnd(doc);
     if (before > target + DURATION_SLACK) {
       const deleteIds: string[] = [];
@@ -999,10 +1052,11 @@ export async function planAutoEdit(
     ops: pending,
     stages,
     referenceFilename: reference?.filename,
-    summary: summarize(doc, pending, stages, opts.targetSeconds),
+    summary: summarize(doc, pending, stages, targetSeconds),
     beats,
     story,
     music,
+    house: houseReport,
   };
 }
 
@@ -1034,6 +1088,7 @@ export async function buildReferenceDraft(
       beats: plan.beats,
       story: plan.story,
       music: plan.music,
+      house: plan.house,
     };
   }
 
@@ -1050,6 +1105,7 @@ export async function buildReferenceDraft(
     beats: plan.beats,
     story: plan.story,
     music: plan.music,
+    house: plan.house,
   };
 }
 
@@ -1234,9 +1290,10 @@ draftRoute.post("/:id/draft/vlog", async (c) => {
   try {
     const result = await buildReferenceDraft(projectId, {
       ...withAutoDefaults(body),
-      targetSeconds: validTarget(body.targetSeconds) ?? 30,
+      targetSeconds: validTarget(body.targetSeconds),
       waitForAnalysis: body.waitForAnalysis ?? true,
       replace: body.replace ?? true,
+      useHouseStyle: true,
       label: "draft/vlog",
     });
     return c.json(result);

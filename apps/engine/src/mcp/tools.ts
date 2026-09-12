@@ -2654,7 +2654,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
     "makeVlog",
     {
       description:
-        "Rough footage → a finished 30s or 60s vlog, from an EMPTY timeline, with no reference video. Waits for AI analysis on every uploaded clip to finish (up to 10 min), then cuts the footage into story beats on utterance boundaries (ai/story-draft.ts): a hook opener, body beats laid down in the order they were shot, a complete-sentence payoff to close, silent clips as short b-roll — dead air removed by construction — then runs captions, cast intro, punch-ins, sound design and audio levelling/ducking on top, and finally trims anything past the target so the length is exact. ONE undo step. Rebuilds the timeline by default (replace:true) — a second call is a second cut, not a no-op. READ summary.complete and summary.problems before calling it done: a build can return normally having skipped stages, and summary.problems names the ones that broke (analysis pending/failed, under target, a stage that errored). Use this for 'make me a vlog', 'cut this into 30 seconds', 'turn my clips into a short'; use autoEdit to decorate a timeline someone already assembled.",
+        "Rough footage → a finished 30s or 60s vlog, from an EMPTY timeline, with no reference video. Length, tone and sound level default to the project's persona (platform matching the canvas) when not given. Waits for AI analysis on every uploaded clip to finish (up to 10 min), then cuts the footage into story beats on utterance boundaries (ai/story-draft.ts): a hook opener, body beats laid down in the order they were shot, a complete-sentence payoff to close, silent clips as short b-roll — dead air removed by construction — then runs captions, cast intro, punch-ins, sound design and audio levelling/ducking on top, and finally trims anything past the target so the length is exact. ONE undo step. Rebuilds the timeline by default (replace:true) — a second call is a second cut, not a no-op. READ summary.complete and summary.problems before calling it done: a build can return normally having skipped stages, and summary.problems names the ones that broke (analysis pending/failed, under target, a stage that errored). Use this for 'make me a vlog', 'cut this into 30 seconds', 'turn my clips into a short'; use autoEdit to decorate a timeline someone already assembled.",
       inputSchema: {
         ...projectIdParam,
         targetSeconds: z
@@ -2693,7 +2693,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
           const result = await buildReferenceDraft(id, {
             trackId,
             replace: replace ?? true,
-            targetSeconds: targetSeconds ?? 30,
+            targetSeconds,
             waitForAnalysis: waitForAnalysis ?? true,
             castIntro: true,
             punchIns: true,
@@ -2701,6 +2701,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
             music: music ?? true,
             judge,
             styleNotes,
+            useHouseStyle: true,
             label: "makeVlog",
           });
           return jsonContent(result);
