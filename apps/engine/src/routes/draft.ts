@@ -16,6 +16,7 @@ import { planDuckOps } from "../ai/ducking.js";
 import { planCastIntro, CastIntroError } from "../ai/cast-intro.js";
 import { planRetentionPunchIns, PunchInError, type PunchInSnap, type PunchInArgs } from "../meme/punch-ins.js";
 import { referenceMoves, type MovesProfile } from "../ai/reference-moves.js";
+import { planFreezeMove } from "../ai/freeze-move.js";
 import { planSoundDesign, SoundDesignError } from "../ai/sound-design.js";
 import { planBrollOverlay, type BrollOverlay } from "../ai/broll-overlay.js";
 import { planFraming, type FramingReport } from "../ai/framing.js";
@@ -37,6 +38,7 @@ export interface DraftStageReport {
     | "castIntro"
     | "grade"
     | "punchIns"
+    | "freeze"
     | "soundDesign"
     | "broll"
     | "music"
@@ -97,6 +99,9 @@ export interface DraftBuildResult {
   framing?: FramingReport;
   /** The reference's moves profile, when it shaped the punch-ins stage's cadence. */
   moves?: MovesProfile;
+  /** The single freeze-frame move placed at the cut's climax, when the
+   *  reference's moves profile called for one (ai/freeze-move.ts). */
+  freeze?: { at: number; itemId: string; holdSeconds: number };
 }
 
 /** What `planAutoEdit` returns: the batch, unapplied. */
@@ -118,6 +123,9 @@ export interface AutoEditPlan {
   framing?: FramingReport;
   /** The reference's moves profile, when it shaped the punch-ins stage's cadence. */
   moves?: MovesProfile;
+  /** The single freeze-frame move placed at the cut's climax, when the
+   *  reference's moves profile called for one (ai/freeze-move.ts). */
+  freeze?: { at: number; itemId: string; holdSeconds: number };
 }
 
 /**
@@ -161,6 +169,15 @@ export interface DraftBuildOptions {
    * Default true.
    */
   referenceMoves?: boolean;
+  /**
+   * Place a single freeze-frame + record-scratch (ai/freeze-move.ts) at the
+   * cut's climax when the reference's moves profile says it used freezes
+   * (`referenceMoves` must also be on — this stage reads the same
+   * `MovesProfile` the punch-ins stage fetches). No reference, no freezes in
+   * it, or no qualifying moment on the timeline: the stage just skips.
+   * Default true.
+   */
+  freeze?: boolean;
   /**
    * Subject-aware reframe (ai/framing.ts, built on ai/reframe.ts's
    * subject-following pan/scale math) of freshly-placed clips whose aspect
@@ -235,6 +252,7 @@ const PROBLEM_CODES = new Set([
   "OP_FOLD_FAILED",
   "CAST_INTRO_ERROR",
   "PUNCH_IN_ERROR",
+  "FREEZE_ERROR",
   "SOUND_DESIGN_ERROR",
   "AUDIO_STAGE_ERROR",
   "ANALYSIS_PENDING",
@@ -488,6 +506,7 @@ export async function planAutoEdit(
   let broll: { overlays: BrollOverlay[]; coveredSeconds: number } | undefined;
   let framing: FramingReport | undefined;
   let moves: MovesProfile | undefined;
+  let freeze: { at: number; itemId: string; holdSeconds: number } | undefined;
 
   /**
    * Fold one stage's ops into the in-memory doc and queue them for the batch.
@@ -1012,6 +1031,54 @@ export async function planAutoEdit(
   }
 
   /* -------------------------------------------------------------------- */
+  /* Stage 4b-2: freeze — a single freeze-frame + record-scratch at the     */
+  /* cut's own climax, when the reference's moves profile says it used one */
+  /* (ai/reference-moves.ts's `suggest.freezes`). Runs after punch-ins (so  */
+  /* `cues` is already collected and shared) and BEFORE sound design, whose */
+  /* climax ding is pinned to this same instant via `climaxAt` below — the  */
+  /* freeze and the bright ding land on one moment by construction.        */
+  /* -------------------------------------------------------------------- */
+  if (opts.freeze) {
+    const freezeCount = moves?.suggest.freezes ?? 0;
+    if (freezeCount <= 0 || !cues) {
+      stages.push({
+        stage: "freeze",
+        status: "skipped",
+        message: "the reference uses no freeze frames.",
+      });
+    } else {
+      try {
+        const plan = await planFreezeMove(projectId, doc, cues, { avoidSeconds: dingCues });
+        if (plan.at == null || plan.itemId == null) {
+          stages.push({
+            stage: "freeze",
+            status: "skipped",
+            message: "No qualifying moment to freeze on.",
+            code: "NO_MOMENT",
+          });
+        } else if (fold(plan.ops, "freeze")) {
+          freeze = { at: plan.at, itemId: plan.itemId, holdSeconds: plan.holdSeconds };
+          stages.push({ stage: "freeze", status: "applied", message: plan.summary });
+        }
+      } catch (err) {
+        stages.push({
+          stage: "freeze",
+          status: "skipped",
+          message: err instanceof Error ? err.message : "Freeze failed unexpectedly.",
+          code: "FREEZE_ERROR",
+        });
+      }
+    }
+  } else {
+    stages.push({
+      stage: "freeze",
+      status: "skipped",
+      message: "freeze not requested.",
+      code: "NOT_REQUESTED",
+    });
+  }
+
+  /* -------------------------------------------------------------------- */
   /* Stage 4c: sound design — the only writer of SFX.                       */
   /*                                                                        */
   /* Consumes the cast intro's ding cues and the punch-in snap times, which */
@@ -1027,6 +1094,7 @@ export async function planAutoEdit(
         dingCues,
         cuePoints: cues,
         level: soundLevel,
+        climaxAt: freeze?.at,
       });
       if (fold(plan.ops, "soundDesign")) {
         sfxAssetIds = plan.sfxAssetIds;
@@ -1316,6 +1384,7 @@ export async function planAutoEdit(
     checks: checkResult?.findings,
     framing,
     moves,
+    freeze,
   };
 }
 
@@ -1352,6 +1421,7 @@ export async function buildReferenceDraft(
       checks: plan.checks,
       framing: plan.framing,
       moves: plan.moves,
+      freeze: plan.freeze,
     };
   }
 
@@ -1373,6 +1443,7 @@ export async function buildReferenceDraft(
     checks: plan.checks,
     framing: plan.framing,
     moves: plan.moves,
+    freeze: plan.freeze,
   };
 }
 
@@ -1482,6 +1553,7 @@ function withAutoDefaults(body: DraftBuildOptions): DraftBuildOptions {
   return {
     castIntro: true,
     punchIns: true,
+    freeze: true,
     soundDesign: true,
     music: true,
     broll: true,

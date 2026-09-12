@@ -134,7 +134,7 @@ function projectEnd(project: Project): number {
  * this is the reading that needs no extra analysis — the emphatic moment late
  * in the edit.
  */
-function deriveClimax(cues: CuePoints, project: Project): number | undefined {
+export function deriveClimax(cues: CuePoints, project: Project): number | undefined {
   const end = projectEnd(project);
   if (end <= 0 || cues.keywords.length === 0) return undefined;
   const lastThird = cues.keywords.filter((k) => k.t >= end * (2 / 3));

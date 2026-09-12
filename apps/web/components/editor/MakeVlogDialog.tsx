@@ -38,6 +38,7 @@ const STAGE_LABEL: Record<string, string> = {
   castIntro: "Cast intro",
   grade: "Colour",
   punchIns: "Punch-ins",
+  freeze: "Freeze frame",
   soundDesign: "Sound design",
   music: "Music",
   audio: "Audio levels",

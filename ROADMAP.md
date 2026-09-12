@@ -216,9 +216,17 @@ Reference panel lists the moves, `GET /projects/:id/reference-moves` and the
 punch-ins stage takes its cadence, intensity and cap from the reference
 when one is present (`referenceMoves:false` turns it off).
 
+**Loop iteration 12.** Freeze frame at the climax (`ai/freeze-move.ts`).
+When the reference's moves profile says it used freeze frames, a `freeze`
+stage runs after punch-ins and before sound design: the climax (the loudest
+stressed word in the last third) is located on the main track, nudged clear
+of the clip's edges and of the cast intro's cues, and the existing
+freeze-scratch move places the held frame on a `t_moves` overlay track with
+the record scratch. Sound design pins its bright ding to the same instant.
+
 Still open, in priority order: on-device triage + transcription in the phone
-browser so only the cut's spans upload, applying a reference's freeze frames
-at the climax, and an end-to-end run on real footage through upload → export.
+browser so only the cut's spans upload, and an end-to-end run on real
+footage through upload → export.
 
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud
