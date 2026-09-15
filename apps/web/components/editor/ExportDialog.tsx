@@ -147,6 +147,8 @@ export function ExportDialog({
   onClose: () => void;
 }) {
   const projectId = useEditorStore((s) => s.projectId);
+  const canvasW = useEditorStore((s) => s.project?.width ?? 1080);
+  const canvasH = useEditorStore((s) => s.project?.height ?? 1920);
   const [selected, setSelected] = React.useState<Set<ExportAspect>>(
     () => new Set<ExportAspect>(["16:9"]),
   );
@@ -155,6 +157,13 @@ export function ExportDialog({
   const [unavailable, setUnavailable] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState("");
   const [jobs, setJobs] = React.useState<TrackedJob[]>([]);
+
+  // Quality controls. These used to be server defaults with no way to reach
+  // them from the editor, so choosing a resolution or a faster draft meant
+  // calling the API by hand.
+  const [scale, setScale] = React.useState<1 | 2>(1);
+  const [quality, setQuality] = React.useState<"high" | "balanced">("balanced");
+  const [draft, setDraft] = React.useState(false);
 
   const pollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollingRef = React.useRef(false);
@@ -233,7 +242,42 @@ export function ExportDialog({
     setLoading(true);
     setErrorMsg("");
     try {
-      const res = await engine.exportMatrix(projectId, { aspects });
+      const crf = draft ? 26 : quality === "high" ? 18 : 21;
+
+      // Scale and draft only exist on the single-project export route; the
+      // matrix route takes aspects + crf and reframes an in-memory copy per
+      // aspect. So when the export is just the canvas as-is, go direct and get
+      // the full option set; anything involving a reframe still goes through
+      // the matrix.
+      const canvasOnly = aspects.length === 1 && aspects[0] === "16:9";
+      if (canvasOnly && (scale !== 1 || draft)) {
+        const w = Math.round((canvasW || 1080) * scale);
+        const h = Math.round((canvasH || 1920) * scale);
+        const res = await engine.exportProject(projectId, {
+          width: w,
+          height: h,
+          crf,
+          draft,
+        });
+        const label = draft ? "Draft" : `${w}×${h}`;
+        saveJobMeta([{ jobId: res.jobId, meta: { label, width: w, height: h } }]);
+        setJobs((prev) =>
+          mergeTracked(prev, [
+            {
+              jobId: res.jobId,
+              meta: { label, width: w, height: h },
+              status: "queued",
+              progress: 0,
+              createdAt: Date.now(),
+            },
+          ]),
+        );
+        setView("list");
+        schedulePoll();
+        return;
+      }
+
+      const res = await engine.exportMatrix(projectId, { aspects, crf });
       applyNewJobs(res.jobs);
       setView("list");
       schedulePoll();
@@ -265,6 +309,20 @@ export function ExportDialog({
       createdAt: now,
     }));
     setJobs((prev) => mergeTracked(prev, fresh));
+  };
+
+  const cancel = async (job: TrackedJob) => {
+    try {
+      await engine.cancelExport(job.jobId);
+      toast.message("Export cancelled");
+      // The row settles server-side at its next checkpoint, so re-read rather
+      // than guessing the state here.
+      void refresh();
+    } catch (e) {
+      // Most likely it finished between the render and the click.
+      toast.error(describe(e));
+      void refresh();
+    }
   };
 
   const retry = async (job: TrackedJob) => {
@@ -322,7 +380,12 @@ export function ExportDialog({
           ) : (
             <div className="space-y-3">
               {jobs.map((js) => (
-                <JobRow key={js.jobId} js={js} onRetry={() => retry(js)} />
+                <JobRow
+                  key={js.jobId}
+                  js={js}
+                  onRetry={() => retry(js)}
+                  onCancel={() => cancel(js)}
+                />
               ))}
             </div>
           )}
@@ -373,6 +436,81 @@ export function ExportDialog({
               );
             })}
           </div>
+          {/* Quality controls. Resolution and draft apply to the canvas export
+              only — a reframed aspect goes through the matrix route, which
+              takes neither. */}
+          <div className="space-y-3 rounded-lg border border-line-1 p-3">
+            <div>
+              <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-2">
+                Resolution
+              </div>
+              <div className="flex gap-1.5">
+                {([1, 2] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setScale(s)}
+                    className={`flex-1 rounded-md border px-2 py-1.5 text-xs ${
+                      scale === s
+                        ? "border-accent bg-accent/10 text-ink-0"
+                        : "border-line-1 text-ink-2 hover:border-line-1"
+                    }`}
+                  >
+                    {canvasW * s}×{canvasH * s}
+                    <span className="ml-1 text-ink-2">{s === 2 ? "(4K)" : ""}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-2">
+                Quality
+              </div>
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    ["balanced", "Balanced", "CRF 21"],
+                    ["high", "High", "CRF 18"],
+                  ] as const
+                ).map(([k, label, hint]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setQuality(k)}
+                    disabled={draft}
+                    className={`flex-1 rounded-md border px-2 py-1.5 text-xs disabled:opacity-40 ${
+                      quality === k && !draft
+                        ? "border-accent bg-accent/10 text-ink-0"
+                        : "border-line-1 text-ink-2 hover:border-line-1"
+                    }`}
+                  >
+                    {label} <span className="text-ink-2">· {hint}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                checked={draft}
+                onChange={(e) => setDraft(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium text-ink-0">
+                  Draft — much faster, softer picture
+                </span>
+                <span className="block text-[11px] leading-snug text-ink-2">
+                  Renders from the proxy instead of the original. Decoding the
+                  source dominates render time, so this is several times quicker
+                  — for checking an edit, not for delivery.
+                </span>
+              </span>
+            </label>
+          </div>
+
           {errorMsg && (
             <div className="lyra-error-stripe flex items-center gap-2 text-sm text-danger">
               <XCircle className="h-4 w-4" /> {errorMsg}
@@ -446,7 +584,15 @@ export function ExportDialog({
   );
 }
 
-function JobRow({ js, onRetry }: { js: TrackedJob; onRetry: () => void }) {
+function JobRow({
+  js,
+  onRetry,
+  onCancel,
+}: {
+  js: TrackedJob;
+  onRetry: () => void;
+  onCancel: () => void;
+}) {
   const meta = ASPECTS.find((a) => a.key === js.meta.aspect);
   const dims = js.meta.width && js.meta.height ? `${js.meta.width}×${js.meta.height}` : null;
   return (

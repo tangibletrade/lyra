@@ -13,7 +13,7 @@
  */
 
 export { renderStillFrame, renderDocStill } from "./still.js";
-export { enqueueExport, getExportJob, projectExists, type ExportOpts } from "./queue.js";
+export { enqueueExport, getExportJob, projectExists, cancelExport, type ExportOpts } from "./queue.js";
 export {
   enqueueExportMatrix,
   dimsForAspect,

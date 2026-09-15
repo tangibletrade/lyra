@@ -171,7 +171,18 @@ export function captionEndOverrides(items: readonly Item[]): {
 export const TimelineComposition: React.FC<{
   project: Project;
   assets: Record<string, AssetRef>;
-}> = ({ project, assets }) => {
+  /**
+   * Render on transparency instead of the black plate.
+   *
+   * Exists for the HDR path: Chromium composites to an 8-bit SDR framebuffer,
+   * so routing HDR footage through it destroys the HLG transfer no matter how
+   * the output is tagged. The way out is to never send the footage through
+   * here — cut and scale the 10-bit original in ffmpeg, render ONLY the
+   * overlays on alpha, and composite the two. That requires this plate to be
+   * transparent, otherwise the overlay pass lays black over the whole frame.
+   */
+  transparent?: boolean;
+}> = ({ project, assets, transparent }) => {
   const fps = project.fps;
 
   // Sort tracks by index ascending, then render descending so index 1 is last.
@@ -195,7 +206,9 @@ export const TimelineComposition: React.FC<{
 
   return (
     <LyraProvider value={runtime}>
-      <AbsoluteFill style={{ backgroundColor: "#000000" }}>
+      <AbsoluteFill
+        style={{ backgroundColor: transparent ? "transparent" : "#000000" }}
+      >
         {orderedTracks.map((track) => {
           // Track-level hide: skip the whole track (items absent from render).
           const t = track as typeof track & { hidden?: boolean; muted?: boolean };

@@ -2,11 +2,12 @@ import {
   ensureBrowser,
   selectComposition,
   renderMedia,
+  makeCancelSignal,
 } from "@remotion/renderer";
 import { resolve, join } from "node:path";
 import { cpus, tmpdir, freemem } from "node:os";
 import { readdir, stat, rm } from "node:fs/promises";
-import type { Dirent } from "node:fs";
+import { existsSync, type Dirent } from "node:fs";
 import { nanoid } from "nanoid";
 import { RENDERS_DIR } from "../paths.js";
 import {
@@ -288,6 +289,26 @@ export interface ExportOpts extends CanvasOverrides {
    * single export to 1 turns that from a guess into a measurement.
    */
   concurrency?: number;
+  /**
+   * Draft quality: source video from the proxy rather than the original.
+   *
+   * Decode is the bottleneck on a 4K source — every frame decodes 2160x3840
+   * regardless of the output size — so this is the one lever that changes
+   * render time by an order of magnitude. Softer picture, deliberately opt-in.
+   */
+  draft?: boolean;
+  /**
+   * Render the OVERLAYS ONLY, on transparency, as ProRes 4444.
+   *
+   * The HDR path. Chromium composites to an 8-bit SDR framebuffer, so any
+   * footage routed through it comes out tone-mapped no matter how the encoder
+   * is configured — which is why an HDR source exported normally arrives
+   * washed out and oversaturated. Instead: cut and scale the 10-bit original
+   * in ffmpeg (HDR intact), render just the captions/graphics here with an
+   * alpha channel, and composite. Video tracks are dropped from the doc for
+   * this pass, so nothing HDR ever reaches the browser.
+   */
+  overlayOnly?: boolean;
   // Inherits `docOverride?: Project` from CanvasOverrides (15-P2 export matrix):
   // when set, the queued job renders that in-memory doc verbatim (already
   // resized + reframed to the target aspect) instead of loading the stored
@@ -303,12 +324,76 @@ interface QueuedJob {
 const queue: QueuedJob[] = [];
 let running = false;
 
-function outputPathFor(jobId: string): string {
-  return resolve(RENDERS_DIR, `${jobId}.mp4`);
+/**
+ * Cancellation for the job currently rendering, plus the ids of queued jobs a
+ * caller has asked to drop.
+ *
+ * Renders here run for tens of minutes, and until now the only way to stop one
+ * was to restart the engine — which also kills anything else in flight and
+ * leaves the row stuck until `reapInterruptedExports` marks it failed on boot.
+ * Remotion exposes `makeCancelSignal()` for exactly this, so a cancel can be
+ * cooperative: the render stops at its next checkpoint and the row settles as
+ * "cancelled" rather than "error", which is a different thing and should read
+ * differently in the UI.
+ */
+let activeJobId: string | null = null;
+let activeCancel: (() => void) | null = null;
+const cancelledIds = new Set<string>();
+
+/**
+ * Did this error come from our own cancel, rather than a genuine failure?
+ *
+ * Remotion ships `isUserCancelledRender` but only in the JS — it is not
+ * re-exported from the package's type declarations (index.d.ts exposes just
+ * `CancelSignal` and `makeCancelSignal`), so importing it does not typecheck.
+ * Matching its own message constants is the stable alternative; `cancelledIds`
+ * is checked alongside this anyway, so a wording change upstream degrades to
+ * "still recognised as a cancel" rather than "reported as a crash".
+ */
+function isCancelError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("got cancelled");
 }
 
+/**
+ * Cancel a queued or rendering export. Returns what actually happened so the
+ * caller can distinguish "stopped it" from "there was nothing to stop".
+ */
+export function cancelExport(jobId: string): {
+  cancelled: boolean;
+  state: "rendering" | "queued" | "not-found";
+} {
+  if (activeJobId === jobId && activeCancel) {
+    cancelledIds.add(jobId);
+    activeCancel();
+    return { cancelled: true, state: "rendering" };
+  }
+  const idx = queue.findIndex((j) => j.jobId === jobId);
+  if (idx >= 0) {
+    queue.splice(idx, 1);
+    cancelledIds.add(jobId);
+    return { cancelled: true, state: "queued" };
+  }
+  return { cancelled: false, state: "not-found" };
+}
+
+// ProRes has to land in a .mov — an alpha ProRes stream in an .mp4 is not a
+// combination most tools will open, so the overlay pass gets its own extension.
+function extFor(overlayOnly?: boolean): string {
+  return overlayOnly ? "mov" : "mp4";
+}
+
+function outputPathFor(jobId: string, overlayOnly?: boolean): string {
+  return resolve(RENDERS_DIR, `${jobId}.${extFor(overlayOnly)}`);
+}
+
+// Status rows do not carry the render options, so resolve by what is actually
+// on disk rather than threading the flag through every caller.
 function outputUrlFor(jobId: string): string {
-  return `/media/renders/${jobId}.mp4`;
+  const mov = resolve(RENDERS_DIR, `${jobId}.mov`);
+  return existsSync(mov)
+    ? `/media/renders/${jobId}.mov`
+    : `/media/renders/${jobId}.mp4`;
 }
 
 async function setStatus(
@@ -394,6 +479,17 @@ async function runJob(job: QueuedJob): Promise<void> {
   let row = await getExport(jobId);
   if (!row) return;
 
+  // Dropped from the queue before it ever started.
+  if (cancelledIds.has(jobId)) {
+    cancelledIds.delete(jobId);
+    await setStatus(row, { status: "error", progress: 0, error: "Cancelled" });
+    return;
+  }
+
+  const { cancelSignal, cancel } = makeCancelSignal();
+  activeJobId = jobId;
+  activeCancel = cancel;
+
   try {
     row = await setStatus(row, { status: "rendering", progress: 0 });
 
@@ -407,6 +503,7 @@ async function runJob(job: QueuedJob): Promise<void> {
       height: opts.height,
       fps: opts.fps,
       docOverride: opts.docOverride,
+      preferProxy: opts.draft === true,
     });
     if (!inputProps) throw new Error(`project not found: ${projectId}`);
 
@@ -427,16 +524,34 @@ async function runJob(job: QueuedJob): Promise<void> {
       `export ${jobId} selectComposition`,
     );
 
-    const outputLocation = outputPathFor(jobId);
+    const outputLocation = outputPathFor(jobId, opts.overlayOnly);
     let lastBroadcast = 0;
+
+    // Overlay pass: strip every video track so no footage reaches Chromium,
+    // and tell the composition to drop its black plate.
+    const renderProps = opts.overlayOnly
+      ? {
+          ...inputProps,
+          project: {
+            ...inputProps.project,
+            tracks: inputProps.project.tracks.filter(
+              (t: { kind: string }) => t.kind !== "video",
+            ),
+          },
+          transparent: true,
+        }
+      : inputProps;
 
     await withSoftwareGlFallback((chromiumOptions) => renderMedia({
       composition,
       serveUrl,
-      codec: "h264",
-      crf: opts.crf ?? 20,
+      // ProRes 4444 is the alpha-capable codec here; CRF is an x264 concept and
+      // must not be sent with it.
+      ...(opts.overlayOnly
+        ? { codec: "prores" as const, proResProfile: "4444" as const }
+        : { codec: "h264" as const, crf: opts.crf ?? 20 }),
       outputLocation,
-      inputProps: asProps(inputProps),
+      inputProps: asProps(renderProps as RenderInputProps),
       chromiumOptions,
       concurrency: preflightMemory(
         composition.width,
@@ -447,8 +562,17 @@ async function runJob(job: QueuedJob): Promise<void> {
       // affects how fast Chromium can hand each frame over. JPEG encodes
       // markedly faster than PNG and its lossiness is invisible ahead of an
       // h264 pass that is about to quantise far harder than this does.
-      imageFormat: "jpeg",
-      jpegQuality: 90,
+      // JPEG cannot carry alpha, and Remotion's own guidance is to use PNG
+      // whenever colour transforms matter — so the overlay pass switches.
+      // JPEG cannot carry alpha, and Remotion's own guidance is to use PNG
+      // whenever colour transforms matter — so the overlay pass switches.
+      // Pixel format is left to Remotion here: ProRes 4444 selects its own
+      // alpha-capable format, and the valid list (yuv420p/yuv420p10le/
+      // yuv422p10le/yuv444p10le/yuva420p) has no 10-bit 4:4:4 alpha entry to
+      // ask for anyway.
+      ...(opts.overlayOnly
+        ? { imageFormat: "png" as const }
+        : { imageFormat: "jpeg" as const, jpegQuality: 90 }),
       // Bound the compositor's decoded-frame cache.
       //
       // Left unset, Remotion sizes this against total system memory, which is
@@ -475,6 +599,9 @@ async function runJob(job: QueuedJob): Promise<void> {
       // headroom instead of dying right at the edge like the observed
       // video_15/original.mov failure did.
       timeoutInMilliseconds: 120_000,
+      // Lets cancelExport() stop a render at its next checkpoint instead of
+      // requiring an engine restart.
+      cancelSignal,
       onProgress: ({ progress }) => {
         const now = Date.now();
         if (now - lastBroadcast < 500 && progress < 1) return;
@@ -495,7 +622,12 @@ async function runJob(job: QueuedJob): Promise<void> {
     // it over `<jobId>.mp4`, so `outputPathFor(jobId)` remains the contract and
     // a crash mid-pass leaves the unlimited render in place. Never throws: a
     // limiter must not be able to fail an export that already rendered.
-    const master = await applyMasterBusInPlace(
+    // Skip for the overlay pass: it has no audio to limit, and the pass
+    // re-encodes video — which would flatten the alpha channel the whole HDR
+    // composite depends on.
+    const master = opts.overlayOnly
+      ? { applied: false as const }
+      : await applyMasterBusInPlace(
       outputLocation,
       resolve(RENDERS_DIR, `${jobId}.master.mp4`),
     );
@@ -533,10 +665,30 @@ async function runJob(job: QueuedJob): Promise<void> {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    // eslint-disable-next-line no-console
-    console.error(`[lyra-render] export ${jobId} failed:`, err);
-    if (row) {
-      await setStatus(row, { status: "error", progress: row.progress, error: message });
+    // A cancel is the outcome the caller asked for, not a failure — logging it
+    // as an error makes a deliberate stop look like a crash.
+    if (isCancelError(err) || cancelledIds.has(jobId)) {
+      // eslint-disable-next-line no-console
+      console.log(`[lyra-render] export ${jobId} cancelled`);
+      if (row) {
+        await setStatus(row, {
+          status: "error",
+          progress: row.progress,
+          error: "Cancelled",
+        });
+      }
+    } else {
+      // eslint-disable-next-line no-console
+      console.error(`[lyra-render] export ${jobId} failed:`, err);
+      if (row) {
+        await setStatus(row, { status: "error", progress: row.progress, error: message });
+      }
+    }
+  } finally {
+    cancelledIds.delete(jobId);
+    if (activeJobId === jobId) {
+      activeJobId = null;
+      activeCancel = null;
     }
   }
 }

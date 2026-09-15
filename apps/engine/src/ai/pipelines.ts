@@ -214,23 +214,29 @@ export function getVisionEncoder(): Promise<VisionEncoder> {
             spec.family === "siglip"
               ? (mod.SiglipVisionModel ?? mod.AutoModel)
               : (mod.CLIPVisionModelWithProjection ?? mod.AutoModel);
-          const [tokenizer, textModel, processor, visionModel] =
-            await Promise.all([
-              mod.AutoTokenizer.from_pretrained(spec.repo, {
-                progress_callback: progressLogger("vision-text"),
-              }),
-              TextCls.from_pretrained(spec.repo, {
-                dtype: "fp32",
-                progress_callback: progressLogger("vision-text"),
-              }),
-              mod.AutoProcessor.from_pretrained(spec.repo, {
-                progress_callback: progressLogger("vision-image"),
-              }),
-              VisionCls.from_pretrained(spec.repo, {
-                dtype: "fp32",
-                progress_callback: progressLogger("vision-image"),
-              }),
-            ]);
+          // SEQUENTIAL, not Promise.all. All four of these resolve files out of
+          // the SAME repo directory in `env.cacheDir`, and transformers.js has
+          // no cross-request lock on that cache: run them concurrently on a cold
+          // cache and two of them race the same download, so one reads a
+          // half-written .onnx and the load dies with "Unable to get model file
+          // path or buffer" — which then marks vision analysis failed for every
+          // asset even though the model is perfectly fine. Once the cache is
+          // warm the four are near-instant anyway, so serialising costs nothing
+          // on the path that actually repeats.
+          const tokenizer = await mod.AutoTokenizer.from_pretrained(spec.repo, {
+            progress_callback: progressLogger("vision-text"),
+          });
+          const textModel = await TextCls.from_pretrained(spec.repo, {
+            dtype: "fp32",
+            progress_callback: progressLogger("vision-text"),
+          });
+          const processor = await mod.AutoProcessor.from_pretrained(spec.repo, {
+            progress_callback: progressLogger("vision-image"),
+          });
+          const visionModel = await VisionCls.from_pretrained(spec.repo, {
+            dtype: "fp32",
+            progress_callback: progressLogger("vision-image"),
+          });
           log(
             `vision encoder ready: ${spec.id} (${spec.dim}-d) in ${((Date.now() - t0) / 1000).toFixed(1)}s`,
           );

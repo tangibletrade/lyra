@@ -97,7 +97,15 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
   const emphasis = emphasisModes ? resolveEmphasis(words) : undefined;
 
   let visible = words.map((w, i) => ({ w, i }));
-  if (renderMode === "word-by-word") {
+  if (renderMode === "accumulate") {
+    // Reveal the phrase one word at a time and hold what has been said, so the
+    // line grows on the beat instead of appearing whole. Before the first word
+    // starts, effectiveActive is -1 and nothing shows yet.
+    visible =
+      effectiveActive >= 0
+        ? words.slice(0, effectiveActive + 1).map((w, i) => ({ w, i }))
+        : [];
+  } else if (renderMode === "word-by-word") {
     // Word-by-word REPLACES maxWords windowing rather than composing with it:
     // maxWords windows a multi-word line around the active word, but
     // word-by-word only ever wants that one word. Composing the two — window
@@ -220,13 +228,29 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
               : `translateX(${slideOffset}px)`
             : undefined;
 
+          // Accumulate pops each word in as it lands rather than hard-cutting:
+          // over ~130ms it scales 0.74 -> 1 on an ease-out. Without this the
+          // phrase grows but nothing MOVES, which reads as static text that
+          // happens to get longer. Driven off the word's own start time, so it
+          // is frame-exact and identical in preview and export.
+          const popping = renderMode === "accumulate" && i === effectiveActive;
+          let popScale = 1;
+          if (popping) {
+            const t = Math.max(0, Math.min(1, (nowAbs - w.start) / 0.13));
+            const eased = 1 - Math.pow(1 - t, 3);
+            popScale = 0.74 + 0.26 * eased;
+          }
+
           const baseTransform =
             rotate || driftY
               ? `translateY(${driftY}px) rotate(${rotate}deg)`
               : undefined;
+          const popTransform =
+            popScale !== 1 ? `scale(${popScale.toFixed(4)})` : undefined;
           const transform =
-            [slideTransform, baseTransform].filter(Boolean).join(" ") ||
-            undefined;
+            [slideTransform, baseTransform, popTransform]
+              .filter(Boolean)
+              .join(" ") || undefined;
 
           return (
             <span
@@ -240,13 +264,18 @@ export const CaptionItemView: React.FC<{ item: CaptionItem }> = ({ item }) => {
                     ? "1.18em"
                     : undefined,
                 fontWeight: isEmphasized ? 900 : active ? 800 : 600,
+                fontStyle: s.italic ? "italic" : undefined,
                 WebkitTextStrokeWidth: s.stroke?.width,
                 WebkitTextStrokeColor: s.stroke?.color,
+                textShadow: s.shadow
+                  ? `${s.shadow.x}px ${s.shadow.y}px ${s.shadow.blur}px ${s.shadow.color}`
+                  : undefined,
                 paintOrder:
                   "stroke fill" as unknown as React.CSSProperties["paintOrder"],
                 transform,
                 opacity: sliding ? slideT : undefined,
-                display: v || sliding ? "inline-block" : undefined,
+                // a transform needs a block-ish box; popping counts
+                display: v || sliding || popping ? "inline-block" : undefined,
                 // No CSS transition here (was `transition: "color 80ms linear"`).
                 // Remotion's server renderer paints each export frame in
                 // isolation with no previous frame to ease from, so the

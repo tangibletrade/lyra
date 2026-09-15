@@ -372,6 +372,11 @@ export const CaptionRenderMode = z.enum([
   "word-by-word",
   "slide-up",
   "slide-left",
+  // Phrase builds up a word at a time and holds — "we're" / "we're turning" /
+  // "we're turning a" — then the next caption clears it. Distinct from
+  // word-by-word (which shows ONE word and swaps) and from default (which
+  // shows the whole line from the item's first frame).
+  "accumulate",
 ]);
 export type CaptionRenderMode = z.infer<typeof CaptionRenderMode>;
 
@@ -383,11 +388,34 @@ export const CaptionStyle = z.object({
   stroke: z
     .object({ color: z.string(), width: z.number().nonnegative() })
     .optional(),
+  /**
+   * Soft drop shadow behind the type. Separate from `stroke` on purpose: an
+   * outline reads as "subtitle", while a blurred shadow lifts coloured type off
+   * a busy plate without changing its silhouette — which is what saturated
+   * fills (a mid violet on a dark shirt, say) need to stay legible.
+   */
+  shadow: z
+    .object({
+      color: z.string().default("rgba(0,0,0,0.55)"),
+      blur: z.number().nonnegative().default(18),
+      x: z.number().default(0),
+      y: z.number().default(6),
+    })
+    .optional(),
   background: z.string().optional(),
   align: TextAlign.default("center"),
   /** Words shown at once (karaoke windowing); 0 = all. */
   maxWords: z.number().int().nonnegative().default(0),
   uppercase: z.boolean().default(false),
+  /**
+   * Render the type italic. Only meaningful on a face that ships a true italic
+   * (Playfair Display does); elsewhere the browser synthesises an oblique.
+   *
+   * Optional rather than defaulted: a `.default()` here would make the field
+   * REQUIRED on the parsed type, so every existing place that builds a caption
+   * style literal would have to add `italic: false` for no behavioural reason.
+   */
+  italic: z.boolean().optional(),
   /**
    * Per-word variation ("big word chaos" look: each word its own size, colour,
    * tilt and height rather than one uniform block). Optional and additive —

@@ -1,6 +1,8 @@
 import { loadFont as loadAnton } from "@remotion/google-fonts/Anton";
 import { loadFont as loadBaloo2 } from "@remotion/google-fonts/Baloo2";
 import { loadFont as loadNunito } from "@remotion/google-fonts/Nunito";
+import { loadFont as loadPoppins } from "@remotion/google-fonts/Poppins";
+import { loadFont as loadPlayfair } from "@remotion/google-fonts/PlayfairDisplay";
 
 /**
  * Video fonts.
@@ -26,12 +28,23 @@ import { loadFont as loadNunito } from "@remotion/google-fonts/Nunito";
 export const anton = loadAnton();
 export const baloo2 = loadBaloo2();
 export const nunito = loadNunito();
+// Geometric grotesque — the face kinetic-caption reels actually use. Anton is
+// condensed and Nunito is rounded-humanist, so neither could stand in for a
+// geometric reference style: asking for one silently resolved to Nunito and
+// the captions came out visibly softer than the reference they were matching.
+export const poppins = loadPoppins();
+// A high-contrast serif, carried for its ITALIC: set against a condensed
+// grotesque it is the cheapest way to change register mid-video without
+// introducing a second layout system.
+export const playfair = loadPlayfair();
 
 /** Families available to `fontFamily` on captions and text items. */
 export const VIDEO_FONTS = [
   anton.fontFamily,
   baloo2.fontFamily,
   nunito.fontFamily,
+  poppins.fontFamily,
+  playfair.fontFamily,
 ] as const;
 
 /* -------------------------------------------------------------------------- */

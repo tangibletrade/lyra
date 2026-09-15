@@ -2150,18 +2150,57 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
   /* ============================ Export =========================== */
 
   server.registerTool(
+    "cancelExport",
+    {
+      description:
+        "Cancel a queued or in-flight export by jobId. The render stops at its next checkpoint and the job settles as Cancelled. Use when a render has been superseded by later edits rather than waiting it out — exports here can run for tens of minutes.",
+      inputSchema: { jobId: z.string() },
+    },
+    async ({ jobId }) =>
+      guard(async () => {
+        const renderer = await loadRenderer();
+        const cancel = renderer?.cancelExport as
+          | ((jobId: string) => { cancelled: boolean; state: string })
+          | undefined;
+        if (typeof cancel !== "function") {
+          return errorContent("EXPORT_NOT_AVAILABLE: the render module is not loaded.");
+        }
+        const res = cancel(jobId);
+        if (!res.cancelled) {
+          return errorContent(
+            `NOT_RUNNING: ${jobId} is not queued or rendering (it may have already finished).`,
+          );
+        }
+        return jsonContent({ cancelled: true, was: res.state });
+      }),
+  );
+
+
+  server.registerTool(
     "exportProject",
     {
       description:
-        "Queue a server-side MP4 export of the project. Returns {jobId}; poll getExportStatus for progress and the output URL. Requires the render module (Wave 2b); until then returns a not-ready error.",
+        "Queue a server-side MP4 export of the project. Returns {jobId}; poll getExportStatus for progress and the output URL. Pass draft:true to render from the proxy instead of the original — far faster to review a look, softer picture, so keep it off for anything you deliver. Requires the render module (Wave 2b); until then returns a not-ready error.",
       inputSchema: {
         ...projectIdParam,
         width: z.number().int().positive().optional(),
         height: z.number().int().positive().optional(),
         crf: z.number().int().min(0).max(51).optional(),
+        draft: z
+          .boolean()
+          .optional()
+          .describe(
+            "Draft quality: source video from the proxy. Decode dominates render time on a 4K source (every frame decodes 2160x3840 even for a 1080p output), so a draft is dramatically faster — use it to judge an edit, then export once without it.",
+          ),
+        overlayOnly: z
+          .boolean()
+          .optional()
+          .describe(
+            "Render ONLY the overlay tracks, on transparency, as ProRes 4444 (.mov). For compositing captions over footage that must not pass through the browser: Chromium composites to an 8-bit SDR framebuffer, so an HDR source rendered normally is tone-mapped no matter how the encoder is configured. Cut the original in ffmpeg, render graphics here, composite the two.",
+          ),
       },
     },
-    async ({ projectId, width, height, crf }) =>
+    async ({ projectId, width, height, crf, draft, overlayOnly }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         await loadProject(id);
@@ -2175,7 +2214,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
           );
         }
         // Wave 2b's enqueueExport creates its own exports row and returns the id.
-        const jobId = await enqueue(id, { width, height, crf });
+        const jobId = await enqueue(id, { width, height, crf, draft, overlayOnly });
         return jsonContent({ jobId });
       }),
   );

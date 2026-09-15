@@ -1386,12 +1386,29 @@ export const engine = {
 
   exportProject: (
     id: string,
-    body: { width?: number; height?: number; fps?: number; codec?: string; crf?: number },
+    body: {
+      width?: number;
+      height?: number;
+      fps?: number;
+      codec?: string;
+      crf?: number;
+      /** Source video from the proxy: far faster, softer picture. For reviewing a look. */
+      draft?: boolean;
+      /** Overlays only, on alpha (ProRes 4444 .mov) — for compositing over HDR footage. */
+      overlayOnly?: boolean;
+    },
   ) =>
     req<{ jobId: string }>(`/api/projects/${encodeURIComponent(id)}/export`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  /** Stop a queued or rendering export. */
+  cancelExport: (jobId: string) =>
+    req<{ cancelled: boolean; was: string }>(
+      `/api/exports/${encodeURIComponent(jobId)}/cancel`,
+      { method: "POST" },
+    ),
 
   /** Queue an MP4 export of the project as it stands; poll `getExport` for progress. */
   startExportJob: (id: string, body: { width?: number; height?: number; fps?: number } = {}) =>

@@ -295,28 +295,43 @@ async function buildVideoDerivatives(
   const projectId = asset.projectId;
   const assetId = asset.id;
 
-  // Proxy: scale to max 720 height (even dimensions), h264 veryfast crf28,
+  // Proxy: scale to max 1080 height (even dimensions), h264 veryfast crf23,
   // +faststart, aac audio if present.
+  //
+  // The keyframe interval matters more than the bitrate here. The editor
+  // previews a multi-cut timeline by SEEKING one <video> element, and a seek
+  // has to decode forward from the preceding keyframe — so at x264's default
+  // GOP (~250 frames / ~8s) every cut costs up to eight seconds of decode and
+  // the preview shows black until it lands. A jump-cut edit turns that into a
+  // blink at every cut. `-g 15` (half a second at 30fps) with scene-cut
+  // insertion disabled makes the GOP uniform and seeks effectively instant, at
+  // a modest size cost that is irrelevant for a local scratch file.
   const proxyPath = resolve(dir, "proxy.mp4");
   const proxyArgs = [
     "-y",
     "-i",
     input,
     "-vf",
-    "scale=-2:'min(720,ih)'",
+    "scale=-2:'min(1080,ih)'",
     "-c:v",
     "libx264",
     "-preset",
     "veryfast",
     "-crf",
-    "28",
+    "23",
+    "-g",
+    "15",
+    "-keyint_min",
+    "15",
+    "-sc_threshold",
+    "0",
     "-movflags",
     "+faststart",
     "-pix_fmt",
     "yuv420p",
   ];
   if (hasAudio) {
-    proxyArgs.push("-c:a", "aac", "-b:a", "128k");
+    proxyArgs.push("-c:a", "aac", "-b:a", "192k");
   } else {
     proxyArgs.push("-an");
   }

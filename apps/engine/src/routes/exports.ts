@@ -5,6 +5,7 @@ import {
   projectExists,
   renderStillFrame,
   enqueueExportMatrix,
+  cancelExport,
   type ExportAspect,
 } from "../render/index.js";
 import { exportProjectFcpxml, exportProjectEdl } from "../nle/index.js";
@@ -29,6 +30,23 @@ interface ExportBody {
   crf?: number;
   /** Pin this job's frame-worker count (see ExportOpts.concurrency). */
   concurrency?: number;
+  /**
+   * Draft quality: render video from the proxy instead of the original.
+   *
+   * The picture is softer — that is the whole trade. It exists because judging
+   * an edit costs a full render otherwise: a 4K source decodes 2160x3840 for
+   * every frame even when the output is 1080p, which dominates render time and
+   * has nothing to do with the quality of the file you keep. A draft decodes
+   * the small proxy instead, so a look can be reviewed in minutes rather than
+   * half an hour, with one full-quality pass at the end.
+   */
+  draft?: boolean;
+  /**
+   * Render overlays only, on alpha (ProRes 4444 .mov) — the HDR composite path.
+   * Chromium flattens HDR to 8-bit SDR, so footage that must stay HDR is cut in
+   * ffmpeg instead and only the graphics come from here.
+   */
+  overlayOnly?: boolean;
 }
 
 exportsRoute.post("/projects/:id/export", async (c) => {
@@ -49,6 +67,8 @@ exportsRoute.post("/projects/:id/export", async (c) => {
     fps: body.fps,
     crf: body.crf,
     concurrency: body.concurrency,
+    draft: body.draft,
+    overlayOnly: body.overlayOnly,
   });
   return c.json({ jobId });
 });
@@ -178,6 +198,25 @@ exportsRoute.get("/projects/:id/exports", async (c) => {
  * retries are re-issued client-side via export-matrix (the client already
  * knows which aspect a job was).
  */
+/**
+ * Stop a queued or in-flight export.
+ *
+ * Renders run for tens of minutes here, and without this the only way to stop
+ * one was restarting the engine — which killed every other job too and left
+ * the row stuck at  until the next boot reaped it.
+ */
+exportsRoute.post("/exports/:jobId/cancel", async (c) => {
+  const jobId = c.req.param("jobId");
+  const res = cancelExport(jobId);
+  if (!res.cancelled) {
+    return c.json(
+      { error: { code: "NOT_RUNNING", message: "job is not queued or rendering" } },
+      404,
+    );
+  }
+  return c.json({ cancelled: true, was: res.state });
+});
+
 exportsRoute.post("/exports/:jobId/retry", async (c) => {
   const jobId = c.req.param("jobId");
   const db = getClient();
