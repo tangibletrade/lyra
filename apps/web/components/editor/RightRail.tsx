@@ -16,6 +16,7 @@ import {
   Loader2,
   Palette,
   ImageIcon,
+  Stethoscope,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -74,6 +75,61 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
   // shows how many clips are still queued/transcribing so the user can tell the
   // work is in flight instead of re-clicking to find out.
   const assets = useEditorStore((s) => s.assets);
+  const diagProjectId = useEditorStore((s) => s.projectId);
+  const docVersion = useEditorStore((s) => s.version);
+  const [issues, setIssues] = React.useState<{ errors: number; warnings: number; autoFixable: number } | null>(null);
+  const [checking, setChecking] = React.useState(false);
+
+  // Re-check after edits settle. These are document states that render
+  // plausibly and are wrong — a caption whose words drifted out of its own
+  // window renders BLANK, and nothing in the editor shows that. Waiting for the
+  // user to run a check means they find out from the exported file.
+  // Debounced because a ripple lands dozens of versions in a second.
+  React.useEffect(() => {
+    if (!diagProjectId) return;
+    let cancelled = false;
+    const t = setTimeout(() => {
+      engine
+        .diagnoseProject(diagProjectId)
+        .then((r) => { if (!cancelled) setIssues({ errors: r.errors, warnings: r.warnings, autoFixable: r.autoFixable }); })
+        .catch(() => { /* a failed check must never break the rail */ });
+    }, 1200);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [diagProjectId, docVersion]);
+
+  const runCheck = async () => {
+    if (!diagProjectId) return;
+    setChecking(true);
+    try {
+      const r = await engine.diagnoseProject(diagProjectId);
+      setIssues({ errors: r.errors, warnings: r.warnings, autoFixable: r.autoFixable });
+      if (r.findings.length === 0) {
+        toast.success("No problems found.");
+        return;
+      }
+      const worst = r.findings.slice(0, 3).map((f) => f.message).join("\n");
+      if (r.autoFixable > 0) {
+        toast.message(`${r.findings.length} issue${r.findings.length === 1 ? "" : "s"} — ${r.autoFixable} fixable automatically`, {
+          description: worst,
+          action: {
+            label: `Fix ${r.autoFixable}`,
+            onClick: () => {
+              void engine
+                .fixProject(diagProjectId)
+                .then(() => toast.success("Applied the safe fixes."))
+                .catch((e) => toast.error(e instanceof Error ? e.message : "Could not apply fixes"));
+            },
+          },
+        });
+      } else {
+        toast.message(`${r.findings.length} issue${r.findings.length === 1 ? "" : "s"} — none safe to fix automatically`, { description: worst });
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Check failed");
+    } finally {
+      setChecking(false);
+    }
+  };
   const analysingCount = React.useMemo(
     () =>
       assets.filter(
@@ -283,6 +339,21 @@ export function RightRail({ variant = "rail" }: { variant?: "rail" | "sheet" }) 
         label="Layouts (soon)"
         disabled
         onClick={() => {}}
+      />
+      <RailButton
+        icon={<Stethoscope />}
+        label={
+          issues === null
+            ? "Check project"
+            : issues.errors > 0
+              ? `Check project — ${issues.errors} problem${issues.errors === 1 ? "" : "s"}`
+              : issues.warnings > 0
+                ? `Check project — ${issues.warnings} warning${issues.warnings === 1 ? "" : "s"}`
+                : "Check project — all clear"
+        }
+        onClick={() => void runCheck()}
+        busy={checking}
+        badge={issues ? issues.errors + issues.warnings : undefined}
       />
       <RailButton icon={<Wand2 />} label="Effects" onClick={focusEffects} />
       <RailButton

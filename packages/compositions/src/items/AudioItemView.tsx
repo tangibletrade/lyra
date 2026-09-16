@@ -55,12 +55,19 @@ export const AudioItemView: React.FC<{
     : base;
 
   return (
-    // Keyed on src for the same reason VideoItemView keys on its audio wiring:
-    // toggling `useFixedAudio` swaps the media source under a live element, and
-    // a reused HTMLMediaElement can only ever have one MediaElementSourceNode.
-    // A fresh element per source keeps that invariant trivially true.
+    // Keyed per ITEM, not per source. An HTMLMediaElement can only ever have
+    // one MediaElementSourceNode, and Remotion builds one to apply gain — so two
+    // elements that share a key are a crash waiting to happen.
+    //
+    // `key={src}` was not enough: the same sound placed at several beats (a
+    // whoosh on five different turns) yields the same key every time, React
+    // reuses one element across them, the second source node throws
+    //   InvalidStateError: Failed to construct 'MediaElementAudioSourceNode'
+    // and it takes the whole audio graph down — so NOTHING plays, not just the
+    // duplicate. The item id is unique by construction; src stays in the key so
+    // toggling `useFixedAudio` still forces a fresh element.
     <Audio
-      key={src}
+      key={`${item.id}|${src}`}
       src={src}
       startFrom={startFrom}
       endAt={endAt}

@@ -92,6 +92,21 @@ export class AiQueue {
     this.pump();
   }
 
+  /**
+   * Drop every job that has not started yet, returning how many were dropped.
+   *
+   * Jobs already running are left alone on purpose: analysis stages are long
+   * native calls (Whisper, ONNX) with no cancellation token, so the only honest
+   * options are "let the current one finish" or "kill the process". The caller
+   * is expected to clear the durable `ai_jobs` rows too — otherwise
+   * `resumeAnalysisJobs` re-queues at the next boot exactly what was cancelled.
+   */
+  clearPending(predicate?: (label: string) => boolean): number {
+    const before = this.queue.length;
+    this.queue = predicate ? this.queue.filter((e) => !predicate(e.label)) : [];
+    return before - this.queue.length;
+  }
+
   get pending(): number {
     return this.queue.length + this.activeEntries.size;
   }

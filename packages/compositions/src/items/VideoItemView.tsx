@@ -83,7 +83,10 @@ export const VideoItemView: React.FC<{
   // which surfaces as an unhandled runtime error and takes the preview down.
   // Keying on the wiring gives React a different element identity, so the old
   // node is discarded with its source node and a clean one is mounted.
-  const videoKey = `${asset.src}|${useFixed ? "fixed-audio" : "own-audio"}`;
+  // Item id included for the same reason as AudioItemView: keying on the source
+  // alone collides whenever one clip is placed more than once (b-roll reused at
+  // several points), and a reused element cannot take a second source node.
+  const videoKey = `${item.id}|${asset.src}|${useFixed ? "fixed-audio" : "own-audio"}`;
 
   const videoEl = isRendering ? (
     <OffthreadVideo key={videoKey} {...common} />

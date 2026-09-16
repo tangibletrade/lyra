@@ -2772,9 +2772,15 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
           .describe(
             "Relative path under data/import/ (file or subfolder). Omit to import the whole import dir.",
           ),
+        skipAnalysis: z
+          .boolean()
+          .optional()
+          .describe(
+            "Skip AI analysis (transcription, vision, beats, scenes) for the imported files. Probe, proxy and thumbnail still run, so clips are placeable immediately. Use for B-roll and cutaways, which get placed and trimmed by hand rather than found by semantic search — analysis runs at roughly real-time per clip and dominates the cost of importing a folder.",
+          ),
       },
     },
-    async ({ projectId, path }) =>
+    async ({ projectId, path, skipAnalysis }) =>
       guard(async () => {
         const id = await resolveProjectId(projectId);
         await loadProject(id);
@@ -2802,7 +2808,7 @@ Requires start, end (timeline seconds); optional trackId (defaults to an overlay
         const skipped: string[] = [];
         for (const file of files) {
           try {
-            const asset = await ingestAssetFromPath(id, basename(file), file);
+            const asset = await ingestAssetFromPath(id, basename(file), file, "", { skipAnalysis: skipAnalysis === true });
             imported.push(toAssetJson(asset));
           } catch {
             skipped.push(basename(file));

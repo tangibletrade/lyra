@@ -55,6 +55,10 @@ interface TrackedJob {
   meta: CachedMeta;
   status: JobStatus;
   progress: number;
+  /** Rate-derived estimate, seconds remaining. Undefined until two samples. */
+  etaSeconds?: number;
+  /** Last progress sample, used to derive the rate across polls. */
+  sample?: { p: number; t: number };
   url?: string;
   error?: string;
   createdAt: number;
@@ -131,9 +135,35 @@ function mergeTracked(prev: TrackedJob[], incoming: TrackedJob[]): TrackedJob[] 
     const existing = byId.get(job.jobId);
     // Preserve richer client-known metadata (e.g. from a just-started job) if
     // the server round-trip somehow raced ahead without it.
+    // Derive an ETA from how far progress moved between two polls. Renders here
+    // run 7-30 minutes and a bare bar tells you nothing about which — the whole
+    // reason "is it exporting?" kept getting asked.
+    const now = Date.now();
+    const prevSample = existing?.sample;
+    let etaSeconds = existing?.etaSeconds;
+    let sample = prevSample;
+    const active = job.status !== "done" && job.status !== "error";
+    if (active) {
+      if (prevSample && job.progress > prevSample.p) {
+        const rate = (job.progress - prevSample.p) / ((now - prevSample.t) / 1000);
+        if (rate > 1e-6) {
+          const raw = (1 - job.progress) / rate;
+          // smooth: per-poll rates swing wildly as frame cost varies
+          etaSeconds = etaSeconds ? etaSeconds * 0.6 + raw * 0.4 : raw;
+        }
+        sample = { p: job.progress, t: now };
+      } else if (!prevSample) {
+        sample = { p: job.progress, t: now };
+      }
+    } else {
+      etaSeconds = undefined;
+      sample = undefined;
+    }
     byId.set(job.jobId, {
       ...job,
       meta: existing && existing.meta.aspect && !job.meta.aspect ? existing.meta : job.meta,
+      etaSeconds,
+      sample,
     });
   }
   return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
@@ -164,6 +194,16 @@ export function ExportDialog({
   const [scale, setScale] = React.useState<1 | 2>(1);
   const [quality, setQuality] = React.useState<"high" | "balanced">("balanced");
   const [draft, setDraft] = React.useState(false);
+  /**
+   * How much of the last render this export can reuse, and whether idle
+   * pre-rendering is on. Shown here because this is the moment the user is
+   * deciding whether a render is worth starting.
+   */
+  const [reuse, setReuse] = React.useState<{
+    reusable: boolean;
+    dirtyFraction: number;
+    prerenderEnabled: boolean;
+  } | null>(null);
 
   const pollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollingRef = React.useRef(false);
@@ -224,6 +264,22 @@ export function ExportDialog({
   // Re-sync (cheap) whenever the dialog is opened, so a background poll that
   // wound down while it was closed doesn't leave a stale "done" missing.
   React.useEffect(() => {
+  React.useEffect(() => {
+    if (!open || !projectId) return;
+    let cancelled = false;
+    engine
+      .renderStatus(projectId)
+      .then((r) => {
+        if (!cancelled) setReuse(r);
+      })
+      .catch(() => {
+        if (!cancelled) setReuse(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, projectId]);
+
     if (open && projectId) void refresh();
   }, [open, projectId, refresh]);
 
@@ -253,9 +309,14 @@ export function ExportDialog({
       if (canvasOnly && (scale !== 1 || draft)) {
         const w = Math.round((canvasW || 1080) * scale);
         const h = Math.round((canvasH || 1920) * scale);
+        // renderScale, NOT width/height. width/height REPLACE the canvas, which
+        // leaves every absolute-px transform and fontSize where it was in a
+        // frame with 4x the area — a caption pinned at y -616 on a 1920 canvas
+        // lands 34% down a 3840 one instead of 17.9%, and type comes out half
+        // size. renderScale is Remotion's device-pixel-ratio knob: same layout,
+        // more pixels. w/h below are for the label only.
         const res = await engine.exportProject(projectId, {
-          width: w,
-          height: h,
+          renderScale: scale,
           crf,
           draft,
         });
@@ -491,6 +552,47 @@ export function ExportDialog({
               </div>
             </div>
 
+            {reuse && (
+              <div className="rounded border border-line-1 px-2.5 py-2">
+                <div className="text-xs font-medium text-ink-0">
+                  {reuse.reusable
+                    ? `${Math.round((1 - reuse.dirtyFraction) * 100)}% already rendered`
+                    : "Nothing rendered yet"}
+                </div>
+                <p className="mt-0.5 text-[11px] leading-snug text-ink-2">
+                  {reuse.reusable
+                    ? "Unchanged frames are copied from the last render rather than redrawn."
+                    : "This export renders every frame. After it, later exports only redo what you change."}
+                </p>
+                <label className="mt-1.5 flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={reuse.prerenderEnabled}
+                    onChange={(e) => {
+                      const enabled = e.target.checked;
+                      setReuse({ ...reuse, prerenderEnabled: enabled });
+                      if (projectId) {
+                        void engine.setPrerender(projectId, enabled).catch(() => {
+                          setReuse((r) => (r ? { ...r, prerenderEnabled: !enabled } : r));
+                        });
+                      }
+                    }}
+                    className="mt-0.5"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-[11px] font-medium text-ink-0">
+                      Render in the background while I edit
+                    </span>
+                    <span className="block text-[11px] leading-snug text-ink-2">
+                      After a minute or two of no edits, renders whatever has gone
+                      stale using these same settings, so there is less left to do
+                      when you export. Stops the moment you start one yourself.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
+
             <label className="flex cursor-pointer items-start gap-2">
               <input
                 type="checkbox"
@@ -658,15 +760,36 @@ function JobRow({
           )}
         </div>
       ) : (
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-3">
-          <div
-            className="h-full bg-accent transition-all"
-            style={{ width: `${Math.round(js.progress * 100)}%` }}
-          />
+        <div className="space-y-1">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-3">
+            <div
+              className="h-full bg-accent transition-all"
+              style={{ width: `${Math.round(js.progress * 100)}%` }}
+            />
+          </div>
+          {/* A bare bar cannot tell a 7-minute render from a 30-minute one. */}
+          <div className="flex items-center justify-between text-[11px] tabular-nums text-ink-2">
+            <span>{Math.round(js.progress * 100)}%</span>
+            <span>
+              {js.progress >= 0.999
+                ? "finishing up…"
+                : humanEta(js.etaSeconds)
+                  ? `~${humanEta(js.etaSeconds)} left`
+                  : "estimating…"}
+            </span>
+          </div>
         </div>
       )}
     </div>
   );
+}
+
+/** "4 min", "45s" — short enough to sit beside a percentage. */
+function humanEta(seconds?: number): string | null {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return null;
+  if (seconds < 90) return `${Math.max(5, Math.round(seconds / 5) * 5)}s`;
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
 function describe(e: unknown): string {

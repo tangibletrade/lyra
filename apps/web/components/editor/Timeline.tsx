@@ -2,6 +2,7 @@
 import * as React from "react";
 import type { Item, Track, Transform } from "@lyra/timeline";
 import { projectDuration } from "@lyra/timeline";
+import { RenderBar, RENDER_BAR_HEIGHT } from "./RenderBar";
 import {
   Scissors,
   Trash2,
@@ -47,6 +48,12 @@ import { useContextMenu, type MenuItem } from "@/components/ui/context-menu";
 
 const TRACK_HEIGHT = 56;
 const RULER_HEIGHT = 28;
+/**
+ * Ruler + render bar. Everything positioned against the top of the lanes must
+ * use this rather than RULER_HEIGHT, or the track headers sit out of line with
+ * the lanes by exactly the height of the bar.
+ */
+const HEADER_HEIGHT = RULER_HEIGHT + RENDER_BAR_HEIGHT;
 const SNAP_PX = 8;
 const MIN_DURATION = 0.1;
 /** Fixed track-header rail width (DESIGN-SPEC: 44px mixer edge). */
@@ -170,8 +177,17 @@ export function Timeline({ height = 320 }: { height?: number }) {
     return () => window.clearInterval(id);
   }, []);
 
+  // Only follow a NEW agent action. `project` cannot be in the deps: it is a
+  // fresh object after every single edit, so keeping it there re-ran this on
+  // each op and yanked the view back to whatever the agent last touched —
+  // which, after a per-item pass like a caption restyle, is one item near the
+  // end of the video. That reads as "the timeline jumps to the end whenever I
+  // do anything", because it did.
+  const followedAtRef = React.useRef(0);
   React.useEffect(() => {
     if (!followClaude || agentItemIds.length === 0 || draggingRef.current) return;
+    if (lastAgentAt === followedAtRef.current) return;
+    followedAtRef.current = lastAgentAt;
     const el = scrollRef.current;
     if (!el) return;
     const items = agentItemIds
@@ -189,7 +205,9 @@ export function Timeline({ height = 320 }: { height?: number }) {
         behavior: "smooth",
       });
     }
-  }, [agentItemIds, followClaude, lastAgentAt, project, zoom]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `project` is read
+    // to resolve ids but must NOT retrigger this; see the note above.
+  }, [agentItemIds, followClaude, lastAgentAt, zoom]);
 
   // Wave 12B: beat snap targets — timeline-time beats of every placed audio
   // item whose asset carries a `beats` grid. A source beat `b` maps to
@@ -911,7 +929,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
         {/* Track header rail (item 3) — mixer edge, lifted above the lanes */}
         <div
           className="relative z-[1] shrink-0 border-r border-line-1 bg-bg-2 shadow-[2px_0_8px_-4px_#000a]"
-          style={{ width: RAIL_WIDTH, paddingTop: RULER_HEIGHT }}
+          style={{ width: RAIL_WIDTH, paddingTop: HEADER_HEIGHT }}
         >
           {tracks.map((t) => (
             <TrackHeaderCell
@@ -943,6 +961,9 @@ export function Timeline({ height = 320 }: { height?: number }) {
               onSeekTime={(t) => useEditorStore.getState().setPlayhead(t)}
               markers={project.markers}
             />
+
+            {/* What of this timeline the next export can reuse. */}
+            <RenderBar projectId={project.id} zoom={zoom} width={contentWidth} />
 
             {/* Lanes */}
             <div
@@ -1023,7 +1044,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
               ref={snapGuideRef}
               className="pointer-events-none absolute top-0 left-0 z-30 w-px bg-accent opacity-0"
               style={{
-                height: RULER_HEIGHT + tracks.length * TRACK_HEIGHT,
+                height: HEADER_HEIGHT + tracks.length * TRACK_HEIGHT,
                 transform: "translateX(0px)",
               }}
             />
@@ -1031,7 +1052,7 @@ export function Timeline({ height = 320 }: { height?: number }) {
             {/* Playhead (isolated — re-renders on playhead ticks only) */}
             <PlayheadLine
               zoom={zoom}
-              height={RULER_HEIGHT + tracks.length * TRACK_HEIGHT}
+              height={HEADER_HEIGHT + tracks.length * TRACK_HEIGHT}
             />
             {cursorTarget && (
               <div
@@ -1985,7 +2006,7 @@ function agentCentroid(
     );
     points.push({
       x: ((item.start + item.end) / 2) * zoom,
-      y: RULER_HEIGHT + trackIndex * TRACK_HEIGHT + TRACK_HEIGHT / 2,
+      y: HEADER_HEIGHT + trackIndex * TRACK_HEIGHT + TRACK_HEIGHT / 2,
     });
   }
   if (points.length === 0) return null;

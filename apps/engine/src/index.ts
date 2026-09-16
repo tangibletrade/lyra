@@ -45,6 +45,7 @@ import {
   reapInterruptedExports,
   sweepStaleRenderCaches,
 } from "./render/queue.js";
+import { startPrerenderLoop } from "./render/prerender.js";
 
 /**
  * Lyra engine — Node (Hono) on :3333. Single source of truth for the timeline
@@ -291,6 +292,10 @@ async function main(): Promise<void> {
   // render is expensive and the user may no longer want it, so a row left
   // "rendering" by a restart becomes an explicit error they can re-run — not a
   // ghost that shows a spinner forever with no process behind it.
+  // Speculative rendering during idle time. Opt-in per project and a no-op
+  // until someone turns it on, so starting the loop unconditionally is safe.
+  startPrerenderLoop();
+
   reapInterruptedExports()
     .then((n) => {
       if (n > 0) {

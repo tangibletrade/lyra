@@ -186,6 +186,16 @@ export interface AddTrackArgs {
   /** 1-based; defaults to append at the bottom (max index + 1). */
   index?: number;
   id?: string;
+  /**
+   * Human label for the track rail.
+   *
+   * Callers were already passing this and it was being dropped on the floor:
+   * the track came out unnamed and nobody noticed, because a silently ignored
+   * argument looks exactly like success. Tracks have carried `name` in the
+   * schema all along, so this just removes the need for a second
+   * setTrackProps call to use it.
+   */
+  name?: string;
 }
 
 export function addTrack(project: Project, args: AddTrackArgs): Project {
@@ -202,7 +212,7 @@ export function addTrack(project: Project, args: AddTrackArgs): Project {
     for (const t of p.tracks) if (t.index >= index) t.index += 1;
   }
 
-  const track: Track = { id, index, kind: args.kind, items: [] };
+  const track: Track = { id, index, kind: args.kind, items: [], ...(args.name ? { name: args.name } : {}) };
   p.tracks.push(track);
   p.tracks.sort((a, b) => a.index - b.index);
   return finalize(p);
@@ -392,11 +402,27 @@ export function moveItem(project: Project, args: MoveItemArgs): Project {
     throw new OpError("TRACK_NOT_FOUND", `Track not found: ${targetTrackId}`);
   }
 
+  // A caption's `words` carry ABSOLUTE timeline seconds — CaptionItemView
+  // compares them against the composition clock, not against the item box. So
+  // sliding the box without sliding the words leaves the text outside its own
+  // window and the caption renders empty. Any ripple hits this on every caption
+  // it shifts, which is silent and total: the words are all still there, they
+  // just never light up.
+  const delta = newStart - item.start;
   const moved = {
     ...item,
     start: newStart,
     end: newStart + dur,
     trackId: targetTrackId,
+    ...(item.type === "caption" && delta !== 0
+      ? {
+          words: (item as { words: Array<{ start: number; end: number }> }).words.map((w) => ({
+            ...w,
+            start: w.start + delta,
+            end: w.end + delta,
+          })),
+        }
+      : {}),
   } as Item;
   validateItem(moved);
 
@@ -1638,5 +1664,92 @@ export function deleteMarker(project: Project, args: DeleteMarkerArgs): Project 
   const p = clone(project);
   locateMarker(p, args.markerId); // throws MARKER_NOT_FOUND if missing
   p.markers = p.markers.filter((m) => m.id !== args.markerId);
+  return finalize(p);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Ripple gap                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface RippleGapArgs {
+  /** Start of the range to remove, in timeline seconds. */
+  start: number;
+  /** End of the range to remove, exclusive. */
+  end: number;
+}
+
+/**
+ * Remove a span of time from the WHOLE timeline and close the hole.
+ *
+ * Every track moves together. That is the point: a cut only stays in sync if
+ * the picture, its captions and the cutaways over it all shift by the same
+ * amount. Rippling one track alone slides the footage out from under the
+ * captions written for it.
+ *
+ * Per item, against the removed range:
+ *
+ *   entirely inside    deleted. The audio under it is gone, so a caption there
+ *                      would show words nobody says.
+ *   ends INSIDE it     tail cut back to the range start — its tail pointed at
+ *                      picture that no longer exists.
+ *   spans PAST it      shortened by the range length only. Cutting these back
+ *                      to the range start would throw away everything after
+ *                      the gap too: a 0.038s gap once cost a caption 0.368s.
+ *   entirely after     shifted left by the range length, duration untouched.
+ *
+ * Caption `words` carry absolute timeline seconds, so a shifted caption has to
+ * take its words with it — `moveItem` does this, and so does the shift here.
+ * Without it the words fall outside their own item window and the caption
+ * renders completely empty.
+ */
+export function rippleGap(project: Project, args: RippleGapArgs): Project {
+  const { start, end } = args;
+  if (!(end > start)) {
+    throw new OpError("INVALID_ARGS", `end (${end}) must be greater than start (${start})`);
+  }
+  if (start < 0) {
+    throw new OpError("TIME_OUT_OF_BOUNDS", `start must be >= 0, got ${start}`);
+  }
+  const delta = end - start;
+  const EPS = 1e-6;
+  const p = clone(project);
+
+  for (const track of p.tracks) {
+    const kept: Item[] = [];
+    for (const item of track.items) {
+      const inside = item.start >= start - EPS && item.end <= end + EPS;
+      if (inside) {
+        assertNotLocked(item);
+        continue;
+      }
+      const next = clone(item);
+      const speed =
+        "timeRemap" in item && (item as { timeRemap?: TimeRemap }).timeRemap
+          ? (item as { timeRemap: TimeRemap }).timeRemap.speed
+          : 1;
+
+      if (item.start >= end - EPS) {
+        // entirely after the gap: slide left, keep the duration
+        assertNotLocked(item);
+        const shift = -delta;
+        next.start = item.start + shift;
+        next.end = item.end + shift;
+        if (next.type === "caption") {
+          next.words = next.words.map((w) => ({ ...w, start: w.start + shift, end: w.end + shift }));
+        }
+      } else if (item.end > start + EPS) {
+        // straddles the gap
+        assertNotLocked(item);
+        const newEnd = item.end <= end + EPS ? start : item.end - delta;
+        if (hasTrim(item) && hasTrim(next)) {
+          next.trimEnd = item.trimEnd + (newEnd - item.end) * speed;
+        }
+        next.end = newEnd;
+        if (next.end <= next.start + EPS) continue; // nothing left of it
+      }
+      kept.push(validateItem(next));
+    }
+    track.items = kept.sort((a, b) => a.start - b.start);
+  }
   return finalize(p);
 }

@@ -4,7 +4,7 @@ import { mkdir, writeFile, rm, copyFile, rename, readFile, stat, readdir, open a
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
-import { resolve, extname } from "node:path";
+import { resolve, extname, basename } from "node:path";
 import type { AssetKind } from "@lyra/timeline";
 import {
   getProject,
@@ -23,7 +23,7 @@ import { enqueueRemoveBackground } from "../ai/remove-bg.js";
 import { fixAudioForAsset } from "./audio-fix.js";
 import { analyzeBeatsFile } from "../ai/beats.js";
 import { diarizeTranscript } from "../ai/diarize.js";
-import { enqueueAnalysis } from "../ai/analyze.js";
+import { enqueueAnalysis, cancelAnalysis } from "../ai/analyze.js";
 import {
   visionIndexState,
   visionIndexReport,
@@ -124,7 +124,7 @@ export async function ingestAssetFromPath(
   filename: string,
   sourcePath: string,
   mime = "",
-  opts: { move?: boolean; initialMeta?: Partial<AssetMeta> } = {},
+  opts: { move?: boolean; initialMeta?: Partial<AssetMeta>; skipAnalysis?: boolean } = {},
 ): Promise<AssetMeta> {
   return ingestAsset(projectId, filename, mime, opts.initialMeta, async (originalPath) => {
     if (opts.move) {
@@ -136,7 +136,7 @@ export async function ingestAssetFromPath(
       }
     }
     await copyFile(sourcePath, originalPath);
-  });
+  }, opts.skipAnalysis === true);
 }
 
 /** Shared tail of every ingest: allocate id + dir, `write` the original, insert, enqueue. */
@@ -146,6 +146,7 @@ async function ingestAsset(
   mime: string,
   initialMeta: Partial<AssetMeta> | undefined,
   write: (originalPath: string) => Promise<void>,
+  skipAnalysis = false,
 ): Promise<AssetMeta> {
   const kind = detectKind(filename, mime);
   if (!kind) {
@@ -177,7 +178,7 @@ async function ingestAsset(
     createdAt: Date.now(),
   };
   await insertAsset(asset);
-  enqueueProcessing(projectId, assetId, originalPath);
+  enqueueProcessing(projectId, assetId, originalPath, skipAnalysis);
   return asset;
 }
 
@@ -918,6 +919,78 @@ assetsRoute.post("/:id/assets/:assetId/analyze", async (c) => {
 });
 
 /**
+ * Stop analysis for this project and forget what was queued.
+ *
+ * The counterpart to `analyze-missing`. Analysis is a concurrency-1 queue of
+ * long native jobs, so a folder import can leave hours of work in flight with
+ * no way to call it off — and because `ai_jobs` is replayed at boot, killing
+ * the process does not cancel it either. The clip currently executing is
+ * allowed to finish; everything behind it is dropped.
+ */
+assetsRoute.post("/:id/assets/cancel-analysis", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const result = await cancelAnalysis(projectId);
+  return c.json(result);
+});
+
+/**
+ * Assets no item on the timeline references.
+ *
+ * Imports accumulate — 77 clips came in for one edit and 44 were used — and
+ * nothing in the app distinguishes "footage I chose" from "footage I looked at
+ * and rejected". That matters as soon as a project is archived, moved, or
+ * handed over, and it is what Premiere's Project Manager exists for.
+ *
+ * Read-only: it reports bytes and ids, and deletes nothing. Removing media is
+ * not reversible, and an asset absent from the timeline today may be the one
+ * you reach for tomorrow.
+ */
+assetsRoute.get("/:id/assets/unused", async (c) => {
+  const projectId = c.req.param("id");
+  const project = await getProject(projectId);
+  if (!project) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const used = new Set<string>();
+  for (const track of project.project.tracks) {
+    for (const item of track.items) {
+      const assetId = (item as { assetId?: string }).assetId;
+      if (assetId) used.add(assetId);
+    }
+  }
+  const assets = await listAssets(projectId);
+  const unused = assets.filter((a) => !used.has(a.id));
+  const bytesFor = async (a: (typeof assets)[number]) => {
+    let total = 0;
+    for (const rel of [a.originalUrl, a.proxyUrl, a.mezzanineUrl]) {
+      if (!rel) continue;
+      try {
+        const st = await stat(resolve(MEDIA_DIR, projectId, a.id, basename(rel)));
+        total += st.size;
+      } catch {
+        /* a missing derivative is not an error here */
+      }
+    }
+    return total;
+  };
+  const rows = await Promise.all(
+    unused.map(async (a) => ({
+      id: a.id,
+      filename: a.filename,
+      kind: a.kind,
+      durationSeconds: a.duration,
+      bytes: await bytesFor(a),
+    })),
+  );
+  return c.json({
+    unused: rows.sort((x, y) => y.bytes - x.bytes),
+    unusedCount: rows.length,
+    totalCount: assets.length,
+    reclaimableBytes: rows.reduce((sum, r) => sum + r.bytes, 0),
+  });
+});
+
+/**
  * Bulk companion to the above: re-analyze every asset in a project whose
  * analysis is incomplete — never ran, or previously failed/skipped.
  *
@@ -959,6 +1032,29 @@ assetsRoute.post("/:id/assets/analyze-missing", async (c) => {
     const needsReindex = visionIndexState(a) === "stale";
     return needsSpeech || needsVision || needsPalette || needsMotion || needsReindex;
   });
+  // Analysis is a concurrency-1 queue running at roughly real time per clip, so
+  // ORDER is the whole experience: a library of 100 imports means the three
+  // clips actually in the cut can sit behind ninety-seven that are not. Assets
+  // placed on the timeline go first, earliest use first, so the work arrives in
+  // the order the video plays. Unplaced assets still run, just last.
+  const placedAssetIds = new Map<string, number>();
+  for (const track of project.project.tracks) {
+    for (const item of track.items) {
+      const assetId = (item as { assetId?: string }).assetId;
+      if (!assetId) continue;
+      const at = placedAssetIds.get(assetId);
+      if (at === undefined || item.start < at) placedAssetIds.set(assetId, item.start);
+    }
+  }
+  targets.sort((a, b) => {
+    const pa = placedAssetIds.get(a.id);
+    const pb = placedAssetIds.get(b.id);
+    if (pa !== undefined && pb !== undefined) return pa - pb;
+    if (pa !== undefined) return -1;
+    if (pb !== undefined) return 1;
+    return 0;
+  });
+
   // Report what this call actually started — assets already queued or running
   // are skipped, so echoing every target would overstate the work.
   const queued: string[] = [];

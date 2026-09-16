@@ -368,6 +368,44 @@ export function analysisReport(assets: AssetMeta[]): AnalysisReport {
 }
 
 /**
+ * Cancel analysis for a project: drop everything still queued, forget the
+ * durable job rows, and clear the `analysis.state` flag the UI reads.
+ *
+ * All three matter. Clearing only the in-memory queue leaves `ai_jobs` rows
+ * that `resumeAnalysisJobs` replays at the next boot; clearing only the rows
+ * leaves the queue draining; and skipping `analysis.state` leaves every
+ * cancelled asset reading "analyzing..." in the rail forever, because that flag
+ * is only ever cleared by a job running to completion.
+ *
+ * A job already executing is not interrupted - see `AiQueue.clearPending`.
+ */
+export async function cancelAnalysis(
+  projectId: string,
+): Promise<{ dropped: number; cleared: number; stillRunning: number }> {
+  const db = getClient();
+  // Queue labels are "Transcribing <assetId>" / "Analyzing <assetId>"; scope
+  // the purge to this project's own assets so another project's queue survives.
+  const rows = await db.execute({
+    sql: `SELECT asset_id FROM ai_jobs WHERE project_id = ?`,
+    args: [projectId],
+  });
+  const mine = new Set(rows.rows.map((r) => String(r.asset_id)));
+  const dropped = aiQueue.clearPending((label) => mine.has(label.split(" ").pop() ?? ""));
+  await db.execute({ sql: `DELETE FROM ai_jobs WHERE project_id = ?`, args: [projectId] });
+
+  let cleared = 0;
+  for (const id of mine) {
+    const asset = await getAsset(projectId, id);
+    if (!asset?.analysis?.state) continue;
+    await setAnalysisState(projectId, id, undefined).catch(() => {});
+    cleared++;
+  }
+  const stillRunning = aiQueue.snapshot().running.length;
+  log(`cancelled analysis for ${projectId}: dropped ${dropped}, cleared ${cleared} flag(s)`);
+  return { dropped, cleared, stillRunning };
+}
+
+/**
  * Re-queue analysis interrupted by a restart. Call once at boot, after initDb.
  * "running" rows were mid-flight when the process died, so they are reset to
  * "queued" and run again from the top — analysis is a full re-run, so replaying

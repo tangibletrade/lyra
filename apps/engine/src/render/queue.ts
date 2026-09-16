@@ -21,6 +21,8 @@ import { getClient } from "../db/client.js";
 import { broadcast } from "../ws.js";
 import { getServeUrl } from "./bundle.js";
 import { withSoftwareGlFallback } from "./chromium.js";
+import { planIncremental, saveCache, spliceRender, describePlan } from "./incremental.js";
+import { saveExportProfile } from "./profile.js";
 import { applyMasterBusInPlace } from "./master-bus.js";
 import { inspectRender, type RenderReport, type InspectExpectations } from "./inspect.js";
 import { ensureMezzaninesForProject } from "../media/process.js";
@@ -308,7 +310,42 @@ export interface ExportOpts extends CanvasOverrides {
    * alpha channel, and composite. Video tracks are dropped from the doc for
    * this pass, so nothing HDR ever reaches the browser.
    */
+  /**
+   * Items to leave OUT of this render. Used by the HDR path: B-roll that is
+   * itself HDR gets composited from its original in ffmpeg, so drawing it in
+   * the overlay too would stack an SDR copy on top of the HDR one.
+   */
+  excludeItemIds?: string[];
+  /**
+   * Render the composition at this multiple of its native size.
+   *
+   * NOT the same as passing width/height: those REPLACE the canvas, so every
+   * absolute-px transform and fontSize stays where it was in a bigger frame —
+   * a caption pinned at y -616 on a 1920 canvas lands 34% down a 3840 one
+   * instead of 17.9%, and type ends up half the intended size. `scale` is
+   * Remotion's own device-pixel-ratio knob: the layout is unchanged and every
+   * pixel is rendered larger.
+   */
+  renderScale?: number;
+  /**
+   * Render only [from, to] frames, inclusive.
+   *
+   * Exists so a small change does not cost a whole pass. Adjusting one B-roll
+   * clip's brightness touches ~133 of 4143 frames; re-rendering all of them
+   * takes 25 minutes to redo work that was already correct. ProRes 4444 is
+   * all-intra, so a partial render splices into a previous one at any frame
+   * boundary with a stream copy.
+   */
+  frameRange?: [number, number];
   overlayOnly?: boolean;
+  /**
+   * Queued by the idle pre-renderer rather than by a person.
+   *
+   * A background pass exists only to make the next real export cheap, so it
+   * must never be in anyone's way: it yields the machine the moment a user
+   * export is queued, and it is cancelled rather than queued ahead of one.
+   */
+  background?: boolean;
   // Inherits `docOverride?: Project` from CanvasOverrides (15-P2 export matrix):
   // when set, the queued job renders that in-memory doc verbatim (already
   // resized + reframed to the target aspect) instead of loading the stored
@@ -339,6 +376,23 @@ let running = false;
 let activeJobId: string | null = null;
 let activeCancel: (() => void) | null = null;
 const cancelledIds = new Set<string>();
+/** Jobs the idle pre-renderer owns, so a user export can evict them. */
+const backgroundIds = new Set<string>();
+
+/** Is the renderer occupied, and by whose work? For the idle pre-renderer. */
+export function rendererState(): {
+  busy: boolean;
+  activeJobId: string | null;
+  activeIsBackground: boolean;
+  queued: number;
+} {
+  return {
+    busy: activeJobId !== null || queue.length > 0,
+    activeJobId,
+    activeIsBackground: activeJobId !== null && backgroundIds.has(activeJobId),
+    queued: queue.length,
+  };
+}
 
 /**
  * Did this error come from our own cancel, rather than a genuine failure?
@@ -350,6 +404,19 @@ const cancelledIds = new Set<string>();
  * is checked alongside this anyway, so a wording change upstream degrades to
  * "still recognised as a cancel" rather than "reported as a crash".
  */
+/**
+ * Chromium died, as opposed to the render failing on its own terms.
+ *
+ * Remotion surfaces this as a bare "Page crashed!" (or a target/session close)
+ * and it is a memory failure in practice: the same job that dies at 2 workers
+ * completes at 1. Observed twice on a 2160x3840 overlay pass — once at progress
+ * 0, once at ~33% — each time costing the whole pass.
+ */
+function isPageCrash(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /page crashed|target closed|session closed|websocket connection closed/i.test(msg);
+}
+
 function isCancelError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return msg.includes("got cancelled");
@@ -363,9 +430,12 @@ export function cancelExport(jobId: string): {
   cancelled: boolean;
   state: "rendering" | "queued" | "not-found";
 } {
-  if (activeJobId === jobId && activeCancel) {
+  if (activeJobId === jobId) {
+    // Always record the intent. A job can be claimed by the worker before it
+    // has a cancel signal to pull, and in that window the only thing that can
+    // stop it is runJob seeing its id here when it starts.
     cancelledIds.add(jobId);
-    activeCancel();
+    activeCancel?.();
     return { cancelled: true, state: "rendering" };
   }
   const idx = queue.findIndex((j) => j.jobId === jobId);
@@ -421,7 +491,20 @@ export async function enqueueExport(
   projectId: string,
   opts: ExportOpts = {},
 ): Promise<string> {
-  const jobId = `exp_${nanoid(12)}`;
+  // The prefix, not just the in-memory set, marks a background job: it survives
+  // a restart, so a pre-render cancelled by an engine reload can still be kept
+  // out of the user's export list instead of showing up there as a failure.
+  const jobId = `${opts.background ? "bg" : "exp"}_${nanoid(12)}`;
+  if (opts.background) {
+    backgroundIds.add(jobId);
+  } else {
+    // A person is waiting. Drop any speculative work rather than making them
+    // queue behind it — the pre-render is an optimisation, not a commitment.
+    for (const queued of [...queue]) {
+      if (backgroundIds.has(queued.jobId)) cancelExport(queued.jobId);
+    }
+    if (activeJobId && backgroundIds.has(activeJobId)) cancelExport(activeJobId);
+  }
   const row: ExportRow = {
     jobId,
     projectId,
@@ -436,6 +519,9 @@ export async function enqueueExport(
     status: "queued",
     progress: 0,
   });
+  // Remember what a person asked for, so the idle pre-renderer can keep that
+  // exact output warm instead of producing something unspliceable.
+  if (!opts.background) saveExportProfile(projectId, opts as unknown as Record<string, unknown>);
   queue.push({ jobId, projectId, opts });
   void drain();
   return jobId;
@@ -467,7 +553,24 @@ async function drain(): Promise<void> {
   try {
     while (queue.length > 0) {
       const job = queue.shift()!;
-      await runJob(job);
+      // Claim it synchronously. Between the shift and the point runJob sets
+      // activeJobId (which is after an await) the job is in neither place, and a
+      // cancel arriving in that window silently found nothing to stop — leaving
+      // the row at "rendering" forever with no process behind it.
+      activeJobId = job.jobId;
+      try {
+        await runJob(job);
+      } finally {
+        // runJob has early-return paths that never reach its own cleanup, and a
+        // stale activeJobId reads as "the renderer is busy" forever — which
+        // would stop the idle pre-renderer from ever running again.
+        if (activeJobId === job.jobId) {
+          activeJobId = null;
+          activeCancel = null;
+        }
+        cancelledIds.delete(job.jobId);
+        backgroundIds.delete(job.jobId);
+      }
     }
   } finally {
     running = false;
@@ -510,6 +613,48 @@ async function runJob(job: QueuedJob): Promise<void> {
     await ensureBrowser();
     const serveUrl = await getServeUrl();
 
+    // Overlay pass: strip every video track so no footage reaches Chromium,
+    // and tell the composition to drop its black plate.
+    //
+    // Built BEFORE selectComposition on purpose. Remotion resolves props at
+    // selectComposition and the returned composition carries them; handing
+    // renderMedia a different inputProps afterwards does not fully override
+    // that. Selecting with the unstripped props therefore rendered the opaque
+    // plate anyway, producing a file that had a real alpha channel and was
+    // 100% opaque inside it — every surface check passing while the output was
+    // useless. Both calls must see the same props.
+    // Strip only the BASE video track — the bottom-most one, which is the plate
+    // the HDR pipeline supplies from the original footage. Everything stacked
+    // above it (B-roll cutaways, captions) still has to be drawn, or the
+    // overlay comes back with the cutaways missing and the composite shows the
+    // talking head where a cutaway should be.
+    //
+    // Lower track index paints on top (ARCHITECTURE.md), so the base is the
+    // video track with the HIGHEST index. With a single video track this is
+    // exactly the old "drop every video track" behaviour.
+    const excluded = new Set(opts.excludeItemIds ?? []);
+    const baseTrackId = opts.overlayOnly
+      ? [...inputProps.project.tracks]
+          .filter((t: { kind: string }) => t.kind === "video")
+          .sort((a: { index: number }, b: { index: number }) => b.index - a.index)[0]?.id
+      : undefined;
+    const renderProps = opts.overlayOnly
+      ? {
+          ...inputProps,
+          project: {
+            ...inputProps.project,
+            tracks: inputProps.project.tracks
+              .filter((t: { id: string }) => t.id !== baseTrackId)
+              .map((t: { items: Array<{ id: string }> }) =>
+                excluded.size === 0
+                  ? t
+                  : { ...t, items: t.items.filter((it) => !excluded.has(it.id)) },
+              ),
+          },
+          transparent: true,
+        }
+      : inputProps;
+
     // One backend decision for the whole job: selectComposition and renderMedia
     // must agree, and the fallback has to cover both (the GPU failure shows up
     // in whichever runs first).
@@ -518,31 +663,85 @@ async function runJob(job: QueuedJob): Promise<void> {
         selectComposition({
           serveUrl,
           id: "Timeline",
-          inputProps: asProps(inputProps),
+          inputProps: asProps(renderProps as RenderInputProps),
           chromiumOptions,
         }),
       `export ${jobId} selectComposition`,
     );
 
+    // Reuse the previous pass for frames that did not change.
+    //
+    // Only the overlay/alpha path for now: ProRes 4444 is all-intra, so a
+    // splice is a stream copy landing exactly on frame boundaries. An explicit
+    // frameRange from the caller wins — it is a deliberate instruction, not
+    // something to second-guess.
+    const incremental =
+      opts.overlayOnly && !opts.frameRange
+        ? planIncremental(projectId, inputProps.project as unknown as Parameters<typeof planIncremental>[1], {
+            kind: "overlay",
+            fps: composition.fps,
+            width: Math.round(composition.width * (opts.renderScale ?? 1)),
+            height: Math.round(composition.height * (opts.renderScale ?? 1)),
+            totalFrames: composition.durationInFrames,
+          })
+        : null;
+    if (incremental) {
+      // eslint-disable-next-line no-console
+      console.log(`[lyra-render] ${jobId} ${describePlan(incremental)}`);
+    }
+
     const outputLocation = outputPathFor(jobId, opts.overlayOnly);
+    // A partial render writes the patch aside; the spliced result takes the
+    // real output path only once its frame count checks out.
+    const renderTarget = incremental ? `${outputLocation}.patch.mov` : outputLocation;
     let lastBroadcast = 0;
 
-    // Overlay pass: strip every video track so no footage reaches Chromium,
-    // and tell the composition to drop its black plate.
-    const renderProps = opts.overlayOnly
-      ? {
-          ...inputProps,
-          project: {
-            ...inputProps.project,
-            tracks: inputProps.project.tracks.filter(
-              (t: { kind: string }) => t.kind !== "video",
-            ),
-          },
-          transparent: true,
+    // Retry a Chromium crash at lower concurrency instead of failing the job.
+    // Halving until 1 costs a restart of the pass but beats losing it outright;
+    // a crash is not a deterministic failure, so re-running the same work at
+    // less memory pressure usually just completes.
+    const startConcurrency = preflightMemory(
+      composition.width,
+      composition.height,
+      opts.concurrency ?? exportConcurrency(),
+    );
+    const runRenderWithCrashBackoff = async (
+      attempt: (c: number) => Promise<unknown>,
+    ): Promise<void> => {
+      let c = startConcurrency;
+      for (;;) {
+        try {
+          await attempt(c);
+          return;
+        } catch (err) {
+          // A cancel tears Chromium down, and the error that surfaces from that
+          // teardown ("Target closed", "Session closed") is indistinguishable
+          // from a genuine crash by message alone. Without this check a
+          // cancelled render RETRIES instead of stopping — it re-enters the
+          // loop, rewrites the row to "rendering 0%", and the job never settles.
+          if (cancelledIds.has(jobId)) throw err;
+          if (!isPageCrash(err) || c <= 1) throw err;
+          const next = Math.max(1, Math.floor(c / 2));
+          // eslint-disable-next-line no-console
+          console.warn(
+            `[lyra-render] ${jobId}: Chromium crashed at concurrency ${c}; retrying at ${next}`,
+          );
+          c = next;
+          await updateExport({ ...row!, status: "rendering", progress: 0 });
+          broadcast(projectId, { type: "export:progress", jobId, status: "rendering", progress: 0 });
         }
-      : inputProps;
+      }
+    };
 
-    await withSoftwareGlFallback((chromiumOptions) => renderMedia({
+    // A cancel that arrives during setup — mezzanines, input props, browser
+    // launch — has nothing watching for it: the cancelSignal is armed but no
+    // render is listening yet, and handing renderMedia an already-fired signal
+    // left the job neither running nor settled, with its row stuck on
+    // "rendering" forever. Checking here makes that window deterministic.
+    if (cancelledIds.has(jobId)) throw new Error("Render got cancelled");
+
+    await runRenderWithCrashBackoff((renderConcurrency) =>
+      withSoftwareGlFallback((chromiumOptions) => renderMedia({
       composition,
       serveUrl,
       // ProRes 4444 is the alpha-capable codec here; CRF is an x264 concept and
@@ -550,14 +749,10 @@ async function runJob(job: QueuedJob): Promise<void> {
       ...(opts.overlayOnly
         ? { codec: "prores" as const, proResProfile: "4444" as const }
         : { codec: "h264" as const, crf: opts.crf ?? 20 }),
-      outputLocation,
+      outputLocation: renderTarget,
       inputProps: asProps(renderProps as RenderInputProps),
       chromiumOptions,
-      concurrency: preflightMemory(
-        composition.width,
-        composition.height,
-        opts.concurrency ?? exportConcurrency(),
-      ),
+      concurrency: renderConcurrency,
       // Frames go straight into the encoder, so the intermediate format only
       // affects how fast Chromium can hand each frame over. JPEG encodes
       // markedly faster than PNG and its lossiness is invisible ahead of an
@@ -566,12 +761,14 @@ async function runJob(job: QueuedJob): Promise<void> {
       // whenever colour transforms matter — so the overlay pass switches.
       // JPEG cannot carry alpha, and Remotion's own guidance is to use PNG
       // whenever colour transforms matter — so the overlay pass switches.
-      // Pixel format is left to Remotion here: ProRes 4444 selects its own
-      // alpha-capable format, and the valid list (yuv420p/yuv420p10le/
-      // yuv422p10le/yuv444p10le/yuva420p) has no 10-bit 4:4:4 alpha entry to
-      // ask for anyway.
+      //
+      // `pixelFormat` is NOT optional here. The ProRes 4444 profile only sets
+      // the container tag (ap4h); without an alpha-capable pixel format the
+      // frames encode as 4:2:2 with no alpha plane, and the result looks
+      // correct by every surface check — right codec, right tag, right size —
+      // while every pixel comes back fully opaque.
       ...(opts.overlayOnly
-        ? { imageFormat: "png" as const }
+        ? { imageFormat: "png" as const, pixelFormat: "yuva444p10le" as const }
         : { imageFormat: "jpeg" as const, jpegQuality: 90 }),
       // Bound the compositor's decoded-frame cache.
       //
@@ -601,6 +798,12 @@ async function runJob(job: QueuedJob): Promise<void> {
       timeoutInMilliseconds: 120_000,
       // Lets cancelExport() stop a render at its next checkpoint instead of
       // requiring an engine restart.
+      ...(opts.renderScale && opts.renderScale !== 1 ? { scale: opts.renderScale } : {}),
+      ...(opts.frameRange
+        ? { frameRange: opts.frameRange }
+        : incremental
+          ? { frameRange: incremental.frameRange }
+          : {}),
       cancelSignal,
       onProgress: ({ progress }) => {
         const now = Date.now();
@@ -614,7 +817,69 @@ async function runJob(job: QueuedJob): Promise<void> {
           progress,
         });
       },
-    }), `export ${jobId} renderMedia`);
+    }), `export ${jobId} renderMedia`));
+
+    // splice the patch onto the previous pass
+    //
+    // If anything about the splice does not check out — a frame count that is
+    // not exactly right, a missing base, an ffmpeg failure — the whole
+    // incremental attempt is abandoned and the job re-renders in full. The
+    // cost of being wrong here is a file that plays and is wrong somewhere in
+    // the middle, which is far more expensive than the minutes saved.
+    if (incremental) {
+      try {
+        await spliceRender({
+          basePath: incremental.basePath,
+          patchPath: renderTarget,
+          outPath: outputLocation,
+          from: incremental.frameRange[0],
+          to: incremental.frameRange[1],
+          fps: composition.fps,
+          totalFrames: incremental.totalFrames,
+        });
+        await rm(renderTarget, { force: true }).catch(() => {});
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[lyra-render] ${jobId}: splice failed (${err instanceof Error ? err.message : String(err)}) — re-rendering in full`,
+        );
+        await rm(renderTarget, { force: true }).catch(() => {});
+        await runRenderWithCrashBackoff((renderConcurrency) =>
+          withSoftwareGlFallback((chromiumOptions) => renderMedia({
+            composition,
+            serveUrl,
+            ...(opts.overlayOnly
+              ? { codec: "prores" as const, proResProfile: "4444" as const }
+              : { codec: "h264" as const, crf: opts.crf ?? 20 }),
+            outputLocation,
+            inputProps: asProps(renderProps as RenderInputProps),
+            chromiumOptions,
+            concurrency: renderConcurrency,
+            ...(opts.overlayOnly
+              ? { imageFormat: "png" as const, pixelFormat: "yuva444p10le" as const }
+              : { imageFormat: "jpeg" as const, jpegQuality: 90 }),
+            offthreadVideoCacheSizeInBytes: offthreadCacheBytes(),
+            timeoutInMilliseconds: 120_000,
+            ...(opts.renderScale && opts.renderScale !== 1 ? { scale: opts.renderScale } : {}),
+            cancelSignal,
+          }), `export ${jobId} renderMedia (full after failed splice)`));
+      }
+    }
+
+    // Record what produced this file so the NEXT render can diff against it.
+    // Only for the overlay path, which is the only one that can be spliced.
+    if (opts.overlayOnly) {
+      saveCache(projectId, {
+        project: inputProps.project as unknown as Parameters<typeof saveCache>[1]["project"],
+        outputPath: outputLocation,
+        frames: composition.durationInFrames,
+        fps: composition.fps,
+        width: Math.round(composition.width * (opts.renderScale ?? 1)),
+        height: Math.round(composition.height * (opts.renderScale ?? 1)),
+        kind: "overlay",
+        savedAt: Date.now(),
+      });
+    }
 
     // Programme limiter — the only thing that runs after renderMedia's
     // server-side audio mix, and therefore the only place a ceiling can be
@@ -646,9 +911,15 @@ async function runJob(job: QueuedJob): Promise<void> {
     // successful export into a failed one.
     const expected: InspectExpectations = {
       durationSeconds: composition.durationInFrames / composition.fps,
-      width: composition.width,
-      height: composition.height,
-      expectAudio: projectHasAudibleContent(inputProps.project),
+      // Compare against what was actually RENDERED, not the composition size.
+      // renderScale multiplies the output; without this a 2x export reports
+      // SIZE_MISMATCH against its own canvas every single time.
+      width: Math.round(composition.width * (opts.renderScale ?? 1)),
+      height: Math.round(composition.height * (opts.renderScale ?? 1)),
+      // An overlay pass has no voiceover (the base video track is excluded) and
+      // is transparent wherever nothing is drawn.
+      expectAudio: opts.overlayOnly ? false : projectHasAudibleContent(inputProps.project),
+      hasAlpha: opts.overlayOnly === true,
     };
     const report: RenderReport = await inspectRender(outputLocation, expected);
     // eslint-disable-next-line no-console

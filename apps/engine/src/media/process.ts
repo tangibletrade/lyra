@@ -162,13 +162,14 @@ export function enqueueProcessing(
   projectId: string,
   assetId: string,
   originalPath: string,
+  skipAnalysis = false,
 ): void {
   // Capture the enqueuing user so the background task (which runs OUTSIDE the
   // request's ALS scope) still sees the correct owner for its owner-scoped repo
   // reads/writes (H1). In local mode this is "local" — a transparent no-op.
   const ownerId = currentUserId();
   mediaQueue.push(() =>
-    runWithUser(ownerId, () => processAsset(projectId, assetId, originalPath)),
+    runWithUser(ownerId, () => processAsset(projectId, assetId, originalPath, skipAnalysis)),
   );
 }
 
@@ -218,6 +219,17 @@ async function processAsset(
   projectId: string,
   assetId: string,
   originalPath: string,
+  /**
+   * Skip the AI stages (transcription, vision, beats, scenes) for this asset.
+   *
+   * B-roll needs none of them: it is placed and trimmed by hand, not found by
+   * semantic search or cut against a transcript. Analysis is the most expensive
+   * part of ingest — roughly real-time per clip — so importing a folder of
+   * cutaways spends far longer analysing than doing anything the user is
+   * waiting on. Probe, proxy and thumbnail still run, which is all a clip needs
+   * to be placeable.
+   */
+  skipAnalysis = false,
 ): Promise<void> {
   const asset = await getAsset(projectId, assetId);
   if (!asset) return;
@@ -273,7 +285,7 @@ async function processAsset(
   // + scene detection + tagging) on the separate concurrency-1 AI queue. It
   // updates meta and broadcasts asset:update as each stage completes, and never
   // blocks or fails the asset itself.
-  if (asset.status === "ready") {
+  if (asset.status === "ready" && !skipAnalysis) {
     // Fire-and-forget: enqueueAnalysis is async only so callers that report
     // queue depth can await it. Processing must not block on analysis.
     void enqueueAnalysis(projectId, assetId).catch(() => {
