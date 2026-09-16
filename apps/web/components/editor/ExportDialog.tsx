@@ -264,6 +264,11 @@ export function ExportDialog({
   // Re-sync (cheap) whenever the dialog is opened, so a background poll that
   // wound down while it was closed doesn't leave a stale "done" missing.
   React.useEffect(() => {
+    if (open && projectId) void refresh();
+  }, [open, projectId, refresh]);
+
+  // How much of the last render this export can reuse. Read on open so the
+  // figure is current when the user is deciding whether to start one.
   React.useEffect(() => {
     if (!open || !projectId) return;
     let cancelled = false;
@@ -279,9 +284,6 @@ export function ExportDialog({
       cancelled = true;
     };
   }, [open, projectId]);
-
-    if (open && projectId) void refresh();
-  }, [open, projectId, refresh]);
 
   const toggle = (a: ExportAspect) => {
     setSelected((prev) => {
