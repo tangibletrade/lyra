@@ -221,7 +221,25 @@ export const TimelineComposition: React.FC<{
   return (
     <LyraProvider value={runtime}>
       <AbsoluteFill
-        style={{ backgroundColor: transparent ? "transparent" : "#000000" }}
+        style={{
+          backgroundColor: transparent ? "transparent" : "#000000",
+          /**
+           * Composition-relative viewport units.
+           *
+           * CSS vw/vh resolve against the BROWSER viewport, never the
+           * composition, and a Remotion scale transform does not change that.
+           * At export the headless viewport equals the composition, so "20vw"
+           * is 216px on a 1080 frame — but the editor Player sits in a window
+           * of some other width, where the same rule gives a different size
+           * RELATIVE TO THE FRAME. Presets sized in vw therefore measured
+           * correctly in the export while bursting out of the preview.
+           *
+           * These are the composition's own 1% units, so
+           * calc(20 * var(--vw)) means what 20vw was always meant to say.
+           */
+          ["--vw"]: `${project.width / 100}px`,
+          ["--vh"]: `${project.height / 100}px`,
+        } as React.CSSProperties}
       >
         {orderedTracks.map((track) => {
           // Track-level hide: skip the whole track (items absent from render).

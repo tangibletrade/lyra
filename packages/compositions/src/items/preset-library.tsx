@@ -131,7 +131,7 @@ const BoldStatement: React.FC<{ props: Props }> = ({ props }) => {
         style={{
           fontFamily: p.heading,
           fontWeight: 900,
-          fontSize: "clamp(64px, 15vw, 260px)",
+          fontSize: "clamp(64px, calc(15 * var(--vw)), 260px)",
           lineHeight: 0.94,
           color: p.text,
           letterSpacing: -2,
@@ -148,7 +148,7 @@ const BoldStatement: React.FC<{ props: Props }> = ({ props }) => {
           style={{
             marginTop: 22,
             fontFamily: p.body,
-            fontSize: "clamp(20px, 3vw, 42px)",
+            fontSize: "clamp(20px, calc(3 * var(--vw)), 42px)",
             fontWeight: 500,
             color: p.muted,
             opacity: eSub,
@@ -178,7 +178,7 @@ const TitleDuo: React.FC<{ props: Props }> = ({ props }) => {
         style={{
           fontFamily: p.heading,
           fontWeight: 800,
-          fontSize: "clamp(48px, 9vw, 150px)",
+          fontSize: "clamp(48px, calc(9 * var(--vw)), 150px)",
           lineHeight: 1.0,
           color: p.text,
           textTransform: "uppercase",
@@ -197,7 +197,7 @@ const TitleDuo: React.FC<{ props: Props }> = ({ props }) => {
         style={{
           fontFamily: p.heading,
           fontWeight: 800,
-          fontSize: "clamp(48px, 9vw, 150px)",
+          fontSize: "clamp(48px, calc(9 * var(--vw)), 150px)",
           lineHeight: 1.0,
           color: p.accent,
           textTransform: "uppercase",
@@ -229,7 +229,7 @@ const BoldItalicDuo: React.FC<{ props: Props }> = ({ props }) => {
           fontFamily: serif,
           fontStyle: "italic",
           fontWeight: 700,
-          fontSize: "clamp(52px, 10vw, 168px)",
+          fontSize: "clamp(52px, calc(10 * var(--vw)), 168px)",
           lineHeight: 0.98,
           color: p.text,
           transform: `translateY(${ease(e1, [0, 1], [40, 0])}px)`,
@@ -244,7 +244,7 @@ const BoldItalicDuo: React.FC<{ props: Props }> = ({ props }) => {
           fontFamily: serif,
           fontStyle: "italic",
           fontWeight: 700,
-          fontSize: "clamp(52px, 10vw, 168px)",
+          fontSize: "clamp(52px, calc(10 * var(--vw)), 168px)",
           lineHeight: 0.98,
           color: p.accent,
           alignSelf: "center",
@@ -274,7 +274,7 @@ const ElegantTitleSplit: React.FC<{ props: Props }> = ({ props }) => {
       <div
         style={{
           fontFamily: FONT.script,
-          fontSize: "clamp(64px, 12vw, 190px)",
+          fontSize: "clamp(64px, calc(12 * var(--vw)), 190px)",
           lineHeight: 1.0,
           color: p.text,
           opacity: eT,
@@ -290,7 +290,7 @@ const ElegantTitleSplit: React.FC<{ props: Props }> = ({ props }) => {
       <div
         style={{
           fontFamily: p.body,
-          fontSize: "clamp(16px, 2.4vw, 32px)",
+          fontSize: "clamp(16px, calc(2.4 * var(--vw)), 32px)",
           fontWeight: 500,
           letterSpacing: capsTracking(26),
           textTransform: "uppercase",
@@ -317,7 +317,7 @@ const KineticWords: React.FC<{ props: Props }> = ({ props }) => {
         style={{
           display: "flex",
           flexWrap: "wrap",
-          columnGap: "min(4vw, 40px)",
+          columnGap: "min(calc(4 * var(--vw)), 40px)",
           rowGap: "0.1em",
           justifyContent: "center",
           alignItems: "baseline",
@@ -352,7 +352,7 @@ const KineticWord: React.FC<{
       style={{
         fontFamily: palette.heading,
         fontWeight: 800,
-        fontSize: "clamp(40px, 7.5vw, 120px)",
+        fontSize: "clamp(40px, calc(7.5 * var(--vw)), 120px)",
         lineHeight: 1.02,
         color: highlight ? palette.accent : palette.text,
         display: "inline-block",
@@ -389,7 +389,7 @@ const QuoteBlock: React.FC<{ props: Props }> = ({ props }) => {
       <div
         style={{
           fontFamily: FONT.serifDisplay,
-          fontSize: "clamp(120px, 20vw, 300px)",
+          fontSize: "clamp(120px, calc(20 * var(--vw)), 300px)",
           lineHeight: 0.6,
           height: "0.5em",
           color: hexA(p.accent, 0.9),
@@ -404,7 +404,7 @@ const QuoteBlock: React.FC<{ props: Props }> = ({ props }) => {
           fontFamily: FONT.serifDisplay,
           fontStyle: "italic",
           fontWeight: 500,
-          fontSize: "clamp(30px, 5vw, 76px)",
+          fontSize: "clamp(30px, calc(5 * var(--vw)), 76px)",
           lineHeight: 1.22,
           color: p.text,
           opacity: eQuote,
@@ -428,7 +428,7 @@ const QuoteBlock: React.FC<{ props: Props }> = ({ props }) => {
         <div
           style={{
             fontFamily: p.body,
-            fontSize: "clamp(16px, 2vw, 28px)",
+            fontSize: "clamp(16px, calc(2 * var(--vw)), 28px)",
             fontWeight: 600,
             letterSpacing: 1.5,
             textTransform: "uppercase",
@@ -456,7 +456,7 @@ const TitleCard: React.FC<{ props: Props }> = ({ props }) => {
         style={{
           fontFamily: p.heading,
           fontWeight: 900,
-          fontSize: "clamp(56px, 11vw, 170px)",
+          fontSize: "clamp(56px, calc(11 * var(--vw)), 170px)",
           lineHeight: 0.98,
           color: p.text,
           letterSpacing: -1.5,
@@ -473,7 +473,7 @@ const TitleCard: React.FC<{ props: Props }> = ({ props }) => {
             marginTop: 20,
             fontFamily: p.body,
             fontWeight: 600,
-            fontSize: "clamp(20px, 3.2vw, 44px)",
+            fontSize: "clamp(20px, calc(3.2 * var(--vw)), 44px)",
             color: p.accent,
             opacity: e2,
             transform: `translateY(${ease(e2, [0, 1], [18, 0])}px)`,
@@ -947,7 +947,7 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
         style={{
           fontFamily: p.heading,
           fontWeight: 900,
-          fontSize: "clamp(96px, 20vw, 340px)",
+          fontSize: "clamp(96px, calc(20 * var(--vw)), 340px)",
           lineHeight: 0.9,
           color: p.accent,
           letterSpacing: -3,
@@ -965,7 +965,7 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
           style={{
             marginTop: 8,
             fontFamily: p.body,
-            fontSize: "clamp(20px, 3vw, 44px)",
+            fontSize: "clamp(20px, calc(3 * var(--vw)), 44px)",
             fontWeight: 600,
             letterSpacing: capsTracking(30),
             textTransform: "uppercase",
@@ -981,7 +981,7 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
           style={{
             marginTop: 14,
             fontFamily: p.body,
-            fontSize: "clamp(12px, 1.4vw, 22px)",
+            fontSize: "clamp(12px, calc(1.4 * var(--vw)), 22px)",
             fontWeight: 500,
             letterSpacing: capsTracking(8),
             color: hexA(p.muted, 0.75),
@@ -1053,7 +1053,7 @@ const StatRow: React.FC<{ props: Props }> = ({ props }) => {
             style={{
               marginTop: 14,
               fontFamily: p.body,
-              fontSize: "clamp(12px, 1.3vw, 20px)",
+              fontSize: "clamp(12px, calc(1.3 * var(--vw)), 20px)",
               fontWeight: 500,
               letterSpacing: capsTracking(8),
               color: hexA(p.muted, 0.75),
@@ -1660,7 +1660,7 @@ const EndCard: React.FC<{ props: Props }> = ({ props }) => {
       <div
         style={{
           color: "#ffffff",
-          fontSize: "clamp(52px, 9vw, 120px)",
+          fontSize: "clamp(52px, calc(9 * var(--vw)), 120px)",
           fontWeight: 900,
           fontFamily: p.heading,
           textAlign: "center",
@@ -1855,7 +1855,7 @@ const ConfettiBurst: React.FC<{ props: Props }> = ({ props }) => {
           style={{
             fontFamily: p.heading,
             fontWeight: 900,
-            fontSize: "clamp(56px, 11vw, 170px)",
+            fontSize: "clamp(56px, calc(11 * var(--vw)), 170px)",
             color: "#ffffff",
             textShadow: SHADOW.text,
             letterSpacing: -1,

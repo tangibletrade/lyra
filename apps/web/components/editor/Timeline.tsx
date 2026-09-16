@@ -703,7 +703,44 @@ export function Timeline({ height = 320 }: { height?: number }) {
       const audible = track.kind !== "overlay";
       const visual = track.kind !== "audio";
 
+      // The hole under the cursor on this track, if there is one. A gap is
+      // only closable when something actually follows it — trailing empty
+      // space at the end of a track is not a gap, it is the end.
+      const gapAt = (() => {
+        const sorted = [...track.items].sort((a, b) => a.start - b.start);
+        let cursor = sorted.length > 0 ? sorted[0]!.start : 0;
+        for (const it of sorted) {
+          if (it.start > cursor + 1e-3 && atTime >= cursor && atTime < it.start) {
+            return { start: +cursor.toFixed(3), end: +it.start.toFixed(3) };
+          }
+          cursor = Math.max(cursor, it.end);
+        }
+        return null;
+      })();
+
       const items: MenuItem[] = [
+        {
+          label: gapAt
+            ? `Close gap (${(gapAt.end - gapAt.start).toFixed(2)}s)`
+            : "Close gap",
+          icon: <Magnet />,
+          // Ripples every track, not just this one, so the picture, its
+          // captions and its audio stay in sync rather than sliding apart.
+          disabled: gapAt == null,
+          onSelect: () => {
+            if (!gapAt) return;
+            void runOp("rippleGap", gapAt)
+              .then(() =>
+                toast.success(
+                  `Closed ${(gapAt.end - gapAt.start).toFixed(2)}s — everything after moved up`,
+                ),
+              )
+              .catch((e) =>
+                toast.error(e instanceof Error ? e.message : "Close gap failed"),
+              );
+          },
+        },
+        { kind: "separator" },
         {
           label: "Paste clip here",
           icon: <ClipboardPaste />,
@@ -1002,8 +1039,54 @@ export function Timeline({ height = 320 }: { height?: number }) {
                   onMove={(itemId, start, trackId) => {
                     const cur = findItemById(project, itemId);
                     if (!cur) return;
-                    // optimistic local
                     const dur = cur.end - cur.start;
+
+                    // Dragging one member of a multi-selection moves the whole
+                    // selection by the same delta, keeping their spacing. Only
+                    // the dragged clip changes track — carrying the others
+                    // across lanes too would need a per-item target track and
+                    // silently reorders the stack.
+                    const sel = useEditorStore.getState().selection;
+                    const others =
+                      sel.includes(itemId) && sel.length > 1
+                        ? sel.filter((id) => id !== itemId)
+                        : [];
+                    if (others.length > 0) {
+                      const delta = start - cur.start;
+                      const moves = others
+                        .map((id) => {
+                          const it = findItemById(project, id);
+                          return it ? { id, start: it.start + delta } : null;
+                        })
+                        .filter((m): m is { id: string; start: number } =>
+                          // a clip cannot be dragged off the front of the
+                          // timeline, and one clamped item would shear the
+                          // group apart — so the whole move is refused instead
+                          m !== null && m.start >= 0,
+                        );
+                      if (moves.length !== others.length) {
+                        toast.message("Move would push a clip before 0:00");
+                        return;
+                      }
+                      let next = moveLocal(project, itemId, start, dur, trackId);
+                      for (const m of moves) {
+                        const it = findItemById(next, m.id);
+                        if (it) next = moveLocal(next, m.id, m.start, it.end - it.start, it.trackId);
+                      }
+                      patchLocal(next);
+                      void runOps([
+                        { op: "moveItem", args: { itemId, start, trackId } },
+                        ...moves.map((m) => ({
+                          op: "moveItem",
+                          args: { itemId: m.id, start: m.start },
+                        })),
+                      ]).catch((err) =>
+                        toast.error(err instanceof Error ? err.message : "move failed"),
+                      );
+                      return;
+                    }
+
+                    // optimistic local
                     patchLocal(moveLocal(project, itemId, start, dur, trackId));
                     void runOp("moveItem", { itemId, start, trackId }).catch(
                       (err) =>
@@ -1011,15 +1094,70 @@ export function Timeline({ height = 320 }: { height?: number }) {
                     );
                   }}
                   onDuplicate={duplicateAt}
-                  onTrim={(itemId, edge, timeSec) => {
+                  onTrim={(itemId, edge, timeSec, alt) => {
                     const cur = findItemById(project, itemId);
                     if (!cur) return;
                     const args =
                       edge === "start"
                         ? { itemId, start: timeSec }
                         : { itemId, end: timeSec };
-                    patchLocal(trimLocal(project, itemId, edge, timeSec));
-                    void runOp("trimItem", args).catch((err) =>
+
+                    /**
+                     * Magnetic trim: clips butted against the edge follow it.
+                     *
+                     * Without this, extending a clip just draws it OVER its
+                     * neighbour — the timeline says two things occupy the same
+                     * instant and the later one silently wins, which is both
+                     * surprising and invisible until render.
+                     *
+                     * Only clips that were actually touching the edge move, so
+                     * a deliberate gap stays a gap. Hold Alt to trim without
+                     * disturbing anything (classic overwrite).
+                     */
+                    const track = tracks.find((t) => t.id === cur.trackId);
+                    const BUTT = 1 / (project.fps || 30) + 1e-6;
+                    const delta = edge === "end" ? timeSec - cur.end : 0;
+                    const followers =
+                      track && edge === "end" && Math.abs(delta) > 0.001 && !alt
+                        ? [...track.items]
+                            .filter(
+                              (i) =>
+                                i.id !== itemId &&
+                                i.start >= cur.end - BUTT &&
+                                !(i as { locked?: boolean }).locked,
+                            )
+                            .sort((a, b) => a.start - b.start)
+                        : [];
+                    // Only ripple a genuinely contiguous run: stop at the first
+                    // real gap so clips beyond it keep their own timing.
+                    const chain: typeof followers = [];
+                    let edgeAt = cur.end;
+                    for (const f of followers) {
+                      if (f.start > edgeAt + BUTT) break;
+                      chain.push(f);
+                      edgeAt = Math.max(edgeAt, f.end);
+                    }
+                    if (chain.length > 0 && chain.some((f) => f.start + delta < 0)) {
+                      chain.length = 0;
+                    }
+
+                    let next = trimLocal(project, itemId, edge, timeSec);
+                    for (const f of chain) {
+                      const it = findItemById(next, f.id);
+                      if (it) next = moveLocal(next, f.id, f.start + delta, it.end - it.start, it.trackId);
+                    }
+                    patchLocal(next);
+                    void runOps([
+                      { op: "trimItem", args },
+                      // last-first, so a clip never transiently lands on top of
+                      // the neighbour it is about to vacate
+                      ...[...chain]
+                        .reverse()
+                        .map((f) => ({
+                          op: "moveItem",
+                          args: { itemId: f.id, start: +(f.start + delta).toFixed(4) },
+                        })),
+                    ]).catch((err) =>
                       toast.error(err instanceof Error ? err.message : "trim failed"),
                     );
                   }}
@@ -1417,7 +1555,7 @@ function TrackLane({
   snap: (t: number, excludeId?: string) => number;
   tracks: Track[];
   onMove: (itemId: string, start: number, trackId: string) => void;
-  onTrim: (itemId: string, edge: "start" | "end", timeSec: number) => void;
+  onTrim: (itemId: string, edge: "start" | "end", timeSec: number, alt: boolean) => void;
   onDuplicate: (itemId: string, start: number, trackId: string) => void;
   highlightedIds: Set<string>;
   showSnapGuide: (timeSec: number | null) => void;
@@ -1543,7 +1681,7 @@ function ClipView({
   onDragState: (active: boolean) => void;
   showSnapGuide: (timeSec: number | null) => void;
   onMove: (itemId: string, start: number, trackId: string) => void;
-  onTrim: (itemId: string, edge: "start" | "end", timeSec: number) => void;
+  onTrim: (itemId: string, edge: "start" | "end", timeSec: number, alt: boolean) => void;
   onDuplicate: (itemId: string, start: number, trackId: string) => void;
   onMenu: (e: React.MouseEvent, item: Item) => void;
   edgeScroll: (clientX: number) => void;
@@ -1574,7 +1712,12 @@ function ClipView({
   const onPointerDownBody = (e: React.PointerEvent) => {
     if (e.button === 2) return; // right-click → context menu path
     e.stopPropagation();
-    onSelect(item.id, e.shiftKey);
+    // Pressing on a clip that is ALREADY part of a multi-selection must not
+    // collapse that selection — otherwise dragging any member of a selection
+    // silently reduces it to one clip and a bulk move is impossible to even
+    // begin. Re-selecting is deferred to pointer-up, where a click that turned
+    // out not to be a drag still behaves like a plain click.
+    if (!selected || e.shiftKey) onSelect(item.id, e.shiftKey);
     if (locked) return;
     drag.current = {
       kind: "move",
@@ -1611,6 +1754,8 @@ function ClipView({
       onDragState(true);
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
     };
+
+  const altTrim = React.useRef(false);
 
   const SNAP_EPS = 0.0005;
   const onPointerMove = (e: React.PointerEvent) => {
@@ -1674,7 +1819,13 @@ function ClipView({
       const moved =
         Math.abs(p.start - d.origStart) > 0.001 ||
         targetTrack.id !== item.trackId;
-      if (!moved) return;
+      // A press that never became a drag is just a click: now that the drag is
+      // resolved, collapse a multi-selection down to this clip, which is what
+      // pointer-down deliberately did not do.
+      if (!moved) {
+        if (!e.shiftKey) onSelect(item.id, false);
+        return;
+      }
       if (targetLocked && targetTrack.id !== item.trackId) {
         toast.message("Target track is locked");
         return;
@@ -1683,9 +1834,9 @@ function ClipView({
       else onMove(item.id, p.start, targetTrack.id);
     } else if (d.kind === "trim-start") {
       if (Math.abs(p.start - item.start) > 0.001)
-        onTrim(item.id, "start", p.start);
+        onTrim(item.id, "start", p.start, altTrim.current);
     } else if (d.kind === "trim-end") {
-      if (Math.abs(p.end - item.end) > 0.001) onTrim(item.id, "end", p.end);
+      if (Math.abs(p.end - item.end) > 0.001) onTrim(item.id, "end", p.end, altTrim.current);
     }
   };
 
@@ -1879,29 +2030,33 @@ function ClipView({
           the timeline's native touch-scroll from stealing the drag. The grip
           mark (three dots) is always visible, not hover-only — hover doesn't
           exist on touch, so a hover-only affordance is invisible there. */}
+      {/* The GRAB area stays 24px wide because a 6px target is miserable to
+          hit, but the visible grip is pinned flush to the clip edge — centring
+          it in the hit box drew the handle ~9px INSIDE the clip, so the mark
+          you aim at was not the edge you were moving. */}
       <div
-        className="lyra-trim-handle group absolute left-0 top-0 z-10 flex h-full w-6 cursor-ew-resize items-center justify-center"
+        className="lyra-trim-handle group absolute left-0 top-0 z-10 flex h-full w-6 cursor-ew-resize items-center justify-start"
         style={{ touchAction: "none" }}
         onPointerDown={onPointerDownEdge("start")}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       >
         <div className="pointer-events-none h-full w-1.5 bg-black/20 group-hover:bg-black/40 group-active:bg-accent/50" />
-        <div className="pointer-events-none absolute flex flex-col gap-[3px]">
+        <div className="pointer-events-none absolute left-[1.5px] flex flex-col gap-[3px]">
           <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
           <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
           <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
         </div>
       </div>
       <div
-        className="lyra-trim-handle group absolute right-0 top-0 z-10 flex h-full w-6 cursor-ew-resize items-center justify-center"
+        className="lyra-trim-handle group absolute right-0 top-0 z-10 flex h-full w-6 cursor-ew-resize items-center justify-end"
         style={{ touchAction: "none" }}
         onPointerDown={onPointerDownEdge("end")}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       >
         <div className="pointer-events-none h-full w-1.5 bg-black/20 group-hover:bg-black/40 group-active:bg-accent/50" />
-        <div className="pointer-events-none absolute flex flex-col gap-[3px]">
+        <div className="pointer-events-none absolute right-[1.5px] flex flex-col gap-[3px]">
           <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
           <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
           <span className="h-[3px] w-[3px] rounded-full bg-white/70" />
@@ -2068,7 +2223,23 @@ function moveLocal(
 ): import("@lyra/timeline").Project {
   const item = project.tracks.flatMap((t) => t.items).find((i) => i.id === itemId);
   if (!item) return project;
-  const moved = { ...item, start, end: start + dur, trackId } as Item;
+  const delta = start - item.start;
+  const moved = {
+    ...item,
+    start,
+    end: start + dur,
+    trackId,
+    // Caption words hold ABSOLUTE timeline seconds. Leaving them behind here
+    // renders the caption EMPTY for the frames between this optimistic patch
+    // and the server response — the same failure the server-side moveItem had.
+    ...(item.type === "caption" && delta !== 0
+      ? {
+          words: (item as unknown as { words: Array<{ start: number; end: number }> }).words.map(
+            (w) => ({ ...w, start: w.start + delta, end: w.end + delta }),
+          ),
+        }
+      : {}),
+  } as Item;
   return {
     ...project,
     tracks: project.tracks.map((t) => {
