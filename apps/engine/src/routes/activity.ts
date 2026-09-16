@@ -25,6 +25,8 @@ activityRoute.get("/activity", async (c) => {
   const ai = aiQueue.snapshot();
   const exports = (await listRecentExports(12).catch(() => []))
     .filter((e) => (projectId ? e.projectId === projectId : true))
+    // idle pre-renders are not activity the user initiated
+    .filter((e) => !e.jobId.startsWith("bg_"))
     .map((e) => ({
       jobId: e.jobId,
       projectId: e.projectId,

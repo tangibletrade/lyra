@@ -43,6 +43,7 @@ import { GenerateTab } from "./GenerateTab";
 
 export function AssetPanel() {
   const projectId = useEditorStore((s) => s.projectId);
+  const [analysingAll, setAnalysingAll] = React.useState(false);
   const allAssets = useEditorStore((s) => s.assets);
   const setAssets = useEditorStore((s) => s.setAssets);
   const runOp = useEditorStore((s) => s.runOp);
@@ -205,6 +206,39 @@ export function AssetPanel() {
       toast.error(e instanceof Error ? e.message : "Could not add text");
     }
   };
+
+  // Kick analysis for one clip. Separate from the bulk action so a single
+  // keeper can be analysed without paying for the whole folder.
+  const analyseOne = async (asset: EngineAsset) => {
+    if (!projectId) return;
+    try {
+      await engine.analyzeAsset(projectId, asset.id);
+      toast.message(`Analysing ${asset.filename}…`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not start analysis");
+    }
+  };
+
+  const analyseAll = async () => {
+    if (!projectId) return;
+    setAnalysingAll(true);
+    try {
+      const { count, alreadyQueued } = await engine.analyzeMissing(projectId);
+      toast.message(
+        count > 0
+          ? `Analysing ${count} clip${count === 1 ? "" : "s"}… this runs about real time per clip.`
+          : alreadyQueued > 0
+            ? `Already analysing ${alreadyQueued} clip${alreadyQueued === 1 ? "" : "s"}.`
+            : "Nothing left to analyse.",
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not start analysis");
+    } finally {
+      setAnalysingAll(false);
+    }
+  };
+
+  const unanalysedCount = React.useMemo(() => assets.filter(isUnanalysed).length, [assets]);
 
   const removeAsset = async (asset: EngineAsset) => {
     if (!projectId) return;
@@ -405,6 +439,24 @@ export function AssetPanel() {
           />
         ) : (
           <>
+            {unanalysedCount > 0 && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-card border border-line-0 bg-bg-2 px-2.5 py-2">
+                <span className="min-w-0 text-[11px] text-ink-1">
+                  <span className="font-medium text-ink-0">
+                    {unanalysedCount} clip{unanalysedCount === 1 ? "" : "s"}
+                  </span>{" "}
+                  not analysed — no transcript, tags or search for {unanalysedCount === 1 ? "it" : "them"}.
+                </span>
+                <Button size="sm" variant="outline" onClick={analyseAll} disabled={analysingAll}>
+                  {analysingAll ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  Analyse all
+                </Button>
+              </div>
+            )}
             {assets.length === 0 && (
               <p className="mt-6 text-center text-xs text-ink-2">
                 No assets yet
@@ -418,6 +470,7 @@ export function AssetPanel() {
                   onAdd={() => addToTimeline(a)}
                   onRemove={() => removeAsset(a)}
                   onMenu={(e) => menu.open(e, () => buildAssetMenu(a))}
+                  onAnalyse={() => analyseOne(a)}
                 />
               ))}
             </div>
@@ -532,16 +585,44 @@ function KindIcon({ kind }: { kind: EngineAsset["kind"] }) {
   return <Film className="h-4 w-4 text-ink-1" />;
 }
 
+/**
+ * Imported but never analysed.
+ *
+ * Importing can skip the AI pass — it runs at roughly real time per clip, so a
+ * folder of B-roll is imported with it off and analysed later, once the keepers
+ * are known. Nothing surfaced that state though: the clip looked finished, and
+ * the features that need it (search, captions, auto-edit) just quietly did
+ * less. "ready with no analysis recorded at all" is exactly that case, and it
+ * is distinct from analysis having run and failed, which is reported already.
+ */
+function isUnanalysed(asset: EngineAsset): boolean {
+  if (asset.status !== "ready") return false;
+  if (asset.kind === "audio") return false; // an SFX needs no transcript or tags
+  const a = asset.analysis;
+  if (a?.state === "queued" || a?.state === "running") return false;
+  // Judge by OUTPUT, not by whether the pipeline left markers behind. A clip
+  // whose analysis was cancelled part-way carries some stage keys and still has
+  // no tags — it is just as unsearchable as one that never started, and the
+  // server's own analyze-missing decides the same way.
+  const wantsVision = asset.kind === "video" || asset.kind === "image";
+  const needsVision = wantsVision && (asset.tags?.length ?? 0) === 0;
+  const needsSpeech =
+    asset.kind === "video" && asset.hasAudio !== false && asset.transcript == null;
+  return needsVision || needsSpeech;
+}
+
 function AssetCard({
   asset,
   onAdd,
   onRemove,
   onMenu,
+  onAnalyse,
 }: {
   asset: EngineAsset;
   onAdd: () => void;
   onRemove: () => void;
   onMenu?: (e: React.MouseEvent) => void;
+  onAnalyse?: () => void;
 }) {
   const thumb = absoluteUrl(asset.thumbUrl);
   const processing = asset.status === "processing";
@@ -561,6 +642,7 @@ function AssetCard({
     .filter(([k, v]) => k !== "state" && k !== "error" && v === "failed")
     .map(([k]) => k);
   const analysisFailed = !processing && !failed && !analysing && failedStages.length > 0;
+  const unanalysed = isUnanalysed(asset);
   // Name the stage actually running rather than always saying "transcribing".
   // Analysis is several stages and any of them can be the slow one — a re-index
   // after a vision-model change re-embeds frames and transcribes nothing, so a
@@ -634,6 +716,10 @@ function AssetCard({
             <span className="flex items-center gap-1 text-warn" title={asset.analysis?.error}>
               <AlertTriangle className="h-3 w-3" /> {failedStages.join(", ")} failed
             </span>
+          ) : unanalysed ? (
+            <span className="flex items-center gap-1 text-ink-2">
+              <Sparkles className="h-3 w-3" /> not analysed
+            </span>
           ) : (
             <>
               {asset.kind}
@@ -649,6 +735,19 @@ function AssetCard({
           )}
         </div>
       </div>
+      {unanalysed && onAnalyse && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onAnalyse();
+          }}
+          className="rounded-control px-1.5 py-1 text-[11px] text-ink-2 opacity-0 hover:bg-accent/20 hover:text-accent group-hover:opacity-100"
+          aria-label="Analyse this clip"
+          title="Run AI analysis: transcript, tags, motion, colour"
+        >
+          Analyse
+        </button>
+      )}
       <button
         onClick={(e) => {
           e.stopPropagation();

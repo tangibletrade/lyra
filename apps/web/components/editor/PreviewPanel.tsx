@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { TimelineComposition } from "@lyra/compositions";
+import { prefetch } from "remotion";
 import {
   interpolateKeyframes,
   projectDuration,
@@ -97,6 +98,18 @@ export function PreviewPanel() {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const [box, setBox] = React.useState({ w: 0, h: 0 });
   const [zoomMode, setZoomMode] = React.useState<ZoomMode>("fit");
+  /**
+   * Fraction of full resolution the PREVIEW composites at. Purely a playback
+   * setting — export is unaffected.
+   *
+   * A real edit here is 45 cutaways, 187 captions and 42 sound effects, and the
+   * browser cannot composite that at 30fps. When it falls behind, playback runs
+   * slower than realtime and every clip feels longer than it is — which reads
+   * as an editing bug that does not exist (the exported file was verified
+   * frame-accurate while the preview was crawling). Every NLE solves this with
+   * a preview-resolution control; this is that.
+   */
+  const [previewRes, setPreviewRes] = React.useState<1 | 0.5 | 0.25>(1);
 
   // Platform preview mode + safe-zone toggle (Wave 8 Agent G).
   const [platform, setPlatform] = React.useState<PlatformId>("none");
@@ -122,6 +135,24 @@ export function PreviewPanel() {
     () => ({ project, assets: assetMap }),
     [project, assetMap],
   );
+
+  // Prefetch every audio source so a sound is already decoded when its
+  // Sequence mounts. In the preview an <Audio> element is created at the
+  // moment its clip starts and then has to fetch + decode before it can play;
+  // a 0.24s SFX (7 frames) is over before that finishes, so short hits were
+  // silently skipped while long ones played. Remotion's <Audio> reads
+  // usePreload(src) and swaps in the blob URL, so the src string here must be
+  // exactly the one in assetMap. Keyed on the joined src list, not on
+  // `assets`, so a WS asset update does not refetch everything.
+  const audioSrcKey = React.useMemo(
+    () => Object.values(assetMap).filter((a) => a.kind === "audio").map((a) => a.src).sort().join("\n"),
+    [assetMap],
+  );
+  React.useEffect(() => {
+    if (!audioSrcKey) return;
+    const handles = audioSrcKey.split("\n").map((src) => prefetch(src, { method: "blob-url" }));
+    return () => { for (const h of handles) h.free(); };
+  }, [audioSrcKey]);
 
   // Sync playhead frame → store at ~10Hz. Depends on `playerEl` (state, set
   // by setPlayerRefs) rather than reading playerRef.current directly, so this
@@ -439,9 +470,24 @@ export function PreviewPanel() {
         inputProps={inputProps as unknown as Record<string, unknown>}
         durationInFrames={durationInFrames}
         fps={fps}
-        compositionWidth={project.width}
-        compositionHeight={project.height}
+        // Compositing at a fraction of the canvas costs proportionally less per
+        // frame. Layout is unaffected: the composition scales as a whole, the
+        // same way renderScale works for export.
+        compositionWidth={Math.round(project.width * previewRes)}
+        compositionHeight={Math.round(project.height * previewRes)}
         style={{ width: "100%", height: "100%" }}
+        // No shared audio-element pool. The pool exists to dodge iOS autoplay
+        // rules by pre-mounting a handful of <audio> tags and REUSING them for
+        // whichever <Audio> is live — so the same element carries a different
+        // src every few seconds. Anything that attaches a Web Audio node to
+        // media elements (browser volume/EQ extensions do) then hits the
+        // one-source-node-per-element rule on the first reuse and throws
+        //   InvalidStateError: Failed to construct 'MediaElementAudioSourceNode'
+        // which takes the preview's sound down after the first SFX. With 0,
+        // every <Audio> owns its element for exactly the life of its Sequence,
+        // so nothing is ever reused. This is a desktop editor; iOS autoplay
+        // is not a concern here. The render path is unaffected either way.
+        numberOfSharedAudioTags={0}
         acknowledgeRemotionLicense
         clickToPlay={false}
         doubleClickToFullscreen
@@ -586,6 +632,16 @@ export function PreviewPanel() {
               Safe zones
             </button>
           )}
+          <select
+            value={String(previewRes)}
+            onChange={(e) => setPreviewRes(Number(e.target.value) as 1 | 0.5 | 0.25)}
+            className="h-7 rounded-control border border-line-1 bg-bg-2 px-1.5 text-[11px] text-ink-1 outline-none"
+            title="Preview resolution — playback only, never affects the export"
+          >
+            <option value="1">Full</option>
+            <option value="0.5">1/2</option>
+            <option value="0.25">1/4</option>
+          </select>
           <select
             value={String(zoomMode)}
             onChange={(e) => {

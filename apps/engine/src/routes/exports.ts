@@ -47,6 +47,12 @@ interface ExportBody {
    * ffmpeg instead and only the graphics come from here.
    */
   overlayOnly?: boolean;
+  /** Items to omit (HDR path: B-roll composited from its HDR original instead). */
+  excludeItemIds?: string[];
+  /** Render at N× the composition size (keeps layout; width/height do not). */
+  renderScale?: number;
+  /** Render only these frames, inclusive — for splicing into a previous pass. */
+  frameRange?: [number, number];
 }
 
 exportsRoute.post("/projects/:id/export", async (c) => {
@@ -69,6 +75,15 @@ exportsRoute.post("/projects/:id/export", async (c) => {
     concurrency: body.concurrency,
     draft: body.draft,
     overlayOnly: body.overlayOnly,
+    renderScale: typeof body.renderScale === "number" ? body.renderScale : undefined,
+    frameRange:
+      Array.isArray(body.frameRange) && body.frameRange.length === 2 &&
+      body.frameRange.every((n) => typeof n === "number")
+        ? [body.frameRange[0], body.frameRange[1]]
+        : undefined,
+    excludeItemIds: Array.isArray(body.excludeItemIds)
+      ? body.excludeItemIds.filter((x): x is string => typeof x === "string")
+      : undefined,
   });
   return c.json({ jobId });
 });
@@ -176,7 +191,10 @@ exportsRoute.get("/projects/:id/exports", async (c) => {
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(50, Math.floor(limitRaw)) : 20;
   const db = getClient();
   const res = await db.execute({
-    sql: `SELECT job_id, created_at FROM exports WHERE project_id = ? ORDER BY created_at DESC LIMIT ?`,
+    // `bg_` jobs are the idle pre-renderer's own work. They are real rows —
+    // they keep their progress and their errors — but they are not something
+    // the user asked for, so they do not belong in the user's export list.
+    sql: `SELECT job_id, created_at FROM exports WHERE project_id = ? AND job_id NOT LIKE 'bg#_%' ESCAPE '#' ORDER BY created_at DESC LIMIT ?`,
     args: [id, limit],
   });
   const jobs = await Promise.all(

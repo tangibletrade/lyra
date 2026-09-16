@@ -38,6 +38,16 @@ export interface InspectExpectations {
   width?: number;
   height?: number;
   expectAudio?: boolean;
+  /**
+   * The output carries an alpha channel (the HDR path's overlay pass).
+   *
+   * Transparency reads as black to a detector that ignores alpha, so an overlay
+   * is reported as mostly-black video — 80.9s of "black" on a 138s pass, which
+   * is just the share of the timeline with no caption or cutaway on screen.
+   * The audio checks are equally meaningless: the pass excludes the base video
+   * track, so it has no voiceover by design and is silent between SFX.
+   */
+  hasAlpha?: boolean;
 }
 
 interface JudgeOpts {
@@ -101,7 +111,10 @@ export function judgeRender(
     });
   }
 
-  if (measured.blackSpans.length > 0) {
+  // Transparency reads as black to a detector that ignores alpha, so an
+  // overlay pass reports as mostly-black video. Skip the check rather than
+  // report a defect that is the format working correctly.
+  if (!expected.hasAlpha && measured.blackSpans.length > 0) {
     const totalBlack = measured.blackSpans.reduce((sum, s) => sum + (s.end - s.start), 0);
     const first = measured.blackSpans[0]!;
     findings.push({

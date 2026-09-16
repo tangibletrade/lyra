@@ -115,6 +115,30 @@ mediaRoute.get("/*", async (c) => {
   const mime = mimeFor(filePath);
   const rangeHeader = c.req.header("range");
 
+  // Cache VALIDATORS, not just a lifetime. Media used to go out as
+  // `max-age=3600` with no ETag and no Last-Modified, which is only safe if the
+  // bytes behind a URL never change. They do: a proxy gets regenerated after a
+  // settings change, and an asset id can be reused when assets are deleted and
+  // re-imported. The browser then had no way to notice, and because video is
+  // fetched with Range requests it would happily splice cached bytes from the
+  // OLD file onto fresh bytes from the new one — which decodes as garbage and
+  // shows up as a clip that silently refuses to play (PIPELINE_ERROR_DECODE).
+  //
+  // size + mtime is enough to identify a build of a file here, and
+  // must-revalidate keeps the cache useful (a 304 costs almost nothing) while
+  // making staleness impossible.
+  const etag = `"${size.toString(16)}-${Math.floor(fileStat.mtimeMs).toString(16)}"`;
+  const lastModified = new Date(fileStat.mtimeMs).toUTCString();
+  const cacheHeaders = {
+    ETag: etag,
+    "Last-Modified": lastModified,
+    "Cache-Control": "public, max-age=0, must-revalidate",
+  };
+  // A matching validator means the client already holds these exact bytes.
+  if (c.req.header("if-none-match") === etag) {
+    return new Response(null, { status: 304, headers: { ...cacheHeaders, "Accept-Ranges": "bytes" } });
+  }
+
   if (rangeHeader) {
     const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
     if (match) {
@@ -151,7 +175,7 @@ mediaRoute.get("/*", async (c) => {
           "Content-Range": `bytes ${start}-${end}/${size}`,
           "Accept-Ranges": "bytes",
           "Content-Length": String(chunkSize),
-          "Cache-Control": "public, max-age=3600",
+          ...cacheHeaders,
         },
       });
     }
@@ -167,7 +191,7 @@ mediaRoute.get("/*", async (c) => {
       "Content-Type": mime,
       "Content-Length": String(size),
       "Accept-Ranges": "bytes",
-      "Cache-Control": "public, max-age=3600",
+      ...cacheHeaders,
     },
   });
 });

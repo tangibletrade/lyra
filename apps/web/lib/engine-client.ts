@@ -1350,6 +1350,71 @@ export const engine = {
    * way to recover assets whose first pass failed (e.g. a model download that
    * could not complete). Queued server-side; watch `asset:update` for progress.
    */
+  /**
+   * Document states that render plausibly and are wrong — caption words that
+   * drifted out of their own window, clips covered by later ones, holes in the
+   * picture. Read-only; `fixProject` applies the repairs marked safe.
+   */
+  diagnoseProject: (id: string) =>
+    req<{
+      findings: Array<{
+        code: string;
+        severity: "error" | "warn";
+        message: string;
+        itemId?: string;
+        trackId?: string;
+        autoFixable: boolean;
+      }>;
+      errors: number;
+      warnings: number;
+      autoFixable: number;
+    }>(`/api/projects/${encodeURIComponent(id)}/diagnose`),
+
+  fixProject: (id: string) =>
+    req<{ version?: number; applied?: number; message?: string }>(
+      `/api/projects/${encodeURIComponent(id)}/diagnose/fix`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
+  /**
+   * Which frames the last render still covers and which the next one owes.
+   *
+   * Feeds the strip above the timeline. Safe to poll on edits — the server
+   * side is a hash-compare of two in-memory documents.
+   */
+  renderStatus: (id: string, kind = "overlay") =>
+    req<{
+      kind: string;
+      reusable: boolean;
+      fps: number;
+      totalFrames: number;
+      durationSeconds: number;
+      clean: Array<{ from: number; to: number }>;
+      dirty: Array<{ from: number; to: number }>;
+      dirtyFraction: number;
+      cleanTrackIds: string[];
+      dirtyTrackIds: string[];
+      invalidatedBy: string[];
+      cachedAt: number | null;
+      prerenderEnabled: boolean;
+    }>(
+      `/api/projects/${encodeURIComponent(id)}/render-status?kind=${encodeURIComponent(kind)}`,
+    ),
+
+  /** Turn idle pre-rendering on or off for this project. */
+  setPrerender: (id: string, enabled: boolean) =>
+    req<{ enabled: boolean }>(
+      `/api/projects/${encodeURIComponent(id)}/prerender`,
+      { method: "POST", body: JSON.stringify({ enabled }) },
+    ),
+
+  /** Render the stale part now instead of waiting for the idle window. */
+  runPrerender: (id: string) =>
+    req<{ action: string; jobId?: string; dirtyFraction?: number }>(
+      `/api/projects/${encodeURIComponent(id)}/prerender/run`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+
   analyzeMissing: (id: string, force = false) =>
     req<{
       queued: string[];
@@ -1396,6 +1461,17 @@ export const engine = {
       draft?: boolean;
       /** Overlays only, on alpha (ProRes 4444 .mov) — for compositing over HDR footage. */
       overlayOnly?: boolean;
+      /**
+       * Render at N× the composition size. Prefer this over width/height for a
+       * plain resolution bump: width/height replace the canvas and leave
+       * absolute-px transforms and font sizes where they were, so the layout
+       * silently reflows. renderScale keeps the layout and renders more pixels.
+       */
+      renderScale?: number;
+      /** Render only [from, to] frames — for splicing into a previous pass. */
+      frameRange?: [number, number];
+      /** Items to omit from this render. */
+      excludeItemIds?: string[];
     },
   ) =>
     req<{ jobId: string }>(`/api/projects/${encodeURIComponent(id)}/export`, {

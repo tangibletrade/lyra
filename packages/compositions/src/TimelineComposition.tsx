@@ -133,11 +133,27 @@ export function captionEndOverrides(items: readonly Item[]): {
     .slice()
     .sort((a, b) => a.start - b.start);
 
-  let activeId: string | null = null;
-  let activeStart = 0;
-  let activeEnd = -Infinity;
+  // Clip only WITHIN a band. This rule exists so two captions never pile up on
+  // top of each other, which is a position problem, not a timing one: captions
+  // parked on different rows cannot collide, so one must not be allowed to cut
+  // the other short. Without this, holding a caption on screen past its words
+  // (a stat that lingers while the narration continues below it) is impossible
+  // — the next caption silently truncates it the instant it starts.
+  //
+  // Bands are bucketed rather than compared exactly so that a few px of drift
+  // still counts as the same row. A project where every caption shares one
+  // transform collapses to a single bucket and behaves exactly as before.
+  const bandOf = (it: Item): number =>
+    Math.round((((it as { transform?: { y?: number } }).transform?.y ?? 0) as number) / 50);
+
+  const activeByBand = new Map<number, { id: string; start: number; end: number }>();
 
   for (const cur of captions) {
+    const band = bandOf(cur);
+    const prev = activeByBand.get(band);
+    const activeId = prev?.id ?? null;
+    const activeStart = prev?.start ?? 0;
+    const activeEnd = prev?.end ?? -Infinity;
     if (activeId !== null && cur.start < activeEnd) {
       const clippedEnd = Math.max(activeStart, cur.start);
       if (clippedEnd <= activeStart) {
@@ -146,12 +162,10 @@ export function captionEndOverrides(items: readonly Item[]): {
         overrides.set(activeId, clippedEnd);
       }
     }
-    // `cur` becomes the new tail of the timeline regardless of whether it
-    // just won an overlap — a caption that wins against its predecessor can
-    // still be clipped or hidden by the one that comes after it.
-    activeId = cur.id;
-    activeStart = cur.start;
-    activeEnd = cur.end;
+    // `cur` becomes the new tail of ITS band regardless of whether it just won
+    // an overlap — a caption that wins against its predecessor can still be
+    // clipped or hidden by the one that comes after it.
+    activeByBand.set(band, { id: cur.id, start: cur.start, end: cur.end });
   }
 
   return { overrides, hidden };

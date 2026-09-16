@@ -24,6 +24,13 @@ import { suggestBroll } from "../ai/broll.js";
 import { reframeProject } from "../ai/reframe.js";
 import { duckProject } from "../ai/ducking.js";
 import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
+import { diagnoseProject, autoFixes, type Diagnosis } from "@lyra/timeline";
+import { renderStatus } from "../render/status.js";
+import {
+  isPrerenderEnabled,
+  setPrerenderEnabled,
+  maybePrerender,
+} from "../render/prerender.js";
 import {
   pushUndoSnapshot,
   clearHistory,
@@ -525,6 +532,140 @@ projectsRoute.post("/:id/ops/batch", async (c) => {
     return c.json({ error: { code: "INVALID_ARGS", message: "Missing ops array" } }, 400);
   }
   return runOps(c, id, body.ops);
+});
+
+/* ------------------------------ text-based cut ----------------------------- */
+
+/**
+ * Cut a span of TIME out of the edit and close the hole, everywhere.
+ *
+ * This is the primitive behind transcript editing: the client knows which words
+ * a user selected and the timeline seconds they occupy, and this removes that
+ * span from every track at once — picture, captions and cutaways together.
+ *
+ * Deleting on one track alone is what makes an edit drift: the footage moves
+ * and the captions written for it do not. `rippleGap` handles the awkward
+ * cases (items straddling the cut, captions whose words carry absolute
+ * timeline seconds) that were each discovered the hard way.
+ *
+ * Body: `{ ranges: [{ start, end }, ...] }`, in timeline seconds.
+ *
+ * Ranges are applied LAST-FIRST so earlier ones keep the coordinates the caller
+ * measured; applying front-to-back would shift every later range by the length
+ * of the ones already removed.
+ */
+projectsRoute.post("/:id/cut-range", async (c) => {
+  const id = c.req.param("id");
+  if (!(await getProject(id))) {
+    return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  }
+  let body: { ranges?: Array<{ start?: unknown; end?: unknown }> } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    return c.json({ error: { code: "INVALID_ARGS", message: "Body must be JSON" } }, 400);
+  }
+  const ranges = (body.ranges ?? [])
+    .map((r) => ({ start: Number(r.start), end: Number(r.end) }))
+    .filter((r) => Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start)
+    .sort((a, b) => a.start - b.start);
+  if (ranges.length === 0) {
+    return c.json({ error: { code: "INVALID_ARGS", message: "ranges must contain at least one {start,end}" } }, 400);
+  }
+  // Merge overlaps first: two ranges that touch would otherwise have the second
+  // one's coordinates invalidated by the first removal.
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const r of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && r.start <= last.end + 1e-6) last.end = Math.max(last.end, r.end);
+    else merged.push({ ...r });
+  }
+  const ops: OpSpec[] = merged
+    .slice()
+    .reverse()
+    .map((r) => ({ op: "rippleGap", args: { start: r.start, end: r.end } }));
+  return runOps(c, id, ops);
+});
+
+/* ------------------------------- render state ------------------------------ */
+
+/**
+ * Which frames the last render still covers, and which the next one owes.
+ *
+ * Drives the strip above the timeline. Cheap enough to call on every edit: it
+ * is a hash-compare of two in-memory documents, no I/O beyond reading the
+ * cache record.
+ */
+projectsRoute.get("/:id/render-status", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const kind = c.req.query("kind") ?? "overlay";
+  return c.json({
+    ...renderStatus(id, row.project, { kind }),
+    prerenderEnabled: isPrerenderEnabled(id),
+  });
+});
+
+/** Turn idle pre-rendering on or off for this project. */
+projectsRoute.post("/:id/prerender", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as { enabled?: boolean };
+  setPrerenderEnabled(id, body.enabled === true);
+  return c.json({ enabled: isPrerenderEnabled(id) });
+});
+
+/** Run a pre-render now rather than waiting for the idle window. */
+projectsRoute.post("/:id/prerender/run", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  return c.json(await maybePrerender(id, { force: true }));
+});
+
+/* --------------------------------- diagnose -------------------------------- */
+
+/**
+ * Report document states that render plausibly and are wrong.
+ *
+ * Every check behind this shipped a broken file at least once and was invisible
+ * in the editor: captions whose words drifted out of their own window and
+ * rendered blank, clips on screen for a third of their timeline length because
+ * a later one covered them, holes in the picture track. They are cheap to
+ * detect and expensive to notice by eye, which is exactly the trade a check
+ * should take.
+ *
+ * Read-only. `?fix=1` applies the findings marked safe — those whose repair is
+ * provably invisible, like re-syncing caption words to the box they already
+ * occupy. Anything requiring judgement (closing a gap moves the rest of the
+ * video; deleting a 5-frame clip is a taste call) is reported with its fix
+ * attached but never applied unattended.
+ */
+projectsRoute.get("/:id/diagnose", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const findings = diagnoseProject(row.project, { fps: row.project.fps });
+  return c.json({
+    findings,
+    errors: findings.filter((f: Diagnosis) => f.severity === "error").length,
+    warnings: findings.filter((f: Diagnosis) => f.severity === "warn").length,
+    autoFixable: findings.filter((f: Diagnosis) => f.autoFixable).length,
+  });
+});
+
+projectsRoute.post("/:id/diagnose/fix", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const findings = diagnoseProject(row.project, { fps: row.project.fps });
+  const ops = autoFixes(findings);
+  if (ops.length === 0) {
+    return c.json({ applied: 0, findings, message: "Nothing safe to fix automatically." });
+  }
+  return runOps(c, id, ops as OpSpec[]);
 });
 
 /* ------------------------------ detect fillers ---------------------------- */
