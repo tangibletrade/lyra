@@ -256,3 +256,42 @@ parked somewhere plausible.
   exist.
 - **Everything above is still document-level.** No finished render has been
   reviewed. That remains the largest gap.
+
+### Round 2 — 2026-09-17
+
+| item | state |
+|---|---|
+| anchors automatic | **done** — `autoAnchor` runs inside `applyOps` |
+| `audioRole` at ingest | **done** — set from what is known (sfx, speech); unknown stays unknown |
+| §6 watchdog | **partly** — writes fenced, zombies counted; still not killable |
+
+**Anchors are now automatic.** `applyOps` pins a newly added overlay to the
+footage under it and drags anchored overlays along when the picture is retimed.
+Two rules, and the distinction is the design: an overlay the USER moved is
+re-aimed (its anchor is rewritten — dragging it back would make the feature an
+obstacle), while a PICTURE change moves everything else that is anchored.
+Un-anchored items are never touched, so existing projects are unaffected until
+something pins them. Verified through the HTTP path: a card auto-pinned on add,
+then followed a clip extension from 12s to 16s with its duration intact.
+
+**`audioRole` is set at analysis** from what is actually known — a library SFX,
+or audio that came back with real speech. Instrumentals and silent voice memos
+stay unknown rather than guessed, because a wrong role is worse than none, and
+unknowns still fall through to the speech guard.
+
+**Watchdog, honestly.** The native call still cannot be killed — that needs the
+worker process the audit asked for. What changed: a timed-out job can no longer
+WRITE. Transcription is the long call and was the one gap, since by the time it
+returns the queue may have re-run the same asset in the slot it vacated, and
+the stale result would have silently overwritten the newer one. The queue also
+exposes `abandoned` — timed-out work still running outside the concurrency
+limit — so "the memory limit is not really a limit" is now visible instead of
+being a thing you have to know.
+
+### Still open after round 2
+
+- **Killable inference worker** (§6 proper fix).
+- **§5 second half** — ask the director for a revised selection instead of
+  appending heuristic beats when the target is missed.
+- **No finished render has been reviewed.** Unchanged, and still the largest
+  gap: every fix above is verified at the document or API level.

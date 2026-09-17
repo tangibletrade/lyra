@@ -526,8 +526,24 @@ async function analyzeAsset(
               `speech triage for ${assetId}: ${t.speechSeconds.toFixed(0)}s of speech in ${t.duration.toFixed(0)}s across ${t.regions} region(s) — transcribing ${((100 * t.speechSeconds) / Math.max(1, t.duration)).toFixed(0)}%`,
             ),
         });
+        // Fence the write, not just the next stage. Transcription is the long
+        // native call, so it is the one most likely to outlive its deadline —
+        // and by the time it returns the queue may have re-run this very asset
+        // in the slot it vacated. Writing here would overwrite the newer result
+        // with a stale one, silently.
+        if (deadline.expired) return;
         asset.transcript = transcript;
         if (transcript.language) asset.language = transcript.language;
+        // Record what this audio IS, from what we now actually know, so music
+        // selection stops inferring it from duration and tempo. Only the
+        // certain cases are set: a library SFX, and audio that came back with
+        // real speech. Everything else stays unknown rather than guessed —
+        // an instrumental and a silent voice memo are indistinguishable here,
+        // and a wrong role is worse than no role.
+        if (asset.kind === "audio" && !asset.audioRole) {
+          if (asset.sfxName) asset.audioRole = "sfx";
+          else if (transcript.words.length >= 3) asset.audioRole = "voice";
+        }
         // Embed utterances for semantic (spoken-word) search.
         try {
           const utts = transcript.utterances;

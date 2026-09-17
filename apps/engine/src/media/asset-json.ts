@@ -57,6 +57,8 @@ export interface AssetJson {
   };
   /** Names the library sound effect this asset is a copy of, if any. */
   sfxName?: string;
+  /** What this audio is for, when known. Drives music selection. */
+  audioRole?: "music" | "voice" | "sfx" | "ambience";
   /** Wave 5: style/inspiration reference flag. */
   isReference?: boolean;
   /** Wave 5: derived transparent PNG URL after background removal. */
@@ -140,6 +142,7 @@ export function toAssetJson(a: AssetMeta): AssetJson {
     mezzanineUrl: a.mezzanineUrl,
     keyframeStats: a.keyframeStats,
     sfxName: a.sfxName,
+    audioRole: a.audioRole,
     isReference: a.isReference,
     backgroundRemoved: a.backgroundRemoved,
     audioFixedUrl: a.audioFixedUrl,

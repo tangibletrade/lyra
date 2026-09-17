@@ -115,3 +115,80 @@ export function resyncAnchored(project: Project, tolerance = 0.02): ResyncResult
   moves.sort((a, b) => b.to - a.to);
   return { moves, orphaned };
 }
+
+/* -------------------------------------------------------------------------- */
+/* Automatic maintenance                                                      */
+/* -------------------------------------------------------------------------- */
+
+/** Did the picture's timing change between two versions of the doc? */
+function pictureMoved(before: Project, after: Project): boolean {
+  const key = (p: Project) =>
+    picture(p)
+      .map((c) => `${c.id}:${c.start}:${c.end}:${c.trimStart}:${c.trimEnd}:${speedOf(c)}`)
+      .join("|");
+  return key(before) !== key(after);
+}
+
+/**
+ * Keep anchors true across an edit, without fighting the person editing.
+ *
+ * Two rules, and the distinction between them is the whole design:
+ *
+ *   - An overlay the user just MOVED has been re-aimed on purpose. Its anchor
+ *     is rewritten to wherever it now sits; dragging it back would make the
+ *     feature an obstacle.
+ *   - When the PICTURE's timing changes, every other anchored overlay follows
+ *     the footage it was pinned to. This is the case that kept breaking by
+ *     hand: extend a clip and the cards downstream silently annotate the wrong
+ *     thing.
+ *
+ * Overlays with no anchor are never touched, so existing projects behave
+ * exactly as before until something pins them.
+ */
+export function autoAnchor(before: Project, after: Project, touchedIds: readonly string[] = []): Project {
+  const touched = new Set(touchedIds);
+  const picturePresent = picture(after).length > 0;
+  if (!picturePresent) return after;
+
+  // 1. (Re)pin overlays the caller just added or moved.
+  let next: Project = {
+    ...after,
+    tracks: after.tracks.map((track) => {
+      if (track.kind === "video") return track;
+      return {
+        ...track,
+        items: track.items.map((item) => {
+          const existing = (item as { anchor?: unknown }).anchor;
+          const isNew = !before.tracks.some((t) => t.items.some((i) => i.id === item.id));
+          if (!isNew && !(touched.has(item.id) && existing)) return item;
+          const a = anchorOf(after, item);
+          return a ? ({ ...item, anchor: a } as typeof item) : item;
+        }),
+      };
+    }),
+  };
+
+  // 2. Everything else anchored follows the footage.
+  if (pictureMoved(before, after)) {
+    const { moves } = resyncAnchored(next);
+    const byId = new Map(moves.filter((m) => !touched.has(m.itemId)).map((m) => [m.itemId, m.to]));
+    if (byId.size > 0) {
+      next = {
+        ...next,
+        tracks: next.tracks.map((track) =>
+          track.kind === "video"
+            ? track
+            : {
+                ...track,
+                items: track.items.map((item) => {
+                  const to = byId.get(item.id);
+                  if (to === undefined) return item;
+                  return { ...item, start: to, end: to + (item.end - item.start) } as typeof item;
+                }),
+              },
+        ),
+      };
+    }
+  }
+  return next;
+}

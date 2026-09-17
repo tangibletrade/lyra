@@ -15,7 +15,19 @@
  * changes is that it no longer blocks the line.
  */
 
-type Task = () => Promise<void>;
+/**
+ * A queued unit of work.
+ *
+ * `isAbandoned()` tells the task that its deadline passed and the queue moved
+ * on WITHOUT it. The work itself cannot be stopped — these are long native
+ * calls (Whisper, ONNX) with no cancellation token — so the next best thing is
+ * that a zombie never writes. Check it immediately before persisting anything;
+ * results computed against state the queue has since reused are stale by
+ * definition, and writing them silently overwrites whatever ran in the slot
+ * afterwards.
+ */
+export type TaskContext = { isAbandoned: () => boolean };
+type Task = (ctx: TaskContext) => Promise<void>;
 
 export interface AiJobOptions {
   /** Give up waiting on the job after this long. Default AI_JOB_TIMEOUT_MS. */
@@ -50,6 +62,12 @@ export interface AiQueueSnapshot {
   queued: string[];
   /** Jobs the watchdog gave up on since boot. */
   timedOut: number;
+  /**
+   * Timed-out jobs whose native call is STILL RUNNING while the queue has
+   * moved on. The concurrency limit does not bound these, so a non-zero value
+   * means more heavy work is in flight than the memory limit allows.
+   */
+  abandoned: number;
 }
 
 /**
@@ -67,6 +85,7 @@ export class AiQueue {
   private queue: Entry[] = [];
   private activeEntries = new Set<Entry>();
   private timedOutCount = 0;
+  private abandoned = 0;
   private seq = 0;
   constructor(
     private readonly concurrency: number,
@@ -120,6 +139,9 @@ export class AiQueue {
         deadlineAt: (e.startedAt ?? Date.now()) + e.timeoutMs,
       })),
       queued: this.queue.map((e) => e.label),
+      // Jobs whose deadline passed and whose slot was reused, but whose native
+      // call is still running. The concurrency limit does not bound these.
+      abandoned: this.abandoned,
       timedOut: this.timedOutCount,
     };
   }
@@ -130,7 +152,7 @@ export class AiQueue {
       entry.startedAt = Date.now();
       this.activeEntries.add(entry);
 
-      const work = entry.task().catch(() => {
+      const work = entry.task({ isAbandoned: () => entry.timedOut === true }).catch(() => {
         /* task owns its errors; never crash the queue */
       });
 
@@ -139,6 +161,7 @@ export class AiQueue {
         timer = setTimeout(() => {
           entry.timedOut = true;
           this.timedOutCount++;
+          this.abandoned++;
           // eslint-disable-next-line no-console
           console.warn(
             `[lyra-ai] "${entry.label}" exceeded its ${Math.round(entry.timeoutMs / 1000)}s deadline — releasing the queue`,
@@ -150,6 +173,11 @@ export class AiQueue {
         }, entry.timeoutMs);
         // Never keep the process alive just to time out an idle job.
         timer.unref?.();
+      });
+
+      // When the abandoned work eventually settles, stop counting it.
+      void work.finally(() => {
+        if (entry.timedOut) this.abandoned = Math.max(0, this.abandoned - 1);
       });
 
       Promise.race([work, deadline]).finally(() => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { addItem, addTrack, emptyProject, sourceAt, timelineAt, anchorOf, resyncAnchored, type Project } from "../index.js";
+import { addItem, addTrack, emptyProject, sourceAt, timelineAt, anchorOf, resyncAnchored, autoAnchor, type Project } from "../index.js";
 
 /** Two picture clips from one asset, plus an overlay track. */
 function fixture(opts: { speed?: number } = {}): Project {
@@ -77,5 +77,53 @@ describe("resyncAnchored", () => {
     const p = card(fixture(), 12);
     const item = p.tracks.flatMap((t) => t.items).find((i) => i.id === "card")!;
     expect(anchorOf(p, item)).toEqual({ assetId: "vid", sourceTime: 202 });
+  });
+});
+
+describe("autoAnchor", () => {
+  const move = (p: Project, id: string, start: number): Project => ({
+    ...p, tracks: p.tracks.map((t) => ({ ...t,
+      items: t.items.map((i) => i.id === id ? { ...i, start, end: start + (i.end - i.start) } : i) })) });
+
+  it("pins a newly added overlay to the footage under it", () => {
+    const before = fixture();
+    const after = card(before, 12);
+    const out = autoAnchor(before, after, ["card"]);
+    const item = out.tracks.flatMap((t) => t.items).find((i) => i.id === "card")!;
+    expect((item as { anchor?: unknown }).anchor).toEqual({ assetId: "vid", sourceTime: 202 });
+  });
+
+  it("re-aims the anchor when the USER moves the overlay — it does not drag it back", () => {
+    const before = card(fixture(), 3, { assetId: "vid", sourceTime: 103 });
+    const after = move(before, "card", 12);
+    const out = autoAnchor(before, after, ["card"]);
+    const item = out.tracks.flatMap((t) => t.items).find((i) => i.id === "card")!;
+    expect(item.start).toBe(12);                                    // stays where it was put
+    expect((item as { anchor?: unknown }).anchor).toEqual({ assetId: "vid", sourceTime: 202 });
+  });
+
+  it("drags anchored overlays along when the PICTURE is retimed", () => {
+    const before = card(fixture(), 3, { assetId: "vid", sourceTime: 103 });
+    const after: Project = { ...before, tracks: before.tracks.map((t) => t.id !== "v" ? t : {
+      ...t, items: t.items.map((i) => i.id === "a" ? { ...i, start: 5, end: 15 } : i) }) };
+    const out = autoAnchor(before, after, ["a"]);
+    expect(out.tracks.flatMap((t) => t.items).find((i) => i.id === "card")!.start).toBe(8);
+  });
+
+  it("leaves un-anchored overlays alone, so old projects are unaffected", () => {
+    const before = card(fixture(), 3);                              // no anchor
+    const after: Project = { ...before, tracks: before.tracks.map((t) => t.id !== "v" ? t : {
+      ...t, items: t.items.map((i) => i.id === "a" ? { ...i, start: 5, end: 15 } : i) }) };
+    const out = autoAnchor(before, after, ["a"]);
+    expect(out.tracks.flatMap((t) => t.items).find((i) => i.id === "card")!.start).toBe(3);
+  });
+
+  it("preserves item duration when it follows the footage", () => {
+    const before = card(fixture(), 3, { assetId: "vid", sourceTime: 103 });
+    const after: Project = { ...before, tracks: before.tracks.map((t) => t.id !== "v" ? t : {
+      ...t, items: t.items.map((i) => i.id === "a" ? { ...i, start: 5, end: 15 } : i) }) };
+    const out = autoAnchor(before, after, ["a"]);
+    const item = out.tracks.flatMap((t) => t.items).find((i) => i.id === "card")!;
+    expect(item.end - item.start).toBe(2);
   });
 });

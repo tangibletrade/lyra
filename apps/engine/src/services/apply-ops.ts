@@ -1,4 +1,4 @@
-import { Project, OpError, findItem } from "@lyra/timeline";
+import { Project, OpError, findItem, autoAnchor } from "@lyra/timeline";
 import {
   getProject,
   saveProject,
@@ -95,6 +95,20 @@ export async function applyOps(
     }
     throw err;
   }
+
+  // Keep overlays attached to the footage they annotate.
+  //
+  // An overlay's position is a timeline second but its meaning is a moment in
+  // the footage, so every move or retime of the picture pulled the two apart —
+  // a price card onto a different dish, a caption onto different words. This
+  // repairs that as part of the edit rather than leaving it to be noticed
+  // later. Items with no anchor are untouched, so existing projects are
+  // unaffected until something pins them.
+  project = autoAnchor(
+    before,
+    project,
+    specs.map((sp) => (sp.args as { itemId?: string })?.itemId).filter((x): x is string => !!x),
+  );
 
   // Wave 7F auto-checkpoint policy: durably snapshot the PRE-mutation doc
   // before this mutation lands (every 20 ops, or 5-min-stale with ops since).
