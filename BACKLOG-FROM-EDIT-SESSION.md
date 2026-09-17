@@ -449,3 +449,9 @@ surfaced only because cancelling renders became routine.
 Not covered by tests: the queue's cancel paths are integration-only (they need
 Remotion and a browser), so they were verified by running them, not asserted.
 The pure parts — diffing, range inversion, cache-shape rejection — have 22 tests.
+
+---
+
+> **Superseded in part by [QUALITY-BACKLOG.md](QUALITY-BACKLOG.md)** — the
+> 2026-09-16 audit, what it turned up, and the verification lesson behind it.
+> Start there for what to build next.

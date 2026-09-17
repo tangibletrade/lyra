@@ -111,6 +111,13 @@ export interface StoryDraftPlan {
   assetsUsed: string[];
   /** Whether the judge's verdict shaped this cut, and its notes. */
   judged?: { provider: string; notes: string };
+  /**
+   * How the director's selection was extended to reach the target: the beats it
+   * chose, and how many heuristic beats were appended after them. Surfaced
+   * because a cut that is half-chosen and half-filled should say so, rather
+   * than presenting itself as the director's work.
+   */
+  selection?: { judgedBeats: number; appendedBeats: number };
   /** Footage that contributed nothing, with why — surfaced so "it ignored my
    *  clip" is answerable without reading the planner. */
   assetsSkipped: Array<{ assetId: string; filename: string; reason: string }>;
@@ -634,25 +641,25 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
   }
 
   /* -------------------------------- order -------------------------------- */
-  // Judged body keeps the judge's order; heuristic fillers slot in at their
-  // chronological position between judged neighbours (or all in shot order
-  // when there is no verdict).
+  /**
+   * The judge's body stays CONTIGUOUS and in its own order.
+   *
+   * Fillers used to be spliced in at their chronological position between
+   * judged beats, which quietly undid the selection: material the director had
+   * rejected came back, and — worse — a beat could land between a question and
+   * its answer, because chronological order says nothing about whether two
+   * judged beats belong together. Adjacency is part of what the judge decided.
+   *
+   * So heuristic fill now runs AFTER the judged sequence rather than through
+   * it. When there is no verdict the planner owns the order and fillers play
+   * in shot order exactly as before.
+   */
   const fillers = chosen
     .filter((c) => c.role !== "hook" && c.role !== "payoff" && !judgedBody.includes(c))
     .sort((a, b) => a.sourceOrder - b.sourceOrder || a.sourceTime - b.sourceTime);
-  const middle: Candidate[] = [];
-  if (judgedBody.length === 0) {
-    middle.push(...fillers);
-  } else {
-    const key = (c: Candidate): number => c.sourceOrder * 1e6 + c.sourceTime;
-    let fi = 0;
-    for (let i = 0; i < judgedBody.length; i++) {
-      const j = judgedBody[i]!;
-      while (fi < fillers.length && key(fillers[fi]!) < key(j)) middle.push(fillers[fi++]!);
-      middle.push(j);
-    }
-    while (fi < fillers.length) middle.push(fillers[fi++]!);
-  }
+  const middle: Candidate[] =
+    judgedBody.length === 0 ? [...fillers] : [...judgedBody, ...fillers];
+  const filledAfterJudge = judgedBody.length > 0 ? fillers.length : 0;
   const ordered: Candidate[] = [
     ...chosen.filter((c) => c.role === "hook"),
     ...middle,
@@ -714,6 +721,10 @@ export function planStoryDraft(input: StoryDraftInput): StoryDraftPlan {
     judged:
       verdict && (judgedHook || judgedPayoff || judgedBody.length > 0)
         ? { provider: verdict.provider, notes: verdict.notes }
+        : undefined,
+    selection:
+      judgedBody.length > 0
+        ? { judgedBeats: judgedBody.length, appendedBeats: filledAfterJudge }
         : undefined,
   };
 }

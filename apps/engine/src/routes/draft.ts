@@ -56,8 +56,35 @@ export interface DraftStageReport {
  * Both of those returned the same shape before: an ops array and a list of
  * stage reports, every one of which might say "skipped".
  */
+/**
+ * What the build actually produced.
+ *
+ *   assembled — there is picture on the timeline. Nothing more.
+ *   needs-attention — assembled, but something the request implied is MISSING:
+ *                     analysis failed, captions were asked for and are absent,
+ *                     music was asked for and never landed.
+ *   export-verified — reserved for a state proven by a rendered file, not by
+ *                     inspecting the document. Never set by the builder.
+ *
+ * This exists because `complete` used to mean "some ops ran and there is
+ * picture", which was true of a cut whose analysis failed and which therefore
+ * had no captions, no SFX and no music. A silently-disabled feature and a
+ * finished video were indistinguishable.
+ */
+export type DraftStatus = "assembled" | "needs-attention" | "export-verified";
+
 export interface DraftSummary {
-  /** The timeline has picture on it and the build contributed ops. */
+  /** Three-state outcome. Prefer this over `complete`. */
+  status: DraftStatus;
+  /**
+   * Features the request implied that are NOT on the timeline. Empty means the
+   * cut carries everything that was asked for.
+   */
+  missing: Array<{ feature: string; why: string }>;
+  /**
+   * @deprecated Means "assembled" only — it does NOT mean the cut has what was
+   * asked for. Kept so existing callers keep working; read `status` instead.
+   */
   complete: boolean;
   /** Length of the video track after the build, in seconds. */
   durationSeconds: number;
@@ -337,16 +364,73 @@ function videoEnd(doc: Project): number {
   );
 }
 
+/**
+ * Features the request implied that are NOT on the finished timeline.
+ *
+ * Derived from the DOCUMENT, not from whether a stage claimed success: a stage
+ * can report "applied" and still leave nothing behind, and a caller cares
+ * whether the cut has captions, not whether the captions stage ran.
+ *
+ * Analysis is listed first and separately because everything downstream
+ * depends on it — captions, sound design and punch-ins all need a transcript,
+ * so a failed analysis explains their absence rather than adding four
+ * independent mysteries.
+ */
+export function missingFeatures(
+  doc: Project,
+  stages: DraftStageReport[],
+  opts: { music?: boolean } = {},
+): Array<{ feature: string; why: string }> {
+  const out: Array<{ feature: string; why: string }> = [];
+  const stage = (name: DraftStageReport["stage"]) => stages.find((s) => s.stage === name);
+  const items = doc.tracks.flatMap((t) => t.items);
+  const has = (type: string) => items.some((i) => i.type === type);
+
+  const analysis = stage("analysis");
+  const analysisBroke =
+    analysis?.status === "skipped" &&
+    (analysis.code === "ANALYSIS_FAILED" || analysis.code === "ANALYSIS_PENDING");
+  if (analysisBroke) {
+    out.push({
+      feature: "analysis",
+      why: `${analysis!.code}: nothing that needs a transcript could run (captions, sound design, punch-ins).`,
+    });
+  }
+
+  if (stage("captions") && !has("caption")) {
+    out.push({
+      feature: "captions",
+      why: analysisBroke
+        ? "no transcript, so no captions were written"
+        : (stage("captions")!.message || "the caption stage produced none"),
+    });
+  }
+  // Only a request for music makes its absence a problem.
+  if (opts.music !== false && stage("music") && !items.some((i) => i.type === "audio")) {
+    out.push({ feature: "music", why: stage("music")!.message || "no music bed was laid" });
+  }
+  return out;
+}
+
 function summarize(
   doc: Project,
   ops: OpSpec[],
   stages: DraftStageReport[],
   targetSeconds?: number,
   checkResult?: DraftCheckResult,
+  opts: { music?: boolean } = {},
 ): DraftSummary {
   const durationSeconds = Math.round(videoEnd(doc) * 100) / 100;
+  const assembled = ops.length > 0 && durationSeconds > 0;
+  const missing = assembled ? missingFeatures(doc, stages, opts) : [];
   return {
-    complete: ops.length > 0 && durationSeconds > 0,
+    status: !assembled
+      ? "needs-attention"
+      : missing.length > 0
+        ? "needs-attention"
+        : "assembled",
+    missing,
+    complete: assembled,
     durationSeconds,
     targetSeconds,
     applied: stages.filter((s) => s.status === "applied").map((s) => s.stage),
@@ -1375,7 +1459,7 @@ export async function planAutoEdit(
     ops: pending,
     stages,
     referenceFilename: reference?.filename,
-    summary: summarize(doc, pending, stages, targetSeconds, checkResult),
+    summary: summarize(doc, pending, stages, targetSeconds, checkResult, { music: opts.music }),
     beats,
     story,
     music,

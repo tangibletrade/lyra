@@ -77,6 +77,21 @@ export interface AssetMeta {
    * asset; without this marker every placed click would create a duplicate row.
    */
   sfxName?: string;
+  /**
+   * What this audio is FOR, when it is known rather than inferred.
+   *
+   * Music selection used to accept any ready audio over five seconds that was
+   * not tagged as SFX, so a voice-over with a plausible measured tempo could be
+   * chosen as the background bed and mixed under the dialogue it duplicated.
+   * Inferring intent from duration and BPM cannot distinguish a song from a
+   * person talking over one.
+   *
+   * `music` is the only value that makes an asset eligible as a bed. Absent
+   * means unknown, and unknown falls back to the speech heuristic in ai/music.ts
+   * — a guard, not a classifier. Set this at ingest (or by hand) and the guess
+   * stops mattering.
+   */
+  audioRole?: "music" | "voice" | "sfx" | "ambience";
   thumbUrl?: string;
   stripUrl?: string;
   waveformUrl?: string;

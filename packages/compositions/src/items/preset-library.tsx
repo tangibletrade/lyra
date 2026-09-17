@@ -184,7 +184,11 @@ const TitleDuo: React.FC<{ props: Props }> = ({ props }) => {
           textTransform: "uppercase",
           letterSpacing: -1,
           transform: `translateX(${ease(e1, [0, 1], [-140, 0])}px)`,
-          opacity: e1,
+          // Full opacity within the first quarter of the spring: the words are
+          // READABLE immediately and the slide is decoration, not a gate. On a
+          // hook the first seconds decide everything and nobody waits out an
+          // entrance animation.
+          opacity: ease(e1, [0, 0.25], [0, 1]),
           textShadow: SHADOW.text,
         }}
       >
@@ -203,7 +207,7 @@ const TitleDuo: React.FC<{ props: Props }> = ({ props }) => {
           textTransform: "uppercase",
           letterSpacing: -1,
           transform: `translateX(${ease(e2, [0, 1], [140, 0])}px)`,
-          opacity: e2,
+          opacity: ease(e2, [0, 0.25], [0, 1]),
           textShadow: SHADOW.text,
         }}
       >
@@ -960,17 +964,21 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
         {current.toLocaleString()}
         {suffix}
       </div>
+      {/* The label is the thing being priced — it has to survive compositing
+          over footage. At 66% white with no shadow it disappeared entirely on
+          a busy plate, leaving a number floating with nothing to name it. */}
       {label && (
         <div
           style={{
-            marginTop: 8,
+            marginTop: 10,
             fontFamily: p.body,
-            fontSize: "clamp(20px, calc(3 * var(--vw)), 44px)",
-            fontWeight: 600,
-            letterSpacing: capsTracking(30),
+            fontSize: "clamp(34px, calc(5 * var(--vw)), 78px)",
+            fontWeight: 800,
+            letterSpacing: capsTracking(18),
             textTransform: "uppercase",
-            color: p.muted,
+            color: p.text,
             opacity: e,
+            textShadow: SHADOW.text,
           }}
         >
           {label}
@@ -981,11 +989,12 @@ const StatCounter: React.FC<{ props: Props }> = ({ props }) => {
           style={{
             marginTop: 14,
             fontFamily: p.body,
-            fontSize: "clamp(12px, calc(1.4 * var(--vw)), 22px)",
-            fontWeight: 500,
+            fontSize: "clamp(20px, calc(2.4 * var(--vw)), 38px)",
+            fontWeight: 600,
             letterSpacing: capsTracking(8),
-            color: hexA(p.muted, 0.75),
+            color: hexA(p.text, 0.88),
             opacity: eSource,
+            textShadow: SHADOW.text,
           }}
         >
           {source}

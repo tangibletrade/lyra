@@ -244,6 +244,29 @@ const itemBaseShape = {
    */
   transitionIn: Transition.optional(),
   transitionOut: Transition.optional(),
+  /**
+   * What this item annotates, in SOURCE time.
+   *
+   * Overlays are positioned in timeline seconds, but what they mean is tied to
+   * a moment in the footage: a price card belongs on the dish, a caption on the
+   * words. Move or extend the clip underneath and the timeline second no longer
+   * points at that moment — the card ends up over a different dish and the
+   * caption over different words. Re-syncing by hand means mapping every
+   * overlay back through the OLD clip layout to source time and forward through
+   * the new one, which is both tedious and easy to get wrong.
+   *
+   * Recording the anchor makes that automatic and, more importantly, makes the
+   * intent inspectable: "this belongs at 60.05s of video_2" survives any number
+   * of edits to the cut. Optional and purely additive — an item without one
+   * behaves exactly as before.
+   */
+  anchor: z
+    .object({
+      assetId: z.string().min(1),
+      /** Seconds into the asset that this item is pinned to. */
+      sourceTime: NonNegativeTime,
+    })
+    .optional(),
 };
 
 /* -------------------------------------------------------------------------- */

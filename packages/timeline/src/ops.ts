@@ -1753,3 +1753,85 @@ export function rippleGap(project: Project, args: RippleGapArgs): Project {
   }
   return finalize(p);
 }
+
+/* -------------------------------------------------------------------------- */
+/* detachAudio                                                                */
+/* -------------------------------------------------------------------------- */
+
+export interface DetachAudioArgs {
+  itemId: string;
+  /** Audio track to land on. Defaults to the first one, or a new one. */
+  trackId?: string;
+}
+
+/**
+ * Split a video clip's sound onto its own audio clip.
+ *
+ * Until now a video's audio existed only as a single `volume` number buried on
+ * the picture item: you could make it louder or silent, and nothing else. You
+ * could not see where the dialogue was, trim a breath off the front, fade it
+ * under music, or keep the sound running while the picture cut away — all of
+ * which are ordinary edits, and all of which needed the audio to be a clip.
+ *
+ * The detached clip mirrors the source window exactly (trims, speed, fixed-audio
+ * choice), so it plays the same sound in the same place; the picture is muted
+ * rather than altered. Detaching twice is refused instead of quietly stacking a
+ * second copy over the first, which would double the level.
+ */
+export function detachAudio(project: Project, args: DetachAudioArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (item.type !== "video") {
+    throw new OpError("UNSUPPORTED_ITEM_TYPE", `${item.type} has no audio to detach`);
+  }
+  const video = item as Item & {
+    assetId: string; trimStart: number; trimEnd: number; volume?: number;
+    timeRemap?: TimeRemap; useFixedAudio?: boolean;
+  };
+  if ((video.volume ?? 1) === 0) {
+    throw new OpError("INVALID_ARGS", `${item.id} is already silent — its audio may already be detached`);
+  }
+
+  let trackId = args.trackId;
+  if (trackId) {
+    const target = p.tracks.find((t) => t.id === trackId);
+    if (!target) throw new OpError("TRACK_NOT_FOUND", `Track not found: ${trackId}`);
+    if (target.kind !== "audio") {
+      throw new OpError("INVALID_ARGS", `Track ${trackId} is not an audio track`);
+    }
+  } else {
+    const existing = p.tracks.find((t) => t.kind === "audio");
+    if (existing) trackId = existing.id;
+    else {
+      const maxIndex = p.tracks.reduce((m, t) => Math.max(m, t.index), 0);
+      const fresh = { id: nextTrackId(p), index: maxIndex + 1, kind: "audio" as const, items: [], name: "audio" };
+      p.tracks.push(fresh);
+      trackId = fresh.id;
+    }
+  }
+
+  const audio = {
+    id: nextStandaloneId(p, "audio"),
+    type: "audio" as const,
+    trackId,
+    start: item.start,
+    end: item.end,
+    assetId: video.assetId,
+    trimStart: video.trimStart,
+    trimEnd: video.trimEnd,
+    volume: video.volume ?? 1,
+    locked: false,
+    effects: [],
+    keyframes: [],
+    ...(video.timeRemap ? { timeRemap: { ...video.timeRemap } } : {}),
+    ...(video.useFixedAudio ? { useFixedAudio: true } : {}),
+  };
+
+  const muted = { ...video, volume: 0 } as Item;
+  let next = replaceItem(p, validateItem(muted));
+  const track = next.tracks.find((t) => t.id === trackId)!;
+  track.items.push(validateItem(audio as unknown as Item));
+  track.items.sort((a, b) => a.start - b.start);
+  return finalize(next);
+}

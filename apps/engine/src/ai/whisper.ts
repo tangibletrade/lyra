@@ -182,6 +182,109 @@ export function groupUtterances(words: TranscriptWord[]): TranscriptUtterance[] 
  * When triage finds nothing to skip the whole file goes through exactly as
  * before, so the worst case is the old behaviour, minus the 17-minute cap.
  */
+
+/* -------------------------------------------------------------------------- */
+/* Long-form windowing                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The model returns per-word timestamps only while the audio fits in ONE chunk.
+ *
+ * Past `chunk_length_s` transformers.js falls back to chunk-level timing and
+ * every word in a chunk collapses onto the same instant. Measured on a 62s
+ * file: 51 words sharing 3 timestamps, one of them past the end of the media.
+ * The same file cut to 25s returns 41 words with 41 distinct timings. Nothing
+ * errors — the transcript looks populated — so every caption built from a clip
+ * over 30 seconds was silently misaligned.
+ *
+ * So anything long is transcribed in sub-chunk windows and stitched back.
+ */
+const ASR_WINDOW_SECONDS = 25;
+/** Never split a word: windows break at the quietest point near the target. */
+const ASR_WINDOW_SEARCH = 3;
+
+/** Window boundaries chosen at local minima of short-term energy. */
+function windowBounds(audio: Float32Array): number[] {
+  const total = audio.length / SAMPLE_RATE;
+  if (total <= ASR_WINDOW_SECONDS) return [0, total];
+  const step = Math.round(SAMPLE_RATE * 0.02);
+  const env: number[] = [];
+  for (let i = 0; i + step <= audio.length; i += step) {
+    let sum = 0;
+    for (let k = 0; k < step; k++) sum += audio[i + k]! * audio[i + k]!;
+    env.push(Math.sqrt(sum / step));
+  }
+  const at = (t: number) => env[Math.min(env.length - 1, Math.max(0, Math.round(t / 0.02)))] ?? 1;
+  const points = [0];
+  while (total - points[points.length - 1]! > ASR_WINDOW_SECONDS) {
+    const from = points[points.length - 1]! + ASR_WINDOW_SECONDS - ASR_WINDOW_SEARCH;
+    const to = Math.min(total - 0.5, points[points.length - 1]! + ASR_WINDOW_SECONDS);
+    let best = to;
+    let bestV = Infinity;
+    for (let t = from; t <= to; t += 0.02) {
+      const v = at(t);
+      if (v < bestV) { bestV = v; best = t; }
+    }
+    if (best <= points[points.length - 1]! + 1) break; // no progress; bail out
+    points.push(+best.toFixed(3));
+  }
+  points.push(total);
+  return points;
+}
+
+/** Did this window come back with usable per-word timings? */
+function windowLooksSane(
+  chunks: Array<{ text: string; timestamp: [number, number] }>,
+  seconds: number,
+): boolean {
+  if (chunks.length === 0) return false;
+  const distinct = new Set(chunks.map((c) => String(c.timestamp[0]))).size;
+  // Collapsed: many words, one or two timestamps — the failure this exists for.
+  if (distinct < Math.min(3, chunks.length)) return false;
+  if (chunks.length > 4 && distinct < chunks.length * 0.5) return false;
+  // Hallucination loop: whisper repeating itself produces absurd word density.
+  if (chunks.length / Math.max(seconds, 0.001) > 6) return false;
+  return true;
+}
+
+/**
+ * Transcribe in windows and stitch, so word timings survive on long audio.
+ *
+ * A window whose output fails the sanity check is DROPPED rather than merged:
+ * captions that are confidently wrong are worse than captions that are absent,
+ * and a collapsed window would place every one of its words on one instant.
+ */
+async function runAsrWindowed(
+  audio: Float32Array,
+): Promise<{ text: string; chunks: Array<{ text: string; timestamp: [number, number] }> }> {
+  const bounds = windowBounds(audio);
+  if (bounds.length <= 2) return runAsr(audio);
+
+  const all: Array<{ text: string; timestamp: [number, number] }> = [];
+  const texts: string[] = [];
+  let dropped = 0;
+  for (let i = 0; i + 1 < bounds.length; i++) {
+    const from = bounds[i]!;
+    const to = bounds[i + 1]!;
+    const slice = audio.slice(Math.round(from * SAMPLE_RATE), Math.round(to * SAMPLE_RATE));
+    if (slice.length < SAMPLE_RATE * 0.1) continue;
+    const { text, chunks } = await runAsr(slice);
+    if (!windowLooksSane(chunks, to - from)) { dropped++; continue; }
+    texts.push(text);
+    for (const c of chunks) {
+      all.push({ text: c.text, timestamp: [from + c.timestamp[0], from + c.timestamp[1]] });
+    }
+  }
+  if (dropped > 0) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[lyra-ai] whisper: dropped ${dropped}/${bounds.length - 1} window(s) with unusable word timings`,
+    );
+  }
+  all.sort((a, b) => a.timestamp[0] - b.timestamp[0]);
+  return { text: texts.join(" ").trim(), chunks: all };
+}
+
 export async function transcribeFile(
   inputPath: string,
   opts: { durationHint?: number; onTriage?: (info: { speechSeconds: number; duration: number; regions: number }) => void } = {},
@@ -215,7 +318,7 @@ export async function transcribeFile(
     return { text: "", words: [], utterances: [] };
   }
 
-  const { text, chunks } = await runAsr(audio);
+  const { text, chunks } = await runAsrWindowed(audio);
   const back = (t: number): number => (map ? unpackTime(t, map) : t);
   const words: TranscriptWord[] = chunks.map((c) => {
     const start = back(c.timestamp[0]);

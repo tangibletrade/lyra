@@ -675,6 +675,7 @@ async function runJob(job: QueuedJob): Promise<void> {
     // splice is a stream copy landing exactly on frame boundaries. An explicit
     // frameRange from the caller wins — it is a deliberate instruction, not
     // something to second-guess.
+    let spliceFellBack: string | null = null;
     const incremental =
       opts.overlayOnly && !opts.frameRange
         ? planIncremental(projectId, inputProps.project as unknown as Parameters<typeof planIncremental>[1], {
@@ -840,8 +841,9 @@ async function runJob(job: QueuedJob): Promise<void> {
         await rm(renderTarget, { force: true }).catch(() => {});
       } catch (err) {
         // eslint-disable-next-line no-console
+        spliceFellBack = err instanceof Error ? err.message : String(err);
         console.warn(
-          `[lyra-render] ${jobId}: splice failed (${err instanceof Error ? err.message : String(err)}) — re-rendering in full`,
+          `[lyra-render] ${jobId}: splice failed (${spliceFellBack}) — re-rendering in full`,
         );
         await rm(renderTarget, { force: true }).catch(() => {});
         await runRenderWithCrashBackoff((renderConcurrency) =>
@@ -922,6 +924,16 @@ async function runJob(job: QueuedJob): Promise<void> {
       hasAlpha: opts.overlayOnly === true,
     };
     const report: RenderReport = await inspectRender(outputLocation, expected);
+    // A silent fallback is how a broken incremental path stayed hidden for a
+    // whole session: the export still succeeded, so nothing ever said the
+    // optimisation had stopped working.
+    if (spliceFellBack) {
+      report.findings.push({
+        code: "INCREMENTAL_FELL_BACK",
+        severity: "warn",
+        message: `Partial re-render could not be spliced (${spliceFellBack}); the whole timeline was rendered instead.`,
+      });
+    }
     // eslint-disable-next-line no-console
     console.log(
       `[lyra-render] export ${jobId} inspected: ${report.durationSeconds?.toFixed(1) ?? "?"}s, ` +

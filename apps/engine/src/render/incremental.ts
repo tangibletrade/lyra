@@ -25,19 +25,15 @@ import { promisify } from "node:util";
 import type { Project } from "@lyra/timeline";
 import { diffProjects, shouldRenderIncrementally, type CacheDiff, type FrameRange } from "@lyra/timeline";
 import { RENDERS_DIR } from "../paths.js";
+import { FFMPEG_PATH, FFPROBE_PATH } from "../media/ffmpeg.js";
 
 const run = promisify(execFile);
 
-function ffmpegPath(): string {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mod = require("ffmpeg-static") as string | { default: string };
-  return typeof mod === "string" ? mod : mod.default;
-}
-function ffprobePath(): string {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mod = require("ffprobe-static") as { path: string };
-  return mod.path;
-}
+// Binary paths come from media/ffmpeg.ts, which resolves them with real ESM
+// imports. The hand-rolled require() loaders that used to live here were not
+// defined at runtime in this "type": "module" package, so EVERY splice threw
+// and the queue fell back to a full render — silently undoing the whole
+// point of the incremental path.
 
 /* -------------------------------------------------------------------------- */
 /* The record of what was last rendered                                       */
@@ -148,7 +144,7 @@ export function planIncremental(
 /* -------------------------------------------------------------------------- */
 
 async function countFrames(file: string): Promise<number> {
-  const { stdout } = await run(ffprobePath(), [
+  const { stdout } = await run(FFPROBE_PATH, [
     "-v", "error", "-select_streams", "v:0", "-count_frames",
     "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", file,
   ]);
@@ -171,7 +167,7 @@ export async function spliceRender(args: {
   totalFrames: number;
 }): Promise<void> {
   const { basePath, patchPath, outPath, from, to, fps, totalFrames } = args;
-  const ffmpeg = ffmpegPath();
+  const ffmpeg = FFMPEG_PATH;
   const work = resolve(dirname(outPath), `.splice-${Date.now()}`);
   mkdirSync(work, { recursive: true });
   const head = resolve(work, "head.mov");

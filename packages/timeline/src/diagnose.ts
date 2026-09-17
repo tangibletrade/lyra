@@ -256,6 +256,8 @@ export interface DiagnoseOptions {
   fps?: number;
   /** Shortest clip that still reads as deliberate. */
   minSliverSeconds?: number;
+  /** Shortest media clip the browser can reliably fetch and decode. */
+  minDecodableSeconds?: number;
   /** Shortest remainder worth leaving when trimming hidden time away. */
   minVisibleSeconds?: number;
 }
@@ -271,6 +273,7 @@ export function diagnoseProject(project: Project, opts: DiagnoseOptions = {}): D
     ...checkHiddenTime(project, opts.minVisibleSeconds ?? 0.08),
     ...checkGaps(project, fps),
     ...checkSlivers(project, opts.minSliverSeconds ?? 0.2),
+    ...checkUndecodableMedia(project, opts.minDecodableSeconds ?? 0.4),
   ];
   const rank = (d: Diagnosis) => (d.severity === "error" ? 0 : 1);
   return findings.sort((a, b) => rank(a) - rank(b));
@@ -279,4 +282,37 @@ export function diagnoseProject(project: Project, opts: DiagnoseOptions = {}): D
 /** The ops for every finding that is safe to apply unattended. */
 export function autoFixes(findings: readonly Diagnosis[]): OpSpec[] {
   return findings.filter((f) => f.autoFixable).flatMap((f) => f.fix);
+}
+
+/**
+ * Media clips too short for the browser to fetch and decode before they end.
+ *
+ * Distinct from SLIVER_ITEM, which is an editorial judgement about a flicker.
+ * This one is a playback failure: five 0.235s (7-frame) sound effects made the
+ * Remotion Player throw "The browser threw an error while playing the video",
+ * and nothing in the editor warned at the moment they were placed. Graphics and
+ * captions are exempt — they render locally and have nothing to fetch.
+ */
+function checkUndecodableMedia(project: Project, minSeconds: number): Diagnosis[] {
+  const out: Diagnosis[] = [];
+  for (const track of project.tracks) {
+    for (const item of track.items) {
+      if (item.type !== "audio" && item.type !== "video") continue;
+      const len = item.end - item.start;
+      if (len <= 0 || len >= minSeconds) continue;
+      out.push({
+        code: "MEDIA_TOO_SHORT_TO_DECODE",
+        severity: "warn",
+        message:
+          `${item.id} is ${(len * 1000).toFixed(0)}ms of media (${Math.round(len * 30)} frames at 30fps) — ` +
+          `too short to fetch and decode reliably, which can break playback in the editor.`,
+        itemId: item.id,
+        trackId: track.id,
+        // Lengthening changes timing and shortening is no help: a person picks.
+        autoFixable: false,
+        fix: [],
+      });
+    }
+  }
+  return out;
 }

@@ -183,10 +183,39 @@ function bpmDistance(bpm: number, target: number): number {
 }
 
 /** Pure: the best music track already in the project for this brief, if any. */
+/**
+ * Does this asset contain speech?
+ *
+ * "Any ready audio over five seconds" was the whole test for music, so a
+ * voice-over, an interview or a piece of room tone with a plausible measured
+ * tempo could be chosen as the background bed and mixed UNDER the dialogue it
+ * duplicates. Transcribed words are the strongest signal already on the asset:
+ * a music track does not come back with sentences.
+ *
+ * This is a guard, not a classifier. The real fix is an explicit asset role
+ * (music / voice / sfx) set at ingest, so selection can require CONFIRMED
+ * music rather than infer it.
+ */
+function hasSpeech(a: AssetMeta): boolean {
+  const t = a.transcript as { words?: unknown[]; text?: string } | undefined;
+  if (!t) return false;
+  if (Array.isArray(t.words) && t.words.length >= 3) return true;
+  return typeof t.text === "string" && t.text.trim().split(/\s+/).length >= 3;
+}
+
 export function pickLibraryMusic(brief: MusicBrief, assets: AssetMeta[]): MusicPick | null {
-  const tracks = assets.filter(
-    (a) => a.kind === "audio" && !a.sfxName && a.status === "ready" && (a.duration ?? 0) > 5,
-  );
+  const eligible = (a: AssetMeta): boolean => {
+    if (a.kind !== "audio" || a.status !== "ready" || (a.duration ?? 0) <= 5) return false;
+    // An explicit role is the truth and ends the guessing: `music` is in,
+    // anything else stated is out.
+    if (a.audioRole) return a.audioRole === "music";
+    // Unknown role: fall back to the guards. Still better than "any long audio".
+    return !a.sfxName && !hasSpeech(a);
+  };
+  // Prefer assets that are DECLARED music over ones that merely survived the
+  // heuristics, so a confirmed track always beats a lucky guess.
+  const declared = assets.filter((a) => a.audioRole === "music" && eligible(a));
+  const tracks = declared.length > 0 ? declared : assets.filter(eligible);
   let best: MusicPick | null = null;
   for (const a of tracks) {
     const bpm = a.beats?.bpm;
@@ -214,7 +243,12 @@ export function pickLibraryMusic(brief: MusicBrief, assets: AssetMeta[]): MusicP
       best = { assetId: a.id, filename: a.filename, bpm, score: Math.round(score * 100) / 100, reason: why.join(", ") };
     }
   }
-  return best && best.score >= 0.45 ? best : null;
+  // The floor exists to stop a weak HEURISTIC match becoming the bed. A track
+  // the user has explicitly marked as music is not a guess: the worst case
+  // there is a tempo mismatch, not a voice-over mixed under the dialogue. So
+  // declared material is held to a lower bar than something we inferred.
+  const floor = declared.length > 0 ? 0.2 : 0.45;
+  return best && best.score >= floor ? best : null;
 }
 
 /* --------------------------------- stock ---------------------------------- */

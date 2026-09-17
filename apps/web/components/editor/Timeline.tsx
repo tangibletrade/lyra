@@ -664,6 +664,20 @@ export function Timeline({ height = 320 }: { height?: number }) {
 
       items.push(
         {
+          label: "Detach audio",
+          icon: <Music />,
+          // A video's sound is only a volume number until it is a clip of its
+          // own: you cannot see where the dialogue is, trim a breath off the
+          // front, fade it under music, or hold it across a picture cut.
+          disabled: item.type !== "video" || lockedAll,
+          onSelect: () =>
+            void runOp("detachAudio", { itemId: item.id })
+              .then(() => toast.success("Audio split onto its own track"))
+              .catch((e) =>
+                toast.error(e instanceof Error ? e.message : "Detach failed"),
+              ),
+        },
+        {
           label: "Ripple delete",
           icon: <Delete />,
           hint: "Shift+Del",
@@ -706,9 +720,14 @@ export function Timeline({ height = 320 }: { height?: number }) {
       // The hole under the cursor on this track, if there is one. A gap is
       // only closable when something actually follows it — trailing empty
       // space at the end of a track is not a gap, it is the end.
+      //
+      // Starts at 0, not at the first clip: the space BEFORE the first clip is
+      // the most common gap of all (a timeline that opens on a beat of black)
+      // and starting the cursor at the first item made it the one gap that
+      // could never be selected.
       const gapAt = (() => {
         const sorted = [...track.items].sort((a, b) => a.start - b.start);
-        let cursor = sorted.length > 0 ? sorted[0]!.start : 0;
+        let cursor = 0;
         for (const it of sorted) {
           if (it.start > cursor + 1e-3 && atTime >= cursor && atTime < it.start) {
             return { start: +cursor.toFixed(3), end: +it.start.toFixed(3) };
@@ -1719,6 +1738,18 @@ function ClipView({
     // out not to be a drag still behaves like a plain click.
     if (!selected || e.shiftKey) onSelect(item.id, e.shiftKey);
     if (locked) return;
+    // Grab the other selected clips' DOM nodes once, at drag start, so the
+    // whole group can be offset live on every pointermove.
+    const sel = useEditorStore.getState().selection;
+    groupEls.current =
+      sel.includes(item.id) && sel.length > 1
+        ? (sel
+            .filter((id) => id !== item.id)
+            .map((id) =>
+              document.querySelector<HTMLElement>(`[data-clip-id="${CSS.escape(id)}"]`),
+            )
+            .filter(Boolean) as HTMLElement[])
+        : [];
     drag.current = {
       kind: "move",
       startX: e.clientX,
@@ -1728,7 +1759,7 @@ function ClipView({
       dup: e.altKey,
     };
     onDragState(true);
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const onPointerDownEdge =
@@ -1752,10 +1783,19 @@ function ClipView({
               startScroll: getScrollLeft(),
             };
       onDragState(true);
-      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      e.currentTarget.setPointerCapture(e.pointerId);
     };
 
   const altTrim = React.useRef(false);
+  /** The other selected clips' nodes, offset live while this one is dragged. */
+  const groupEls = React.useRef<HTMLElement[]>([]);
+  const clearGroupPreview = () => {
+    for (const el of groupEls.current) {
+      el.style.transform = "";
+      el.style.zIndex = "";
+    }
+    groupEls.current = [];
+  };
 
   const SNAP_EPS = 0.0005;
   const onPointerMove = (e: React.PointerEvent) => {
@@ -1773,6 +1813,15 @@ function ClipView({
       const dy = e.clientY - d.startY;
       showSnapGuide(Math.abs(newStart - rawStart) > SNAP_EPS ? newStart : null);
       setPreview({ start: newStart, end: newStart + dur, dy });
+      // Drag the rest of the selection WITH the cursor. Done imperatively on
+      // the sibling nodes rather than through state: the whole point is that
+      // the group shows where it is going while the mouse is still down, and
+      // re-rendering every selected clip on every pointermove would not keep up.
+      const gdx = (newStart - d.origStart) * zoom;
+      for (const el of groupEls.current) {
+        el.style.transform = `translateX(${gdx}px)${dy ? ` translateY(${dy}px)` : ""}`;
+        el.style.zIndex = "29";
+      }
     } else if (d.kind === "trim-start") {
       const raw = d.origStart + dxSec;
       let s = snap(raw, item.id);
@@ -1795,8 +1844,11 @@ function ClipView({
     const d = drag.current;
     drag.current = null;
     onDragState(false);
+    // Drop the live group offset before committing: the real positions arrive
+    // from the store, and a leftover inline transform would double the move.
+    clearGroupPreview();
     try {
-      (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+      e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
       /* ignore */
     }
@@ -1958,9 +2010,19 @@ function ClipView({
         // the clip).
         touchAction: "none",
       }}
+      data-clip-id={item.id}
       onPointerDown={onPointerDownBody}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      // A cancelled gesture (escape, a lost capture, the pointer leaving the
+      // window) must not strand the group under an inline transform showing a
+      // move that never happened.
+      onPointerCancel={() => {
+        drag.current = null;
+        clearGroupPreview();
+        setPreview(null);
+        onDragState(false);
+      }}
       onContextMenu={(e) => {
         onSelect(item.id, false);
         onMenu(e, item);

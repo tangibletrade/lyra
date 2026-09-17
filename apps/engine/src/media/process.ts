@@ -253,6 +253,13 @@ async function processAsset(
 
     if (asset.kind === "video") {
       await buildVideoDerivatives(asset, originalPath, dir, info.hasAudio);
+      // A video's audio is worth editing in its own right — detaching it,
+      // ducking it, or just seeing where the dialogue sits needs the same peaks
+      // an audio asset gets. Without this a detached audio clip draws as a
+      // blank bar and the sound is invisible on the timeline.
+      if (info.hasAudio) {
+        await buildWaveform(asset, originalPath, dir, info.duration);
+      }
     } else if (asset.kind === "image") {
       await buildImageThumb(asset, originalPath, dir);
     } else if (asset.kind === "audio") {

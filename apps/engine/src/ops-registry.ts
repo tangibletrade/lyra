@@ -21,6 +21,7 @@ const WHITELIST = [
   "deleteItems",
   "rippleDeleteItems",
   "rippleGap",
+  "detachAudio",
   "rippleInsertGap",
   "cloneItem",
   "editItemProperties",

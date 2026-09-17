@@ -8,6 +8,7 @@
 // `path` and imported the entire tree. Both returned success.
 export const OP_ARG_KEYS: Record<string, readonly string[]> = {
   rippleGap: ["start", "end"],
+  detachAudio: ["itemId", "trackId"],
   addItem: ["item", "trackId"],
   moveItem: ["itemId", "start", "trackId"],
   splitItem: ["itemId", "time"],

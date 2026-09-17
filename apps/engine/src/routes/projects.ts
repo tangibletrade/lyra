@@ -26,6 +26,7 @@ import { duckProject } from "../ai/ducking.js";
 import { applyOps, ApplyOpsError, type OpSpec } from "../services/apply-ops.js";
 import { diagnoseProject, autoFixes, type Diagnosis } from "@lyra/timeline";
 import { renderStatus } from "../render/status.js";
+import { anchorOf, resyncAnchored } from "@lyra/timeline";
 import {
   isPrerenderEnabled,
   setPrerenderEnabled,
@@ -585,6 +586,56 @@ projectsRoute.post("/:id/cut-range", async (c) => {
     .reverse()
     .map((r) => ({ op: "rippleGap", args: { start: r.start, end: r.end } }));
   return runOps(c, id, ops);
+});
+
+/* --------------------------------- anchors --------------------------------- */
+
+/**
+ * Pin overlays to the footage they annotate.
+ *
+ * An overlay knows only a timeline second, so every move or retime of the
+ * picture underneath silently desynchronises it — a price card drifts onto a
+ * different dish, a caption onto different words. Anchoring records what each
+ * overlay is ABOUT, in source time, so it can be put back automatically.
+ */
+projectsRoute.post("/:id/anchors/pin", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as { itemIds?: string[] };
+  const wanted = new Set(body.itemIds ?? []);
+  const ops: OpSpec[] = [];
+  for (const track of row.project.tracks) {
+    if (track.kind === "video") continue;
+    for (const item of track.items) {
+      if (wanted.size > 0 && !wanted.has(item.id)) continue;
+      const a = anchorOf(row.project, item);
+      if (a) ops.push({ op: "editItemProperties", args: { itemId: item.id, patch: { anchor: a } } });
+    }
+  }
+  if (ops.length === 0) return c.json({ pinned: 0 });
+  const res = await applyOps(id, ops, { source: { kind: "ui", label: "anchors/pin" } });
+  return c.json({ pinned: ops.length, version: res.version });
+});
+
+/** Where anchored overlays SHOULD sit, given the current cut. Read-only. */
+projectsRoute.get("/:id/anchors/drift", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  return c.json(resyncAnchored(row.project));
+});
+
+/** Put every anchored overlay back onto the footage it belongs to. */
+projectsRoute.post("/:id/anchors/resync", async (c) => {
+  const id = c.req.param("id");
+  const row = await getProject(id);
+  if (!row) return c.json({ error: { code: "NOT_FOUND", message: "Project not found" } }, 404);
+  const { moves, orphaned } = resyncAnchored(row.project);
+  if (moves.length === 0) return c.json({ moved: 0, orphaned });
+  const ops: OpSpec[] = moves.map((m) => ({ op: "moveItem", args: { itemId: m.itemId, start: m.to } }));
+  const res = await applyOps(id, ops, { source: { kind: "ui", label: "anchors/resync" } });
+  return c.json({ moved: moves.length, moves, orphaned, version: res.version });
 });
 
 /* ------------------------------- render state ------------------------------ */

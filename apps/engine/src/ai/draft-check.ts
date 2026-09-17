@@ -185,6 +185,20 @@ export function checkDraft(
   /* ---------------------------------------------------------------------- */
   {
     const pics = mainPicture(working);
+    // The EMPTY guard above ran BEFORE the sliver pass, and that pass can
+    // delete the last clip — a single 0.2s cut leaves nothing behind. Every
+    // rule from here down assumes picture exists, so re-check rather than
+    // dereference pics[0] on an empty array.
+    if (pics.length === 0) {
+      findings.push({
+        code: "EMPTY",
+        severity: "warn",
+        message:
+          "Every clip on the main track was too short to keep, so the cut is now empty.",
+        itemIds: [],
+      });
+      return finalize();
+    }
     const offset = pics[0]!.start;
     if (offset > EPS) {
       const moved = liveItems(working)
