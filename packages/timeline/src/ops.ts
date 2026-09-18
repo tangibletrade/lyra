@@ -17,6 +17,7 @@ import {
   type TrackKind,
 } from "./schema.js";
 import { EFFECT_REGISTRY, defaultEffectParams } from "./effects-registry.js";
+import { cameraMoveKeyframes, type CameraMove } from "./camera-moves.js";
 import { resolveLayout, type ItemBox, type LayoutAnchor } from "./layout.js";
 
 /* -------------------------------------------------------------------------- */
@@ -1834,4 +1835,54 @@ export function detachAudio(project: Project, args: DetachAudioArgs): Project {
   track.items.push(validateItem(audio as unknown as Item));
   track.items.sort((a, b) => a.start - b.start);
   return finalize(next);
+}
+
+/* -------------------------------------------------------------------------- */
+/* applyCameraMove                                                            */
+/* -------------------------------------------------------------------------- */
+
+export interface ApplyCameraMoveArgs {
+  itemId: string;
+  /** One of CAMERA_MOVES. */
+  move: CameraMove;
+  /** 0..2, 1 is the house default. */
+  intensity?: number;
+  /** Seconds into the item to trigger it (punchIn, pulse, snapZoom). */
+  atSeconds?: number;
+}
+
+/**
+ * Put an eased zoom gesture on a clip.
+ *
+ * Writes the scale channel wholesale, so re-applying replaces the move rather
+ * than stacking a second one on top — two overlapping zooms on one clip is
+ * never what anybody meant, and the result is a scale that creeps up every time
+ * you press the button.
+ *
+ * The move is computed against the item's CURRENT scale, so a clip already
+ * cover-fitted to the canvas zooms from where it sits instead of snapping back
+ * to an absolute 1 and letterboxing itself.
+ */
+export function applyCameraMove(project: Project, args: ApplyCameraMoveArgs): Project {
+  const p = clone(project);
+  const { item } = locateItem(p, args.itemId);
+  assertNotLocked(item);
+  if (item.type === "audio") {
+    throw new OpError("UNSUPPORTED_ITEM_TYPE", "audio has nothing to zoom");
+  }
+  const base =
+    (item as { transform?: { scale?: number } }).transform?.scale ?? 1;
+  const keyframes = cameraMoveKeyframes(args.move, {
+    durationSeconds: itemDuration(item),
+    baseScale: base,
+    intensity: args.intensity,
+    atSeconds: args.atSeconds,
+  });
+  if (keyframes.length === 0) {
+    throw new OpError(
+      "INVALID_ARGS",
+      `${args.itemId} is too short for a ${args.move} to read`,
+    );
+  }
+  return writeKeyframes(p, { itemId: args.itemId, keyframes, mode: "merge" });
 }

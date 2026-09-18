@@ -22,6 +22,7 @@ const WHITELIST = [
   "rippleDeleteItems",
   "rippleGap",
   "detachAudio",
+  "applyCameraMove",
   "rippleInsertGap",
   "cloneItem",
   "editItemProperties",

@@ -12,6 +12,7 @@ export * from "./ops.js";
 export * from "./diagnose.js";
 export * from "./render-cache.js";
 export * from "./anchors.js";
+export * from "./camera-moves.js";
 export * from "./query.js";
 export * from "./rects.js";
 export * from "./animation.js";
