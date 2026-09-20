@@ -15,25 +15,95 @@ import * as React from "react";
 
 /* ------------------------------- filmstrip -------------------------------- */
 
+/** Frames per strip — must match the `tile=10x1` in the engine's media pass. */
+const STRIP_CELLS = 10;
+
+/**
+ * Natural pixel size of a strip image, loaded once per URL.
+ *
+ * Needed because a cell's aspect can't be derived from `asset.width/height`:
+ * ffmpeg honours rotation metadata when it builds the strip, so a clip probed
+ * as 3840x2160 yields portrait 160x284 cells. Reading the real image is the
+ * only reliable source.
+ */
+const stripMeta = new Map<string, { w: number; h: number }>();
+const stripPending = new Map<string, Promise<void>>();
+
+export function useStripMeta(url: string | undefined) {
+  const [, bump] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(() => {
+    if (!url || stripMeta.has(url)) return;
+    let alive = true;
+    let p = stripPending.get(url);
+    if (!p) {
+      p = new Promise<void>((resolve) => {
+        const img = new window.Image();
+        img.onload = () => {
+          if (img.naturalWidth && img.naturalHeight) {
+            stripMeta.set(url, { w: img.naturalWidth, h: img.naturalHeight });
+          }
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = url;
+      });
+      stripPending.set(url, p);
+    }
+    void p.then(() => {
+      if (alive) bump();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [url]);
+  return url ? stripMeta.get(url) : undefined;
+}
+
+/**
+ * CSS background for a video clip: real, recognisable frames.
+ *
+ * The strip is 10 frames sampled evenly across the WHOLE source. The previous
+ * implementation stretched it to `assetDuration * zoom` px so it lined up with
+ * the timeline, but that scales each frame to `assetDuration * zoom / 10` px —
+ * for a 145s take at 60px/s that's ~870px per frame, so a short clip showed one
+ * hugely magnified smear instead of a picture.
+ *
+ * Instead, draw cells at their natural aspect (so they always look like frames)
+ * and offset to whichever cell the clip's `trimStart` falls in, repeating along
+ * the clip. Frames no longer map 1:1 onto time, which is the right trade: the
+ * strip's job here is "which shot is this", and 10 samples over minutes of
+ * footage was never fine-grained enough to scrub by.
+ */
 export function filmstripStyle(
   stripUrl: string,
   assetDuration: number | undefined,
   trimStart: number,
-  zoom: number,
+  _zoom: number,
+  meta?: { w: number; h: number },
+  clipHeight?: number,
 ): React.CSSProperties {
-  if (!assetDuration || assetDuration <= 0) {
-    // Unknown duration: just tile the strip at natural aspect.
+  // Until the image has loaded (or if it failed), tiling at natural aspect is
+  // already correct-looking — just not offset to the right frame.
+  if (!meta || !clipHeight || clipHeight <= 0) {
     return {
       backgroundImage: `url("${stripUrl}")`,
       backgroundSize: "auto 100%",
       backgroundRepeat: "repeat-x",
     };
   }
+  const cellW = (meta.w / STRIP_CELLS / meta.h) * clipHeight;
+  const cell =
+    assetDuration && assetDuration > 0
+      ? Math.min(
+          STRIP_CELLS - 1,
+          Math.max(0, Math.floor((trimStart / assetDuration) * STRIP_CELLS)),
+        )
+      : 0;
   return {
     backgroundImage: `url("${stripUrl}")`,
-    backgroundSize: `${Math.max(1, assetDuration * zoom)}px 100%`,
-    backgroundPosition: `${-trimStart * zoom}px 0`,
-    backgroundRepeat: "no-repeat",
+    backgroundSize: `${STRIP_CELLS * cellW}px ${clipHeight}px`,
+    backgroundPosition: `${-cell * cellW}px 0`,
+    backgroundRepeat: "repeat-x",
   };
 }
 

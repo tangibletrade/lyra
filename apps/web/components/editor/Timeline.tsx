@@ -40,7 +40,7 @@ import { absoluteUrl } from "@/lib/config";
 import { findAsset } from "@/lib/assets";
 import type { EngineAsset } from "@/lib/engine-client";
 import { useTimelineActions, findItemById } from "./timeline-actions";
-import { filmstripStyle, WaveformCanvas } from "./clip-visuals";
+import { filmstripStyle, useStripMeta, WaveformCanvas } from "./clip-visuals";
 import { Button } from "@/components/ui/button";
 import { Timecode } from "@/components/ui/timecode";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -1909,10 +1909,23 @@ function ClipView({
       ? ((item as { trimEnd?: number }).trimEnd ?? item.end - item.start)
       : item.end - item.start;
 
+  // Hook must run unconditionally, so resolve the strip URL before branching.
+  const stripUrl =
+    item.type === "video" && asset?.stripUrl
+      ? absoluteUrl(asset.stripUrl)
+      : undefined;
+  const stripMeta = useStripMeta(stripUrl);
+
   let mediaBg: React.CSSProperties | undefined;
-  if (item.type === "video" && asset?.stripUrl) {
-    const url = absoluteUrl(asset.stripUrl);
-    if (url) mediaBg = filmstripStyle(url, asset.duration, trimStart, zoom);
+  if (stripUrl) {
+    mediaBg = filmstripStyle(
+      stripUrl,
+      asset?.duration,
+      trimStart,
+      zoom,
+      stripMeta,
+      height,
+    );
   } else if (item.type === "image" && asset?.thumbUrl) {
     const url = absoluteUrl(asset.thumbUrl);
     if (url) {
@@ -1988,6 +2001,7 @@ function ClipView({
 
   return (
     <div
+      data-clip-type={item.type}
       className={`lyra-clip absolute top-1 flex flex-col overflow-hidden rounded-clip border text-[11px] ${clipColor(
         item.type,
         selected,
@@ -2125,7 +2139,7 @@ function ClipView({
         </div>
       </div>
 
-      <div className="relative z-10 flex min-w-0 items-center gap-1 truncate py-1 pl-2.5 pr-2 font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
+      <div className="lyra-clip-label relative z-10 flex min-w-0 items-center gap-1 truncate py-1 pl-2.5 pr-2 font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]">
         {item.type === "caption" && (
           <Captions className="h-3 w-3 shrink-0" aria-label="Captions" />
         )}

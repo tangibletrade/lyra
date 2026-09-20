@@ -1543,7 +1543,7 @@ function CaptionQuickPicks({
  * fit the swatch rather than using the style's real fontSize (which is sized
  * for a 1080-wide canvas and would overflow).
  */
-function CaptionSwatch({ style: s }: { style: CaptionStyle }) {
+export function CaptionSwatch({ style: s }: { style: CaptionStyle }) {
   const word = (text: string, active: boolean) => (
     <span
       style={{

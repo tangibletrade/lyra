@@ -504,3 +504,17 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ---- Phone: quiet the caption lane -------------------------------------
+   A captioned reel puts ~80 word-level clips on one track. Each drawing its
+   own icon + text turns that lane into visual static at phone width, and the
+   text is unreadable at ~20px per clip anyway. Drop the label so the lane
+   reads as a rhythm of blocks; the clips stay full-size, tappable and
+   trimmable, and the Inspector still shows the text.
+
+   Breakpoint mirrors useIsMobile() in lib/use-media-query.ts — keep in sync. */
+@media (max-width: 767px), (max-width: 1024px) and (pointer: coarse) {
+  .lyra-clip[data-clip-type="caption"] .lyra-clip-label {
+    display: none;
+  }
+}

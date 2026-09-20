@@ -1,6 +1,15 @@
 "use client";
 import * as React from "react";
-import { FolderOpen, Plus, SlidersHorizontal, MessageSquare } from "lucide-react";
+import {
+  FolderOpen,
+  Plus,
+  SlidersHorizontal,
+  MessageSquare,
+  ChevronDown,
+  ChevronUp,
+  Captions,
+  AudioLines,
+} from "lucide-react";
 import { useEditorStore } from "@/state/editor-store";
 import { useChatStore } from "../chat/chat-store";
 import { cn } from "@/lib/utils";
@@ -11,6 +20,8 @@ import { Inspector } from "./Inspector";
 import { Timeline } from "./Timeline";
 import { RightRail } from "./RightRail";
 import { MobileSheet } from "./MobileSheet";
+import { MobileCaptionsSheet } from "./MobileCaptionsSheet";
+import { MobileSoundsSheet } from "./MobileSoundsSheet";
 
 /**
  * Phone shell (<768px). The desktop editor is three fixed columns around a
@@ -22,7 +33,7 @@ import { MobileSheet } from "./MobileSheet";
  * them, so features added to the desktop editor show up here for free.
  */
 
-type Sheet = "footage" | "add" | "inspect" | null;
+type Sheet = "footage" | "add" | "captions" | "sounds" | "inspect" | null;
 
 /**
  * Timeline height on a phone. A vertical (9:16) canvas nearly matches a phone's
@@ -43,6 +54,10 @@ export function MobileEditor({
   children?: React.ReactNode;
 }) {
   const [sheet, setSheet] = React.useState<Sheet>(null);
+  // Collapsing the timeline hands its 264px back to the preview — the only way
+  // to see the frame properly on a handheld, where the two are fighting over
+  // one short viewport. Purely local view state: nothing about the edit changes.
+  const [timelineOpen, setTimelineOpen] = React.useState(true);
   const selection = useEditorStore((s) => s.selection);
   const leftTab = useEditorStore((s) => s.leftTab);
   const toggleChat = useChatStore((s) => s.toggle);
@@ -84,8 +99,28 @@ export function MobileEditor({
           ref={timelineWrapRef}
           className="relative flex shrink-0 flex-col border-t border-line-1"
         >
-          <Timeline height={TIMELINE_H} />
-          {children}
+          {/* Full-width grab bar: the whole strip is the hit target, not just
+              the chevron, so it stays comfortable to tap one-handed. */}
+          <button
+            onClick={() => setTimelineOpen((v) => !v)}
+            aria-expanded={timelineOpen}
+            aria-label={timelineOpen ? "Hide timeline" : "Show timeline"}
+            className="flex h-7 shrink-0 items-center justify-center gap-1.5 border-b border-line-1 bg-bg-2 text-[10.5px] font-medium text-ink-2 active:bg-bg-3"
+          >
+            {timelineOpen ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5" />
+            )}
+            {timelineOpen ? "Hide timeline" : "Timeline"}
+          </button>
+          {/* Kept mounted when collapsed — unmounting Timeline would drop its
+              scroll position and zoom, and re-measuring on every toggle makes
+              the reopen visibly janky. */}
+          <div className={cn(timelineOpen ? "flex flex-col" : "hidden")}>
+            <Timeline height={TIMELINE_H} />
+            {children}
+          </div>
         </div>
       </div>
 
@@ -111,6 +146,23 @@ export function MobileEditor({
         heightPct={46}
       >
         <RightRail variant="sheet" />
+      </MobileSheet>
+
+      <MobileSheet
+        open={sheet === "captions"}
+        onClose={() => setSheet(null)}
+        title="Captions"
+      >
+        <MobileCaptionsSheet />
+      </MobileSheet>
+
+      <MobileSheet
+        open={sheet === "sounds"}
+        onClose={() => setSheet(null)}
+        title="Sounds"
+        heightPct={80}
+      >
+        <MobileSoundsSheet />
       </MobileSheet>
 
       <MobileSheet
@@ -150,6 +202,18 @@ function MobileTabBar({
         onClick={() => onSelect("add")}
       />
       <TabButton
+        icon={<Captions />}
+        label="Captions"
+        active={sheet === "captions"}
+        onClick={() => onSelect("captions")}
+      />
+      <TabButton
+        icon={<AudioLines />}
+        label="Sounds"
+        active={sheet === "sounds"}
+        onClick={() => onSelect("sounds")}
+      />
+      <TabButton
         icon={<SlidersHorizontal />}
         label="Inspect"
         active={sheet === "inspect"}
@@ -183,12 +247,14 @@ function TabButton({
       aria-pressed={active}
       // min-h-[52px] keeps every tab at/above the ~44px comfortable touch target.
       className={cn(
-        "relative flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors",
+        // min-w-0 + truncate: six tabs at 390px leaves ~65px each, and without
+        // this "Captions" wraps and shoves the bar taller than its siblings.
+        "relative flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium transition-colors",
         active ? "text-accent" : "text-ink-2 active:bg-bg-3",
       )}
     >
       <span className="[&>svg]:h-5 [&>svg]:w-5">{icon}</span>
-      {label}
+      <span className="w-full truncate text-center leading-none">{label}</span>
       {badge === "dot" ? (
         <span className="absolute right-1/2 top-2 h-1.5 w-1.5 translate-x-4 rounded-full bg-accent" />
       ) : badge != null ? (

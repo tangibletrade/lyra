@@ -693,6 +693,14 @@ function AssetCard({
             ✦
           </span>
         )}
+        {/* Duration pill. "Which take was the long one" is the question you
+            ask most when picking from a list of near-identical clips, and it
+            was previously only answerable by adding the clip and looking. */}
+        {asset.duration != null && asset.duration > 0 && (
+          <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 font-mono text-[9px] leading-[13px] text-white">
+            {formatDuration(asset.duration)}
+          </span>
+        )}
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate text-xs font-medium text-ink-0">

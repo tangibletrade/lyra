@@ -13,6 +13,7 @@ import {
   Circle,
   X,
   Wand2,
+  Settings2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TimelineComposition } from "@lyra/compositions";
@@ -25,6 +26,7 @@ import {
   type Track,
 } from "@lyra/timeline";
 import { useEditorStore } from "@/state/editor-store";
+import { useIsMobile } from "@/lib/use-media-query";
 import { buildAssetMap } from "@/lib/assets";
 import { findItemById } from "./timeline-actions";
 import { patchLocalItem, setPath } from "./Inspector";
@@ -113,7 +115,27 @@ export function PreviewPanel() {
 
   // Platform preview mode + safe-zone toggle (Wave 8 Agent G).
   const [platform, setPlatform] = React.useState<PlatformId>("none");
+  // Choosing a platform reveals the "Safe zones" button, which widens the
+  // transport bar's right-hand group. On a phone that row already overflows and
+  // scrolls, so the select you just used gets pushed past the right edge and
+  // reads as having disappeared. Pull it back into view after the row re-lays
+  // out (rAF: the new button has to be in the DOM before the scroll is right).
+  const platformSelectRef = React.useRef<HTMLSelectElement | null>(null);
+  const keepPlatformSelectVisible = React.useCallback(() => {
+    requestAnimationFrame(() => {
+      platformSelectRef.current?.scrollIntoView({
+        inline: "nearest",
+        block: "nearest",
+      });
+    });
+  }, []);
   const [showSafeZones, setShowSafeZones] = React.useState(false);
+
+  // Phone shell: the display selects (platform / safe zones / resolution /
+  // zoom) live on a second row behind a gear, so the transport row itself
+  // never overflows. Closed by default — none of them are needed to cut.
+  const isMobile = useIsMobile();
+  const [displayOpen, setDisplayOpen] = React.useState(false);
 
   React.useEffect(() => {
     const el = containerRef.current;
@@ -572,9 +594,18 @@ export function PreviewPanel() {
         </div>
       </div>
 
-      {/* Transport bar. gap-3 + overflow-x-auto so the three groups scroll
-          rather than crush each other on a phone-width viewport. */}
-      <div className="hi-edge surface-panel relative z-10 flex h-12 shrink-0 items-center justify-between gap-3 overflow-x-auto border-t border-line-1 bg-bg-2 px-3.5">
+      {/* Transport bar.
+          Desktop: three groups on one row, scrolling if the window is narrow.
+          Mobile: the four display selects are heavy enough to overflow the row
+          on their own, which pushed the control you just used off-screen. They
+          move to a second row behind the gear toggle, leaving a transport that
+          fits without scrolling — play/timecode/fullscreen, nothing hidden that
+          you need mid-edit. */}
+      <div
+        className={`hi-edge surface-panel relative z-10 flex shrink-0 items-center justify-between gap-3 border-t border-line-1 bg-bg-2 px-3.5 ${
+          isMobile ? "min-h-14 flex-wrap py-1.5" : "h-12 overflow-x-auto"
+        }`}
+      >
         <div className="flex items-center gap-1">
           <Button size="icon" variant="ghost" onClick={() => step(-1)} title="Prev frame">
             <SkipBack className="h-4 w-4" />
@@ -588,8 +619,18 @@ export function PreviewPanel() {
               p.isPlaying() ? p.pause() : p.play();
             }}
             title="Play / pause (space)"
+            // The primary control on a touch device: filled circle, ~44px.
+            className={
+              isMobile
+                ? "h-11 w-11 rounded-full bg-accent text-accent-ink hover:bg-accent active:opacity-90"
+                : undefined
+            }
           >
-            {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            {playing ? (
+              <Pause className={isMobile ? "h-5 w-5" : "h-4 w-4"} />
+            ) : (
+              <Play className={isMobile ? "h-5 w-5" : "h-4 w-4"} />
+            )}
           </Button>
           <Button size="icon" variant="ghost" onClick={() => step(1)} title="Next frame">
             <SkipForward className="h-4 w-4" />
@@ -601,15 +642,53 @@ export function PreviewPanel() {
           <span className="text-ink-2">
             / <Timecode seconds={durationSec} fps={fps} />
           </span>
-          <span className="ml-2 rounded-control bg-bg-2 px-1.5 py-0.5 font-mono tabular-nums text-[11px] text-ink-2">
-            F {currentFrame}
-          </span>
+          {/* Frame number is a precision readout, not a phone affordance. */}
+          {!isMobile && (
+            <span className="ml-2 rounded-control bg-bg-2 px-1.5 py-0.5 font-mono tabular-nums text-[11px] text-ink-2">
+              F {currentFrame}
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1">
+        {isMobile && (
+          <div className="flex items-center gap-1">
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => playerRef.current?.requestFullscreen()}
+              title="Fullscreen"
+            >
+              <Maximize className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => setDisplayOpen((v) => !v)}
+              aria-expanded={displayOpen}
+              title="Display options"
+              className={displayOpen ? "text-accent" : undefined}
+            >
+              <Settings2 className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+
+        {/* Same controls in both shells — on mobile they wrap onto their own
+            full-width row under the transport, revealed by the gear. */}
+        <div
+          className={
+            isMobile
+              ? `${displayOpen ? "flex" : "hidden"} order-last w-full basis-full flex-wrap items-center justify-end gap-1.5 border-t border-line-1 pt-2`
+              : "flex items-center gap-1"
+          }
+        >
           <select
             value={platform}
-            onChange={(e) => setPlatform(e.target.value as PlatformId)}
+            ref={platformSelectRef}
+            onChange={(e) => {
+              setPlatform(e.target.value as PlatformId);
+              keepPlatformSelectVisible();
+            }}
             className="h-7 rounded-control border border-line-1 bg-bg-2 px-1.5 text-[11px] text-ink-1 outline-none"
             title="Preview on a social platform"
           >
@@ -665,14 +744,17 @@ export function PreviewPanel() {
             <option value="0.5">50%</option>
             <option value="1">100%</option>
           </select>
-          <Button
-            size="icon"
-            variant="ghost"
-            onClick={() => playerRef.current?.requestFullscreen()}
-            title="Fullscreen"
-          >
-            <Maximize className="h-4 w-4" />
-          </Button>
+          {/* Mobile keeps fullscreen in the always-visible transport row. */}
+          {!isMobile && (
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => playerRef.current?.requestFullscreen()}
+              title="Fullscreen"
+            >
+              <Maximize className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
       {menu.node}
