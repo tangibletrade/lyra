@@ -129,6 +129,16 @@ export function encryptSecret(plaintext: string): string {
   return `${iv.toString("hex")}:${tag.toString("hex")}:${enc.toString("hex")}`;
 }
 
+/**
+ * A short, stable fingerprint of the CURRENT DATA_KEY (HMAC over a constant,
+ * so the key itself is never derivable from it). Stored at boot and compared
+ * on the next boot: a change means every secret encrypted before it can no
+ * longer be read (see auth/data-key-guard.ts).
+ */
+export function dataKeyFingerprint(): string {
+  return createHmac("sha256", dataKey()).update("lyra-data-key-fingerprint").digest("hex").slice(0, 16);
+}
+
 /** Decrypt a value produced by `encryptSecret`. Returns null on any failure. */
 export function decryptSecret(payload: string): string | null {
   const parts = payload.split(":");
