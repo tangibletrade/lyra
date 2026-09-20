@@ -33,6 +33,8 @@ import {
   sharedAiEnabled,
 } from "../auth/user-settings.js";
 import { getUserById } from "../auth/store.js";
+import { storedAnthropicKeyUnreadable } from "../auth/user-settings.js";
+import { dataKeyStatus } from "../auth/data-key-guard.js";
 import { setUserAnthropicKeyEnc } from "../auth/store.js";
 import { encryptSecret } from "../auth/crypto.js";
 import { currentUserId } from "../auth/context.js";
@@ -68,6 +70,9 @@ chatRoute.get("/settings/chat", async (c) => {
       provider: blob.chat?.provider,
       hasApiKey: Boolean(user?.anthropicKeyEnc),
       apiKeyMasked: maskKey(perUserKey),
+      // A key row that no longer decrypts (DATA_KEY rotated) is not "set".
+      keyUnreadable: await storedAnthropicKeyUnreadable(),
+      dataKeyRotatedAt: dataKeyStatus().rotatedAt,
       // In cloud, a shared env key only counts when explicitly enabled.
       hasEnvKey: sharedAiEnabled() && Boolean(process.env.ANTHROPIC_API_KEY),
       model: blob.chat?.model ?? DEFAULT_MODEL,
@@ -174,6 +179,7 @@ chatRoute.post("/settings/chat", async (c) => {
       provider: blob.chat?.provider,
       hasApiKey: Boolean(user?.anthropicKeyEnc),
       apiKeyMasked: maskKey(perUserKey),
+      keyUnreadable: await storedAnthropicKeyUnreadable(),
       model: blob.chat?.model ?? DEFAULT_MODEL,
       hasOpenaiKey: Boolean(blob.chat?.openaiApiKey),
       openaiKeyMasked: maskKey(blob.chat?.openaiApiKey),

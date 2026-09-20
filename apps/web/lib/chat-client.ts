@@ -12,6 +12,9 @@ export interface ChatSettingsResponse {
   provider?: ChatProvider;
   hasApiKey: boolean;
   apiKeyMasked?: string;
+  /** Cloud: a key is stored but this server can no longer decrypt it (DATA_KEY changed). */
+  keyUnreadable?: boolean;
+  dataKeyRotatedAt?: number;
   hasEnvKey?: boolean;
   model: string;
   defaultModel?: string;

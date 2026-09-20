@@ -13,6 +13,7 @@ import { authMiddleware } from "./auth/middleware.js";
 import { authRoute } from "./routes/auth.js";
 import { isCloud } from "./auth/context.js";
 import { assertDataKeyForCloud } from "./auth/crypto.js";
+import { checkDataKeyRotation } from "./auth/data-key-guard.js";
 import { attachWebSocketServer, deliverRelayed } from "./ws.js";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { projectsRoute } from "./routes/projects.js";
@@ -252,6 +253,8 @@ async function main(): Promise<void> {
   await ensureAuthTables();
   await ensureOwnerColumns();
   await ensureExportReportColumn();
+  // A rotated DATA_KEY silently orphans every stored API key; say so once, loudly.
+  await checkDataKeyRotation();
   // Wire optional tool modules (e.g. Agent F's checkpoint tools) if present.
   await loadOptionalToolModules();
   // Library-wide semantic search (searchLibrary) — registered directly rather

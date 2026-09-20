@@ -78,13 +78,21 @@ Generate the three required secrets and drop them straight in (each is a fresh
 32-byte hex value):
 
 ```bash
-# Fills SESSION_SECRET / DATA_KEY / LYRA_ADMIN_TOKEN in .env with new randoms:
+# Fills SESSION_SECRET / DATA_KEY / LYRA_ADMIN_TOKEN in .env with new randoms.
+# Only placeholders are replaced, so running it twice is safe: it never
+# regenerates a secret that is already set.
 sed -i \
-  -e "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -hex 32)|" \
-  -e "s|^DATA_KEY=.*|DATA_KEY=$(openssl rand -hex 32)|" \
-  -e "s|^LYRA_ADMIN_TOKEN=.*|LYRA_ADMIN_TOKEN=$(openssl rand -hex 32)|" \
+  -e "s|^SESSION_SECRET=CHANGE_ME.*|SESSION_SECRET=$(openssl rand -hex 32)|" \
+  -e "s|^DATA_KEY=CHANGE_ME.*|DATA_KEY=$(openssl rand -hex 32)|" \
+  -e "s|^LYRA_ADMIN_TOKEN=CHANGE_ME.*|LYRA_ADMIN_TOKEN=$(openssl rand -hex 32)|" \
   .env
 ```
+
+> **Never regenerate `DATA_KEY` once anyone has saved an API key.** Every stored
+> key is encrypted with it; a new value makes them all unreadable and every user
+> has to paste their key again. The engine logs `DATA_KEY changed since the last
+> boot` when this happens, and Chat settings tells the affected user to re-enter
+> the key. Moving to a new machine? Copy the old `.env` across.
 
 What they do:
 
@@ -306,7 +314,8 @@ a host dir (`/opt/lyra-data`) — see the commented block at the bottom of
 
 | Symptom | Cause / fix |
 |--------|-------------|
-| Container exits immediately, log says **“DATA_KEY is required when LYRA_CLOUD=1”** | `.env` has no real `DATA_KEY`. Re-run the `sed` in §3. |
+| Container exits immediately, log says **“DATA_KEY is required when LYRA_CLOUD=1”** | `.env` has no real `DATA_KEY`. Run the `sed` in §3 (it only fills placeholders). |
+| Chat says **not configured** right after saving a key, or Chat settings says the stored key **can no longer be read** | `DATA_KEY` changed (regenerated `.env`, new machine without the old `.env`). Restore the previous `DATA_KEY` if you still have it; otherwise paste the API key again. The engine log line `DATA_KEY changed since the last boot` confirms it. |
 | Login works but you're **logged out on every request** | Cookie dropped. Ensure you're on **HTTPS** and `LYRA_COOKIE_SECURE=1` (set by the compose file). Behind Cloudflare Tunnel, that's still HTTPS at the browser — fine. |
 | **Connect Claude** shows `localhost:3333` in the MCP URL | Caddy isn't forwarding `X-Forwarded-Host`. Use the provided `Caddyfile` (its `reverse_proxy` sets it automatically); don't strip headers. |
 | **WebSocket won't connect** (edits don't live-update) | The `/ws` route must reach the engine. Confirm the `handle /ws*` block is present/above the catch-all in your Caddyfile, and that any upstream proxy (Cloudflare) allows WebSockets. |

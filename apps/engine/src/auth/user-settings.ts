@@ -154,6 +154,19 @@ export async function resolveUserAnthropicKey(): Promise<string | undefined> {
   return undefined;
 }
 
+/**
+ * Whether the current cloud user has a stored Anthropic key that this process
+ * cannot decrypt (DATA_KEY changed since it was saved). Distinct from "no key":
+ * the settings screen must tell the user to paste it again rather than show a
+ * key that exists but never works. Always false in local mode.
+ */
+export async function storedAnthropicKeyUnreadable(): Promise<boolean> {
+  if (!isCloud()) return false;
+  const user = await getUserById(currentUserId());
+  if (!user?.anthropicKeyEnc) return false;
+  return decryptSecret(user.anthropicKeyEnc) === null;
+}
+
 /* ------------------------------ stock keys ------------------------------- */
 
 /**

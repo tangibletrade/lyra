@@ -112,11 +112,13 @@ export function ChatSettingsDialog({
     }
   };
 
-  const keyStatus = settings?.hasApiKey
-    ? `Stored key: ${settings.apiKeyMasked}`
-    : settings?.hasEnvKey
-      ? "Using ANTHROPIC_API_KEY from the environment"
-      : "No API key set";
+  const keyStatus = settings?.keyUnreadable
+    ? "A key is stored but this server can no longer read it (its DATA_KEY changed). Paste the key again."
+    : settings?.hasApiKey
+      ? `Stored key: ${settings.apiKeyMasked ?? "••••"}`
+      : settings?.hasEnvKey
+        ? "Using ANTHROPIC_API_KEY from the environment"
+        : "No API key set";
 
   return (
     <Dialog open={open} onClose={onClose} title="Chat settings" className="max-w-lg">
@@ -147,6 +149,13 @@ export function ChatSettingsDialog({
             Anthropic
           </summary>
           <div className="mt-2 flex flex-col gap-3">
+            {settings?.keyUnreadable && (
+              <p className="rounded-card border border-warn/40 bg-warn/10 px-2.5 py-2 text-[12px] leading-snug text-ink-0">
+                Your saved key stopped working because the server&apos;s encryption key changed
+                (a redeploy regenerated DATA_KEY). Paste the key once more. If this keeps
+                happening, the deployment is regenerating DATA_KEY on every restart.
+              </p>
+            )}
             <Field label="Anthropic API key" hint={keyStatus}>
               <input
                 type="password"
