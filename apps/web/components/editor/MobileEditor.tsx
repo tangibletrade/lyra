@@ -92,7 +92,12 @@ export function MobileEditor({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1">
+        {/* Must be a flex COLUMN, not a plain block: PreviewPanel's root is
+            `flex-1`, which is inert without a flex parent — the stage then
+            collapses to content height (a sliver of letterbox), the space
+            below the transport goes dead, and the zero-height Remotion player
+            silently refuses to play. */}
+        <div className="flex min-h-0 flex-1 flex-col">
           <PreviewPanel />
         </div>
         <div
