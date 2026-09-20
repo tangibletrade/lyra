@@ -71,6 +71,7 @@ export function PreviewPanel() {
   // Needed by the "Fit clip" zoom, which sizes the stage from the selected
   // item's scale rather than from the canvas alone.
   const selection = useEditorStore((s) => s.selection);
+  const select = useEditorStore((s) => s.select);
 
   const playerRef = React.useRef<PlayerRef | null>(null);
   // Tracks the same instance as playerRef, but as state so the sync effect
@@ -515,7 +516,7 @@ export function PreviewPanel() {
         doubleClickToFullscreen
         overflowVisible
       />
-      {withGizmo && <SelectionGizmo project={project} dispW={w} dispH={h} />}
+      {withGizmo && !playing && <SelectionGizmo project={project} dispW={w} dispH={h} />}
     </div>
   );
 
@@ -552,6 +553,16 @@ export function PreviewPanel() {
               zoomMode === "fit" || platformActive ? "overflow-auto" : "overflow-auto"
             }`}
             onContextMenu={(e) => menu.open(e, buildCanvasMenu)}
+            // Tap the stage to deselect. The gizmo is the only way to move or
+            // scale a clip, so it has to persist while something is selected —
+            // but with no way to clear the selection from the canvas it just
+            // sat there over the picture indefinitely (there is no Escape key
+            // on a phone, and the timeline's empty area is tiny). The gizmo's
+            // own handlers stopPropagation, so a tap that reaches here was
+            // always outside it.
+            onPointerDown={() => {
+              if (selection.length) select([]);
+            }}
           >
         {platformActive ? (
           <div
