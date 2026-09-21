@@ -17,12 +17,46 @@ import type {
  * tool messages must be strings). Non-streaming per turn, like the Ollama
  * client; the whole assistant text is emitted as one delta.
  */
+/**
+ * Make a user-entered base URL usable, or throw while we can still say why.
+ *
+ * The field accepts anything (it has to — LM Studio, vLLM and a dozen hosted
+ * providers all live at different hosts), so a host typed without a scheme
+ * ("api.openai.com") used to sail through and reach `fetch` as a relative URL.
+ * Node rejects that with "Failed to parse URL from api.openai.com/chat/
+ * completions" — an error naming a URL the user never typed, at request time,
+ * with nothing pointing back at the setting that caused it.
+ *
+ * Exported for the settings route, so the same rule rejects a bad value at save
+ * time rather than letting it sit in the config and fail on every message.
+ */
+export function normalizeBaseUrl(baseUrl: string | undefined): string {
+  const raw = (baseUrl ?? "").trim();
+  if (!raw) return "https://api.openai.com/v1";
+  // A bare host is the common slip; assume https rather than failing on it.
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new Error(
+      `Invalid OpenAI base URL: ${JSON.stringify(raw)}. Expected something like https://api.openai.com/v1`,
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `Invalid OpenAI base URL: ${JSON.stringify(raw)}. Only http:// and https:// are supported.`,
+    );
+  }
+  return parsed.toString().replace(/\/$/, "");
+}
+
 export function createOpenAIClient(
   baseUrl: string | undefined,
   apiKey: string | undefined,
   defaultModel: string,
 ): ChatModelClient {
-  const base = (baseUrl || "https://api.openai.com/v1").replace(/\/$/, "");
+  const base = normalizeBaseUrl(baseUrl);
 
   return {
     async run(

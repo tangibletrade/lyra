@@ -25,6 +25,7 @@ import {
   promptAddonForMode,
 } from "./router.js";
 import type { ModelMessage } from "./model.js";
+import { normalizeBaseUrl } from "./openai-client.js";
 import { isCloud } from "../auth/context.js";
 import {
   getUserSettingsBlob,
@@ -140,6 +141,25 @@ chatRoute.post("/settings/chat", async (c) => {
       },
       400,
     );
+  }
+  // Validate the base URL here rather than at request time. Stored scheme-less
+  // ("api.openai.com"), it reaches fetch as a relative URL and every message
+  // fails with "Failed to parse URL from …", naming a URL the user never typed
+  // and giving no hint which setting caused it.
+  if ("openaiBaseUrl" in body && String(body.openaiBaseUrl ?? "").trim() !== "") {
+    try {
+      body.openaiBaseUrl = normalizeBaseUrl(body.openaiBaseUrl);
+    } catch (e) {
+      return c.json(
+        {
+          error: {
+            code: "INVALID_ARGS",
+            message: e instanceof Error ? e.message : "Invalid OpenAI base URL",
+          },
+        },
+        400,
+      );
+    }
   }
   if (isCloud()) {
     // Route the Anthropic key to the dedicated encrypted column; the rest of
