@@ -97,16 +97,21 @@ export function useTimelineActions() {
 
     /**
      * Ripple delete: remove the selected items AND close the gaps they leave by
-     * shifting every later item on each affected track earlier by that track's
-     * deleted span. Backed by the single `rippleDeleteItems` op (see
-     * packages/timeline/src/ops.ts) so it's one undo step and ripple stays
-     * scoped per-track — other tracks are never touched.
+     * shifting everything after the cut earlier across EVERY track. Backed by
+     * the single `rippleDeleteItems` op (see packages/timeline/src/ops.ts) so
+     * it's one undo step.
+     *
+     * `allTracks` matters here: the op's default is per-track ripple, which
+     * desynchronises a captioned edit — remove a shot and the video track
+     * shortens while its captions, titles and SFX stay put, so the picture runs
+     * out before the overlays do and the tail looks like it lost clips. From
+     * the timeline, "close the gap" means close it in time, on everything.
      */
     rippleDeleteSelected: async () => {
       const { selection, project } = useEditorStore.getState();
       if (!project || selection.length === 0) return;
       await safe(
-        () => runOp("rippleDeleteItems", { itemIds: selection }),
+        () => runOp("rippleDeleteItems", { itemIds: selection, allTracks: true }),
         "Ripple delete",
       );
       useEditorStore.getState().clearSelection();

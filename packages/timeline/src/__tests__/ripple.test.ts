@@ -174,3 +174,56 @@ describe("rippleInsertGap", () => {
     ).toThrow(OpError);
   });
 });
+
+/* -------------------------------------------------------------------------- */
+/* allTracks: close the gap in TIME, across every track                       */
+/* -------------------------------------------------------------------------- */
+
+describe("rippleDeleteItems — allTracks", () => {
+  it("pulls later items on OTHER tracks earlier too", () => {
+    const p = projectWithThreeClips();
+    // Overlay text sits at [7,12) — after clip_b [5,10).
+    const next = rippleDeleteItems(p, { itemIds: ["clip_b_1"], allTracks: true });
+    const v = videoTrack(next).items.sort((a, b) => a.start - b.start);
+    expect(v.map((i) => i.id)).toEqual(["clip_a_1", "clip_c_1"]);
+    expect(v[1]!.start).toBe(5);
+
+    // The overlay straddles the cut: of its 5s, the 3s inside [5,10) are gone,
+    // leaving 2s, and it starts where the removed time before it ends.
+    const o = overlayTrack(next).items[0]!;
+    expect(o.start).toBe(5);
+    expect(o.end).toBe(7);
+  });
+
+  it("drops an item that lived entirely inside the removed span", () => {
+    let p = projectWithThreeClips();
+    p = addItem(p, {
+      trackId: "track_o",
+      item: { type: "text", text: "inside", start: 6, end: 8 } as never,
+    });
+    const next = rippleDeleteItems(p, { itemIds: ["clip_b_1"], allTracks: true });
+    const texts = overlayTrack(next).items.map((i) => (i as { text?: string }).text);
+    expect(texts).not.toContain("inside");
+  });
+
+  it("handles a non-contiguous selection without over-shifting", () => {
+    // Delete clip_a [0,5) and clip_c [10,15): 10s removed in two pieces.
+    const p = projectWithThreeClips();
+    const next = rippleDeleteItems(p, {
+      itemIds: ["clip_a_1", "clip_c_1"],
+      allTracks: true,
+    });
+    const v = videoTrack(next).items;
+    expect(v.map((i) => i.id)).toEqual(["clip_b_1"]);
+    // Only the 5s before it was removed, so it lands at 0 — not -5.
+    expect(v[0]!.start).toBe(0);
+    expect(v[0]!.end).toBe(5);
+  });
+
+  it("still leaves other tracks alone when allTracks is not set", () => {
+    const p = projectWithThreeClips();
+    const before = overlayTrack(p).items[0]!;
+    const next = rippleDeleteItems(p, { itemIds: ["clip_b_1"] });
+    expect(overlayTrack(next).items[0]!).toEqual(before);
+  });
+});

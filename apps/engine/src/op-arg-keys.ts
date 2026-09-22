@@ -16,7 +16,7 @@ export const OP_ARG_KEYS: Record<string, readonly string[]> = {
   trimItem: ["itemId", "start", "end"],
   slipItem: ["itemId", "delta"],
   deleteItems: ["itemIds"],
-  rippleDeleteItems: ["itemIds"],
+  rippleDeleteItems: ["itemIds", "allTracks"],
   rippleInsertGap: ["trackId", "at", "duration"],
   cloneItem: ["itemId", "start", "trackId"],
   editItemProperties: ["itemId", "patch"],

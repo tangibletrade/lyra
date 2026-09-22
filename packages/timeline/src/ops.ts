@@ -750,6 +750,42 @@ export function removeRanges(project: Project, args: RemoveRangesArgs): Project 
 
 export interface RippleDeleteItemsArgs {
   itemIds: string[];
+  /**
+   * Close the gap across EVERY track, not just the ones holding a deleted item.
+   *
+   * Per-track ripple (the default) is right when tracks are independent, but on
+   * a captioned edit it desynchronises everything downstream: delete one shot
+   * and the video track shortens while the captions, titles and SFX sit still,
+   * so the picture runs out before the overlays do. This mode treats the
+   * deleted time as removed from the TIMELINE — every item after it moves up,
+   * on all tracks, and items that straddle the cut are trimmed by the part that
+   * was removed.
+   */
+  allTracks?: boolean;
+}
+
+/** Merge the deleted items' time ranges into a sorted, non-overlapping union. */
+function mergedSpans(items: Array<{ start: number; end: number }>): Array<[number, number]> {
+  const sorted = items
+    .map((i) => [i.start, i.end] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  const out: Array<[number, number]> = [];
+  for (const [s, e] of sorted) {
+    const last = out[out.length - 1];
+    if (last && s <= last[1] + 1e-9) last[1] = Math.max(last[1], e);
+    else out.push([s, e]);
+  }
+  return out;
+}
+
+/** Total removed time strictly before `t`. */
+function removedBefore(spans: Array<[number, number]>, t: number): number {
+  let acc = 0;
+  for (const [s, e] of spans) {
+    if (e <= t + 1e-9) acc += e - s;
+    else if (s < t) acc += t - s;
+  }
+  return acc;
 }
 
 /**
@@ -770,6 +806,25 @@ export function rippleDeleteItems(
   for (const id of toDelete) {
     const { item } = locateItem(p, id);
     assertNotLocked(item);
+  }
+
+  if (args.allTracks) {
+    const deleted = p.tracks.flatMap((t) => t.items.filter((i) => toDelete.has(i.id)));
+    const spans = mergedSpans(deleted);
+    const tracks = p.tracks.map((t) => {
+      const items: typeof t.items = [];
+      for (const i of t.items) {
+        if (toDelete.has(i.id)) continue;
+        const cutInside = removedBefore(spans, i.end) - removedBefore(spans, i.start);
+        const dur = itemDuration(i) - cutInside;
+        // Wholly inside removed time — nothing of it survives.
+        if (dur <= 1e-9) continue;
+        const start = Math.max(0, i.start - removedBefore(spans, i.start));
+        items.push({ ...i, start, end: start + dur });
+      }
+      return { ...t, items: items.sort((a, b) => a.start - b.start) };
+    });
+    return finalize({ ...p, tracks });
   }
 
   const tracks = p.tracks.map((t) => {
