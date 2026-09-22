@@ -79,6 +79,63 @@ export function TranscriptPanel() {
   const [fillerOpen, setFillerOpen] = React.useState(false);
   const dragging = React.useRef(false);
 
+  /**
+   * Double-click a word to fix the CAPTION wording at that moment.
+   *
+   * The panel's words come from the source transcript, which is what drives the
+   * cutting tools above — but what viewers read is the burned-in caption, and
+   * ASR gets names wrong constantly ("Beases" for MrBeast's, "hackathon" for
+   * Koreatown). Fixing those on the timeline means hitting a ~20px clip; here
+   * the word is already in front of you. Keyed by timeline time: the caption
+   * word whose span covers this transcript word is the one that gets patched.
+   */
+  const [editing, setEditing] = React.useState<{
+    key: string;
+    value: string;
+  } | null>(null);
+
+  const captionWordAt = React.useCallback(
+    (t: number) => {
+      if (!project) return null;
+      for (const tr of project.tracks) {
+        for (const it of tr.items) {
+          if (it.type !== "caption") continue;
+          const ws = (it as { words?: Array<{ text: string; start: number; end: number }> })
+            .words;
+          if (!ws?.length) continue;
+          const i = ws.findIndex((w) => t >= w.start - 0.03 && t <= w.end + 0.03);
+          if (i >= 0) return { itemId: it.id, words: ws, index: i };
+        }
+      }
+      return null;
+    },
+    [project],
+  );
+
+  const commitWordEdit = React.useCallback(
+    async (w: ClipWord, next: string) => {
+      const text = next.trim();
+      setEditing(null);
+      const hit = captionWordAt((w.start + w.end) / 2);
+      if (!hit) {
+        toast.error("No caption covers that word");
+        return;
+      }
+      if (!text || text === hit.words[hit.index]!.text) return;
+      const words = hit.words.map((x, i) =>
+        i === hit.index ? { ...x, text } : x,
+      );
+      try {
+        await runOps([
+          { op: "editItemProperties", args: { itemId: hit.itemId, patch: { words } } },
+        ]);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Could not update the caption");
+      }
+    },
+    [captionWordAt, runOps],
+  );
+
   // Clear a stale selection if its clip vanished (e.g. after a cut/undo).
   React.useEffect(() => {
     if (sel && !clips.some((c) => c.item.id === sel.itemId)) setSel(null);
@@ -299,10 +356,45 @@ export function TranscriptPanel() {
                     w.speaker && !w.removed && !inSel
                       ? speakerColor(w.speaker)
                       : null;
+                  const key = `${c.item.id}:${i}`;
+                  if (editing?.key === key) {
+                    return (
+                      <input
+                        key={i}
+                        autoFocus
+                        value={editing.value}
+                        onChange={(e) =>
+                          setEditing({ key, value: e.target.value })
+                        }
+                        onBlur={() => void commitWordEdit(w, editing.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitWordEdit(w, editing.value);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            setEditing(null);
+                          }
+                          // The panel's own range-select keys must not fire
+                          // while a word is being retyped.
+                          e.stopPropagation();
+                        }}
+                        // Size to the text so the paragraph doesn't reflow.
+                        size={Math.max(2, editing.value.length)}
+                        className="mx-0.5 rounded-sm border border-accent bg-bg-0 px-0.5 text-xs text-ink-0 outline-none"
+                      />
+                    );
+                  }
                   return (
                     <span
                       key={i}
                       data-word-idx={i}
+                      onDoubleClick={(e) => {
+                        if (w.removed) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setEditing({ key, value: w.text });
+                      }}
                       onPointerDown={(e) =>
                         !w.removed && beginSelect(c, i, e.shiftKey)
                       }
