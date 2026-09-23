@@ -17,30 +17,35 @@ export interface PanelLayout {
   /** Timeline height in px. */
   timeline: number;
   /**
-   * Put the preview in the FIRST column and the Footage/Script panel second.
+   * Two-pane layout: the preview takes the FULL HEIGHT of the left side and
+   * everything else stacks on the right — the shape CapCut and Stanley use.
    *
-   * The preview normally sits in the centre stack, which is squeezed between
-   * two side panels — fine for trimming, poor for judging a 9:16 frame, and
-   * worse when you are reading the Script panel and glancing at the picture
-   * across the whole window. Swapping puts the two next to each other.
+   * The default three-column layout puts the preview in the centre with the
+   * timeline beneath it, so a 9:16 frame gets a third of the width and half
+   * the height. Splitting gives the picture a full-height column, which is
+   * what a portrait canvas actually needs.
    */
-  previewFirst: boolean;
+  splitView: boolean;
+  /** Preview column width in px. Only used in splitView. */
+  previewW: number;
 }
 
 export const PANEL_DEFAULTS: PanelLayout = {
   left: 264,
   inspector: 300,
   timeline: 320,
-  previewFirst: false,
+  splitView: false,
+  previewW: 620,
 };
 
-/** The resizable dimensions — `previewFirst` is a flag, not a size. */
-export type PanelDim = "left" | "inspector" | "timeline";
+/** The resizable dimensions — `splitView` is a flag, not a size. */
+export type PanelDim = "left" | "inspector" | "timeline" | "previewW";
 
 export const PANEL_CLAMPS: Record<PanelDim, [number, number]> = {
   left: [200, 460],
   inspector: [240, 520],
   timeline: [180, 640],
+  previewW: [320, 1100],
 };
 
 const KEY = "lyra.panelLayout";
@@ -60,7 +65,8 @@ function load(): PanelLayout {
       left: clampDim("left", parsed.left ?? PANEL_DEFAULTS.left),
       inspector: clampDim("inspector", parsed.inspector ?? PANEL_DEFAULTS.inspector),
       timeline: clampDim("timeline", parsed.timeline ?? PANEL_DEFAULTS.timeline),
-      previewFirst: parsed.previewFirst ?? PANEL_DEFAULTS.previewFirst,
+      splitView: parsed.splitView ?? PANEL_DEFAULTS.splitView,
+      previewW: clampDim("previewW", parsed.previewW ?? PANEL_DEFAULTS.previewW),
     };
   } catch {
     return { ...PANEL_DEFAULTS };
@@ -100,10 +106,10 @@ export function usePanelLayout() {
     });
   }, [persist]);
 
-  /** Flip the column order and persist. */
-  const togglePreviewFirst = React.useCallback(() => {
+  /** Flip between the three-column and split layouts, and persist. */
+  const toggleSplitView = React.useCallback(() => {
     setLayout((cur) => {
-      const next = { ...cur, previewFirst: !cur.previewFirst };
+      const next = { ...cur, splitView: !cur.splitView };
       persist(next);
       return next;
     });
@@ -128,5 +134,5 @@ export function usePanelLayout() {
     [],
   );
 
-  return { layout, setDim, commit, reset, togglePreviewFirst };
+  return { layout, setDim, commit, reset, toggleSplitView };
 }

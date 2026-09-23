@@ -117,15 +117,15 @@ export function Editor({
     setDim,
     commit,
     reset: resetDim,
-    togglePreviewFirst,
+    toggleSplitView,
   } = usePanelLayout();
 
-  // `lyra:toggle-layout` (top-bar ⇄ button) → swap the first two columns.
+  // `lyra:toggle-layout` (top-bar button) → three-column ⇄ split view.
   React.useEffect(() => {
-    const onSwap = () => togglePreviewFirst();
+    const onSwap = () => toggleSplitView();
     window.addEventListener("lyra:toggle-layout", onSwap);
     return () => window.removeEventListener("lyra:toggle-layout", onSwap);
-  }, [togglePreviewFirst]);
+  }, [toggleSplitView]);
 
   const project = useEditorStore((s) => s.project);
   const railDrawer = useEditorStore((s) => s.railDrawer);
@@ -163,47 +163,80 @@ export function Editor({
     <div className="editor-root flex h-screen w-screen flex-col overflow-hidden bg-bg-0">
       <TopBar />
       <div className="flex min-h-0 flex-1">
-        {/* Column order flips with layout.previewFirst (the ⇄ button in the top
-            bar). Same two elements either way — only `order` changes — so the
-            splitter keeps driving `left` and neither panel remounts, which
-            would otherwise restart the player and lose the Script scroll. */}
-        <div
-          className="lyra-settle lyra-settle-1 flex min-h-0"
-          style={{ order: layout.previewFirst ? 2 : 0 }}
-        >
-          <LeftPanel width={layout.left} />
-        </div>
-        <Splitter
-          orientation="vertical"
-          start={layout.left}
-          sign={layout.previewFirst ? -1 : 1}
-          onDrag={(v) => setDim("left", v)}
-          onCommit={commit}
-          onReset={() => resetDim("left")}
-          className="order-1"
-        />
-        <div
-          className="lyra-settle lyra-settle-2 flex min-w-0 flex-1 flex-col"
-          style={{ order: layout.previewFirst ? 0 : 2 }}
-        >
-          <PreviewPanel />
-          <Splitter
-            orientation="horizontal"
-            start={layout.timeline}
-            sign={-1}
-            onDrag={(v) => setDim("timeline", v)}
-            onCommit={commit}
-            onReset={() => resetDim("timeline")}
-          />
-          <div
-            ref={timelineWrapRef}
-            className="lyra-settle lyra-settle-4 relative flex min-h-0 flex-col"
-          >
-            <Timeline height={layout.timeline} />
-            {/* Review-comment dots on the ruler (measures Timeline's DOM). */}
-            <RulerCommentMarkers timelineRef={timelineWrapRef} />
-          </div>
-        </div>
+        {layout.splitView ? (
+          /* Split view: preview owns a full-height column on the left, with
+             the Footage/Script panel stacked over the timeline on the right.
+             A portrait canvas gets the whole window height this way instead of
+             the half it gets when the timeline sits underneath it. */
+          <>
+            <div className="lyra-settle lyra-settle-2 flex min-h-0 shrink-0">
+              <div style={{ width: layout.previewW }} className="flex min-h-0 flex-col">
+                <PreviewPanel />
+              </div>
+            </div>
+            <Splitter
+              orientation="vertical"
+              start={layout.previewW}
+              sign={1}
+              onDrag={(v) => setDim("previewW", v)}
+              onCommit={commit}
+              onReset={() => resetDim("previewW")}
+            />
+            <div className="lyra-settle lyra-settle-1 flex min-w-0 flex-1 flex-col">
+              <div className="flex min-h-0 flex-1">
+                <LeftPanel width="100%" />
+              </div>
+              <Splitter
+                orientation="horizontal"
+                start={layout.timeline}
+                sign={-1}
+                onDrag={(v) => setDim("timeline", v)}
+                onCommit={commit}
+                onReset={() => resetDim("timeline")}
+              />
+              <div
+                ref={timelineWrapRef}
+                className="lyra-settle lyra-settle-4 relative flex min-h-0 flex-col"
+              >
+                <Timeline height={layout.timeline} />
+                <RulerCommentMarkers timelineRef={timelineWrapRef} />
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="lyra-settle lyra-settle-1 flex min-h-0">
+              <LeftPanel width={layout.left} />
+            </div>
+            <Splitter
+              orientation="vertical"
+              start={layout.left}
+              sign={1}
+              onDrag={(v) => setDim("left", v)}
+              onCommit={commit}
+              onReset={() => resetDim("left")}
+            />
+            <div className="lyra-settle lyra-settle-2 flex min-w-0 flex-1 flex-col">
+              <PreviewPanel />
+              <Splitter
+                orientation="horizontal"
+                start={layout.timeline}
+                sign={-1}
+                onDrag={(v) => setDim("timeline", v)}
+                onCommit={commit}
+                onReset={() => resetDim("timeline")}
+              />
+              <div
+                ref={timelineWrapRef}
+                className="lyra-settle lyra-settle-4 relative flex min-h-0 flex-col"
+              >
+                <Timeline height={layout.timeline} />
+                {/* Review-comment dots on the ruler (measures Timeline's DOM). */}
+                <RulerCommentMarkers timelineRef={timelineWrapRef} />
+              </div>
+            </div>
+          </>
+        )}
         <Splitter
           orientation="vertical"
           start={layout.inspector}

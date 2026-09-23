@@ -457,17 +457,15 @@ function SegmentButton({
 
 /** Chat drawer toggle (Wave 7). Highlights violet when the drawer is open. */
 /**
- * Swap the first two columns: preview on the left, Footage/Script beside it.
+ * Toggle the split layout: preview in a full-height column on the left, with
+ * the panel and timeline stacked on the right (the CapCut / Stanley shape).
  *
- * The preview normally sits in the centre stack between two side panels, which
- * is a poor place to judge a 9:16 frame and worse when you are reading the
- * Script panel and glancing at the picture across the whole window. The Editor
- * owns the layout state, so this dispatches rather than lifting it — the same
- * pattern the chat drawer uses.
+ * The Editor owns the layout state, so this dispatches rather than lifting it —
+ * the same pattern the chat drawer uses.
  */
 function LayoutSwapButton() {
   return (
-    <Tooltip label="Swap preview / panel columns">
+    <Tooltip label="Split view — big preview, timeline on the right">
       <Button
         variant="ghost"
         size="icon"
