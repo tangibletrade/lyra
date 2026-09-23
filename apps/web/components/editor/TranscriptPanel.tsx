@@ -465,13 +465,13 @@ export function TranscriptPanel() {
                         w.removed
                           ? "Removed (undo to restore)"
                           : shown !== w.text
-                            ? `Caption: “${shown}” · transcript: “${w.text}” — double-click to edit`
+                            ? `Caption reads “${shown}” — double-click to edit`
                             : w.speaker
                               ? speakerDisplayName(w.speaker, names)
                               : "Double-click to edit the caption"
                       }
                     >
-                      {shown}
+                      {w.text}
                     </span>
                   );
                 })}
