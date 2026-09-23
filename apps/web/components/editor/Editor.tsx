@@ -112,7 +112,20 @@ export function Editor({
   }, []);
 
   // Resizable panel layout (item 4) — persisted, double-click resets.
-  const { layout, setDim, commit, reset: resetDim } = usePanelLayout();
+  const {
+    layout,
+    setDim,
+    commit,
+    reset: resetDim,
+    togglePreviewFirst,
+  } = usePanelLayout();
+
+  // `lyra:toggle-layout` (top-bar ⇄ button) → swap the first two columns.
+  React.useEffect(() => {
+    const onSwap = () => togglePreviewFirst();
+    window.addEventListener("lyra:toggle-layout", onSwap);
+    return () => window.removeEventListener("lyra:toggle-layout", onSwap);
+  }, [togglePreviewFirst]);
 
   const project = useEditorStore((s) => s.project);
   const railDrawer = useEditorStore((s) => s.railDrawer);
@@ -150,18 +163,29 @@ export function Editor({
     <div className="editor-root flex h-screen w-screen flex-col overflow-hidden bg-bg-0">
       <TopBar />
       <div className="flex min-h-0 flex-1">
-        <div className="lyra-settle lyra-settle-1 flex min-h-0">
+        {/* Column order flips with layout.previewFirst (the ⇄ button in the top
+            bar). Same two elements either way — only `order` changes — so the
+            splitter keeps driving `left` and neither panel remounts, which
+            would otherwise restart the player and lose the Script scroll. */}
+        <div
+          className="lyra-settle lyra-settle-1 flex min-h-0"
+          style={{ order: layout.previewFirst ? 2 : 0 }}
+        >
           <LeftPanel width={layout.left} />
         </div>
         <Splitter
           orientation="vertical"
           start={layout.left}
-          sign={1}
+          sign={layout.previewFirst ? -1 : 1}
           onDrag={(v) => setDim("left", v)}
           onCommit={commit}
           onReset={() => resetDim("left")}
+          className="order-1"
         />
-        <div className="lyra-settle lyra-settle-2 flex min-w-0 flex-1 flex-col">
+        <div
+          className="lyra-settle lyra-settle-2 flex min-w-0 flex-1 flex-col"
+          style={{ order: layout.previewFirst ? 0 : 2 }}
+        >
           <PreviewPanel />
           <Splitter
             orientation="horizontal"

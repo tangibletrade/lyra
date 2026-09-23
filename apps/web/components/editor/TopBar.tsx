@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare, BookmarkPlus, Loader2, Drama, Plus, Trash2, Copy as CopyIcon, Paintbrush } from "lucide-react";
+import { ArrowLeft, Download, Monitor, Plug, Copy, Check, LayoutTemplate, Palette, Sparkles, History, MessageSquare, PenLine, ImageIcon, CircleHelp, Share2, MessagesSquare, BookmarkPlus, Loader2, Drama, Plus, Trash2, Copy as CopyIcon, Paintbrush, Columns2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   STYLE_PRESETS,
@@ -279,6 +279,7 @@ export function TopBar() {
 
       {/* ── Cluster 4: tool buttons (icon rail) ────────────────────────── */}
       <div className="flex items-center gap-0.5">
+        <LayoutSwapButton />
         <ChatToggleButton />
         <Tooltip label="History & checkpoints" hint="Ctrl+S">
           <Button
@@ -455,6 +456,30 @@ function SegmentButton({
 }
 
 /** Chat drawer toggle (Wave 7). Highlights violet when the drawer is open. */
+/**
+ * Swap the first two columns: preview on the left, Footage/Script beside it.
+ *
+ * The preview normally sits in the centre stack between two side panels, which
+ * is a poor place to judge a 9:16 frame and worse when you are reading the
+ * Script panel and glancing at the picture across the whole window. The Editor
+ * owns the layout state, so this dispatches rather than lifting it — the same
+ * pattern the chat drawer uses.
+ */
+function LayoutSwapButton() {
+  return (
+    <Tooltip label="Swap preview / panel columns">
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={() => window.dispatchEvent(new Event("lyra:toggle-layout"))}
+        aria-label="Swap layout"
+      >
+        <Columns2 className="h-4 w-4" />
+      </Button>
+    </Tooltip>
+  );
+}
+
 function ChatToggleButton() {
   const open = useChatStore((s) => s.open);
   const toggle = useChatStore((s) => s.toggle);
