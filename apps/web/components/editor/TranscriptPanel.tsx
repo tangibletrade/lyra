@@ -94,22 +94,61 @@ export function TranscriptPanel() {
     value: string;
   } | null>(null);
 
+  /**
+   * Every caption word on the timeline, sorted by time.
+   *
+   * Built once per project change rather than scanned per word: the panel can
+   * render a few hundred words and a captioned reel carries ~90 caption items.
+   */
+  const captionWords = React.useMemo(() => {
+    const out: Array<{
+      itemId: string;
+      index: number;
+      start: number;
+      end: number;
+      text: string;
+      words: Array<{ text: string; start: number; end: number }>;
+    }> = [];
+    if (!project) return out;
+    for (const tr of project.tracks) {
+      for (const it of tr.items) {
+        if (it.type !== "caption") continue;
+        const ws = (it as { words?: Array<{ text: string; start: number; end: number }> })
+          .words;
+        if (!ws?.length) continue;
+        ws.forEach((w, index) =>
+          out.push({
+            itemId: it.id,
+            index,
+            start: w.start,
+            end: w.end,
+            text: w.text,
+            words: ws,
+          }),
+        );
+      }
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }, [project]);
+
   const captionWordAt = React.useCallback(
     (t: number) => {
-      if (!project) return null;
-      for (const tr of project.tracks) {
-        for (const it of tr.items) {
-          if (it.type !== "caption") continue;
-          const ws = (it as { words?: Array<{ text: string; start: number; end: number }> })
-            .words;
-          if (!ws?.length) continue;
-          const i = ws.findIndex((w) => t >= w.start - 0.03 && t <= w.end + 0.03);
-          if (i >= 0) return { itemId: it.id, words: ws, index: i };
+      // Prefer a span that actually contains t; otherwise take the nearest
+      // within a small window, since the transcript's derived times and the
+      // caption's own times can sit a frame or two apart.
+      let best: (typeof captionWords)[number] | null = null;
+      let bestDist = Infinity;
+      for (const cw of captionWords) {
+        if (t >= cw.start - 0.03 && t <= cw.end + 0.03) return cw;
+        const d = t < cw.start ? cw.start - t : t - cw.end;
+        if (d < bestDist) {
+          bestDist = d;
+          best = cw;
         }
       }
-      return null;
+      return bestDist <= 0.25 ? best : null;
     },
-    [project],
+    [captionWords],
   );
 
   const commitWordEdit = React.useCallback(
@@ -357,6 +396,11 @@ export function TranscriptPanel() {
                       ? speakerColor(w.speaker)
                       : null;
                   const key = `${c.item.id}:${i}`;
+                  // Show what the VIEWER reads. The transcript is the raw ASR
+                  // and never changes when a caption is corrected, so without
+                  // this an edit updates the picture but not this panel.
+                  const capw = captionWordAt((w.start + w.end) / 2);
+                  const shown = capw ? capw.text : w.text;
                   if (editing?.key === key) {
                     return (
                       <input
@@ -393,7 +437,7 @@ export function TranscriptPanel() {
                         if (w.removed) return;
                         e.preventDefault();
                         e.stopPropagation();
-                        setEditing({ key, value: w.text });
+                        setEditing({ key, value: shown });
                       }}
                       onPointerDown={(e) =>
                         !w.removed && beginSelect(c, i, e.shiftKey)
@@ -420,12 +464,14 @@ export function TranscriptPanel() {
                       title={
                         w.removed
                           ? "Removed (undo to restore)"
-                          : w.speaker
-                            ? speakerDisplayName(w.speaker, names)
-                            : undefined
+                          : shown !== w.text
+                            ? `Caption: “${shown}” · transcript: “${w.text}” — double-click to edit`
+                            : w.speaker
+                              ? speakerDisplayName(w.speaker, names)
+                              : "Double-click to edit the caption"
                       }
                     >
-                      {w.text}
+                      {shown}
                     </span>
                   );
                 })}
