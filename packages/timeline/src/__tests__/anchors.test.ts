@@ -127,3 +127,55 @@ describe("autoAnchor", () => {
     expect(item.end - item.start).toBe(2);
   });
 });
+
+/* -------------------------------------------------------------------------- */
+/* Stills on a video track are not anchorable                                 */
+/* -------------------------------------------------------------------------- */
+
+describe("anchors ignore clips with no source window", () => {
+  it("never produces a non-finite sourceTime for a still", () => {
+    // A b-roll photo on a video track has no trimStart/trimEnd. Treating it as
+    // picture made sourceAt return NaN, which serialises to null and makes the
+    // whole project fail schema validation on every read and write.
+    let p = emptyProject("proj_still", "Stills");
+    p = addTrack(p, { kind: "video", id: "track_v", index: 1 });
+    p = addItem(p, {
+      trackId: "track_v",
+      item: {
+        type: "image",
+        assetId: "image_1",
+        start: 0,
+        end: 2,
+        trackId: "track_v",
+      } as never,
+    });
+
+    // No anchor at all is the right answer — a still has no source moment.
+    // What must never happen is an anchor whose sourceTime serialises to null.
+    const a = sourceAt(p, 1);
+    expect(a).toBeNull();
+    expect(anchorOf(p, p.tracks[0]!.items[0]!)).toBeNull();
+  });
+
+  it("still anchors to a real video clip under the same playhead", () => {
+    let p = emptyProject("proj_mix", "Mixed");
+    p = addTrack(p, { kind: "video", id: "track_v", index: 1 });
+    p = addItem(p, {
+      trackId: "track_v",
+      item: {
+        type: "video",
+        assetId: "video_1",
+        start: 0,
+        end: 4,
+        trimStart: 10,
+        trimEnd: 14,
+        trackId: "track_v",
+      } as never,
+    });
+
+    const a = sourceAt(p, 1);
+    expect(a).not.toBeNull();
+    expect(a!.assetId).toBe("video_1");
+    expect(a!.sourceTime).toBeCloseTo(11, 4);
+  });
+});

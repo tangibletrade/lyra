@@ -14,15 +14,27 @@
  */
 import type { Item, Project } from "./schema.js";
 
-/** Picture clips, in timeline order — the things overlays sit above. */
+/**
+ * Picture clips, in timeline order — the things overlays sit above.
+ *
+ * Only clips that carry a real source window qualify. A still placed on a video
+ * track (b-roll photo, screenshot) has no `trimStart`, so `trimStart + into`
+ * evaluated to NaN, which `JSON.stringify` writes as `null` — an anchor the
+ * schema rejects. One of those makes the whole project fail validation on every
+ * read AND write, so the timeline becomes unopenable rather than merely
+ * mis-anchored. Anchoring to a still is meaningless anyway: there is no source
+ * moment to hold on to.
+ */
 function picture(project: Project): Array<Item & { assetId: string; trimStart: number; trimEnd: number }> {
   const out: Array<Item & { assetId: string; trimStart: number; trimEnd: number }> = [];
   for (const track of project.tracks) {
     if (track.kind !== "video") continue;
     for (const item of track.items) {
-      if ((item.type === "video" || item.type === "image") && "assetId" in item) {
-        out.push(item as Item & { assetId: string; trimStart: number; trimEnd: number });
-      }
+      if (item.type !== "video" && item.type !== "image") continue;
+      if (!("assetId" in item)) continue;
+      const { trimStart, trimEnd } = item as { trimStart?: unknown; trimEnd?: unknown };
+      if (!Number.isFinite(trimStart) || !Number.isFinite(trimEnd)) continue;
+      out.push(item as Item & { assetId: string; trimStart: number; trimEnd: number });
     }
   }
   return out.sort((a, b) => a.start - b.start);
@@ -47,7 +59,11 @@ export function sourceAt(
   for (const clip of picture(project)) {
     if (timelineSeconds >= clip.start - 1e-6 && timelineSeconds < clip.end) {
       const into = (timelineSeconds - clip.start) * speedOf(clip);
-      return { assetId: clip.assetId, sourceTime: +(clip.trimStart + into).toFixed(4) };
+      const sourceTime = +(clip.trimStart + into).toFixed(4);
+      // Belt and braces: never hand back a non-finite anchor. Serialised, it
+      // becomes null and the doc stops validating everywhere.
+      if (!Number.isFinite(sourceTime)) return null;
+      return { assetId: clip.assetId, sourceTime };
     }
   }
   return null;
