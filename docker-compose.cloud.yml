@@ -2,9 +2,8 @@
 #
 # One `lyra` service (engine + built web in a single container). Ports are
 # published ONLY on 127.0.0.1 so nothing is exposed to the internet directly —
-# Caddy (the only public listener) reverse-proxies to them. This lets Lyra
-# coexist with Hermes/OpenClaw on the same VM: distinct loopback ports + a
-# distinct hostname, zero collisions.
+# Caddy (the only public listener) reverse-proxies to them. Loopback ports
+# and your own hostname keep Lyra off the public interface.
 #
 # Bring up:   docker compose -f docker-compose.cloud.yml up -d --build
 # Secrets:    copy .env.example -> .env and fill it in (see DEPLOY.md).
@@ -36,7 +35,7 @@ services:
       - NODE_OPTIONS=--max-old-space-size=2048
 
     # Publish on loopback ONLY. Change the host-side port (left of the colon) if
-    # Hermes/OpenClaw already use 3000/3333 — Caddy just needs to match.
+    # 3000 or 3333 is already taken — Caddy just needs to match.
     ports:
       - "127.0.0.1:3000:3000"   # web UI  (Caddy -> here for "/")
       - "127.0.0.1:3333:3333"   # engine  (Caddy -> here for /api /ws /mcp /media)
@@ -47,7 +46,7 @@ services:
       - lyra-data:/app/data
 
     # Soft resource guardrails for an 8-12GB shared box. mem_limit is a hard cap
-    # (container is OOM-killed above it); leave ~2-3GB for the host + Hermes.
+    # (container is OOM-killed above it); leave ~2-3GB for the host.
     # Adjust to your VM. These are honored by `docker compose` (v2) directly.
     mem_limit: 6g
     memswap_limit: 6g

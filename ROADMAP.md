@@ -255,8 +255,8 @@ one. Decided 2026-09-12 to wait until the upload is the bottleneck.
 
 ## In progress
 - **Hosting H2–H4** — per-user AI keys + MCP tokens; login/signup web UI + cloud
-  gating; Docker cloud compose + Caddy + DEPLOY.md; deploy to GCP VM alongside
-  Hermes/OpenClaw. (HOSTING-SPEC.md)
+  gating; Docker cloud compose + Caddy + DEPLOY.md; deploy to a VPS or cloud VM.
+  (HOSTING-SPEC.md)
 
 ## Palmier round 2 (2026-08-16) — what their repo had that the plan missed
 PALMIER-PLAN.md covered their product ideas (generative timeline, provenance,

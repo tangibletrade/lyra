@@ -27,6 +27,11 @@ jobs:
 
       - name: npm ci
         run: npm ci
+        env:
+          # Linux/x64 postinstall tries to fetch the CUDA EP tarball. That
+          # asset 404s for onnxruntime-node 1.21.0, and CI runs with models
+          # offline, so the GPU binaries are unused.
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
       - name: TypeScript check (timeline)
         run: npx tsc --noEmit -p packages/timeline

@@ -9,8 +9,10 @@ dist/
 out/
 *.tsbuildinfo
 
-# data (SQLite db + media)
-data/
+# data (SQLite db + user media). The synthesized SFX pack in data/sfx is tracked.
+data/*
+!data/sfx/
+!data/sfx/**
 # scratch data from scripts/cloud-dryrun.mjs
 .dryrun-data/
 
@@ -18,6 +20,16 @@ data/
 .env
 .env.*
 !.env.example
+
+# secrets and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*service-account*.json
+credentials.json
 
 # logs
 *.log
