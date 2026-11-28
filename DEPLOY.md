@@ -1,13 +1,13 @@
-# Deploy Lyra on your GCP VM (multi-user, HTTPS, alongside Hermes/OpenClaw)
+# Deploy Lyra on a VPS or cloud VM (multi-user, HTTPS)
 
-This is the copy-paste runbook to host Lyra for you + friends on your existing
-GCP box. It runs as **one Docker container** (engine + built web) behind
+This is the copy-paste runbook to host Lyra for you and friends on a VPS or
+cloud VM. It runs as **one Docker container** (engine + built web) behind
 **Caddy** (TLS + reverse proxy) on a **single origin**, in **cloud mode**
 (`LYRA_CLOUD=1`): email/password auth, invite-code signup, per-user isolation,
 and each user brings their own Anthropic key.
 
-It coexists with Hermes/OpenClaw by binding only to `127.0.0.1` on distinct
-ports and using a distinct hostname — nothing collides.
+The container binds only to `127.0.0.1`. Caddy is the public listener, on the
+hostname you choose.
 
 > **The ONE thing you do manually: DNS.** Point a subdomain's A record at the
 > VM's public IP (Step 5). Everything else is a command below. No domain? Use
@@ -18,7 +18,7 @@ ports and using a distinct hostname — nothing collides.
 ## 0. What you're deploying (architecture in 6 lines)
 
 ```
-                          ┌─────────────── VM (GCP) ───────────────┐
+                          ┌────────── VPS or cloud VM ─────────────┐
   browser ──HTTPS──▶ Caddy (:443, public)                          │
                           │   /  ───────────────▶ web  127.0.0.1:3000
                           │   /api /ws /mcp /media ─▶ engine 127.0.0.1:3333
@@ -45,7 +45,7 @@ ports and using a distinct hostname — nothing collides.
   heavy — the engine already caps its own concurrency; see §9).
 
 ```bash
-# Docker (skip if already installed for Hermes/OpenClaw):
+# Docker (skip if it is already installed):
 curl -fsSL https://get.docker.com | sh
 sudo usermod -aG docker "$USER"   # log out/in so `docker` works without sudo
 
@@ -132,8 +132,8 @@ curl -s http://127.0.0.1:3333/health                      # -> {"ok":true,...,"c
 **5a. With a domain (recommended).**
 
 1. In your DNS provider, add an **A record**: `lyra.yourdomain.com → <VM public IP>`.
-   (Get the IP: `curl -s ifconfig.me`.) Make sure GCP's firewall allows inbound
-   **tcp:80 and tcp:443** to the VM (needed for the ACME cert + serving).
+   (Get the IP: `curl -s ifconfig.me`.) Make sure the host firewall allows inbound
+   **tcp:80 and tcp:443** (needed for the ACME cert + serving).
 2. Edit `Caddyfile` — replace `lyra.example.com` with `lyra.yourdomain.com`.
 3. Install it into the host Caddy and reload:
 
@@ -146,13 +146,13 @@ sudo systemctl reload caddy
 Caddy provisions a Let's Encrypt cert automatically on first request. Visit
 `https://lyra.yourdomain.com` — you should see the Lyra login page.
 
-> **Already running Caddy for Hermes/OpenClaw?** Don't overwrite their
+> **Already running Caddy for another site?** Don't overwrite
 > `/etc/caddy/Caddyfile`. Instead append **one line** to it, then reload:
 > ```
 > import /home/<you>/lyra/Caddyfile
 > ```
-> Because Lyra's block is a distinct hostname on distinct loopback ports, it
-> won't collide with the Hermes/OpenClaw blocks.
+> Lyra's block uses its own hostname and loopback ports, so it won't collide
+> with the other site blocks.
 
 **5b. No domain? Cloudflare Tunnel (free HTTPS hostname, no open ports).**
 
@@ -261,9 +261,8 @@ constants, not env knobs) — good defaults for a shared 8–12GB VM:
 The levers you actually control live in `docker-compose.cloud.yml`:
 
 * **`mem_limit: 6g`** — hard container memory cap (OOM-kill above it). Leaves
-  ~2–3GB for the host + Hermes/OpenClaw on an 8GB box. On a 12GB box you can
-  raise to `8g`.
-* **`cpus: 3.0`** — CPU cap so a render can't starve Hermes.
+  ~2–3GB for the host on an 8GB box. On a 12GB box you can raise to `8g`.
+* **`cpus: 3.0`** — CPU cap so a render can't starve the rest of the machine.
 * **`NODE_OPTIONS=--max-old-space-size=2048`** — engine heap. Bump to `3072` on
   a 12GB box with several active users.
 
@@ -319,8 +318,8 @@ a host dir (`/opt/lyra-data`) — see the commented block at the bottom of
 | Login works but you're **logged out on every request** | Cookie dropped. Ensure you're on **HTTPS** and `LYRA_COOKIE_SECURE=1` (set by the compose file). Behind Cloudflare Tunnel, that's still HTTPS at the browser — fine. |
 | **Connect Claude** shows `localhost:3333` in the MCP URL | Caddy isn't forwarding `X-Forwarded-Host`. Use the provided `Caddyfile` (its `reverse_proxy` sets it automatically); don't strip headers. |
 | **WebSocket won't connect** (edits don't live-update) | The `/ws` route must reach the engine. Confirm the `handle /ws*` block is present/above the catch-all in your Caddyfile, and that any upstream proxy (Cloudflare) allows WebSockets. |
-| **Cert never issues** | DNS A record not pointing at the VM yet, or GCP firewall blocking tcp:80/443. `dig lyra.yourdomain.com` should return the VM IP; open the ports in the GCP console. |
-| **Port already in use** (Hermes/OpenClaw own 3000/3333) | Change the host side of the `ports:` mappings in `docker-compose.cloud.yml` (e.g. `127.0.0.1:3100:3000`), and update the `reverse_proxy` targets in `Caddyfile` to match. |
+| **Cert never issues** | DNS A record not pointing at the VM yet, or the host firewall blocking tcp:80/443. `dig lyra.yourdomain.com` should return the VM IP; open those ports with the provider. |
+| **Port already in use** (3000 or 3333 taken) | Change the host side of the `ports:` mappings in `docker-compose.cloud.yml` (e.g. `127.0.0.1:3100:3000`), and update the `reverse_proxy` targets in `Caddyfile` to match. |
 | **First render/transcription is slow or OOM-kills** | Expected on first use (model load) or a small box. Raise `mem_limit`, or just let jobs queue — concurrency is already capped. |
 | Signup says **invalid invite** | Code used up or typo'd. Mint a fresh one: `... exec lyra node scripts/lyra-invite.mjs 5`. |
 | Need to see logs | `docker compose -f docker-compose.cloud.yml logs -f lyra` and `sudo journalctl -u caddy -f`. |

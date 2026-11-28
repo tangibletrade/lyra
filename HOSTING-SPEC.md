@@ -1,6 +1,6 @@
-# Wave H — Host Lyra for you + friends (multi-user, isolated, on your GCP box)
+# Wave H — Host Lyra for you + friends (multi-user, isolated, on a VPS or cloud VM)
 
-Goal: run Lyra on the existing GCP VM (alongside Hermes/OpenClaw), reachable
+Goal: run Lyra on a VPS or cloud VM, reachable
 anywhere over HTTPS, with per-user accounts so friends NEVER see each other's
 projects/media. Invite-code signup. Each user brings their own Anthropic key.
 This is the private "friends" release — NOT the future paid SaaS (no billing,
@@ -8,7 +8,7 @@ no credits yet), but built so that layer can bolt on later.
 
 Decisions (locked): server-compute model / per-user own-AI-key / single repo
 gated by `LYRA_CLOUD` / invite-code signup / email+password auth / deploy on
-existing GCP VM via Docker, HTTPS in front.
+a VPS or cloud VM via Docker, HTTPS in front.
 
 ## Design: minimal multi-tenancy, single choke point
 
@@ -75,19 +75,18 @@ key never appears in any response to B or in logs.
 - Settings: "Your Anthropic key" field (per-user) replaces/augments the existing
   chat-settings key; same for Pexels/Freesound/trend-scout (all per-user now).
 
-## Deploy on the existing GCP VM (alongside Hermes/OpenClaw)
+## Deploy on a VPS or cloud VM
 - `docker-compose.cloud.yml`: one `lyra` service (engine + built web served
   together, or two services), `LYRA_CLOUD=1`, env secrets (`SESSION_SECRET`,
   `DATA_KEY`), a named volume for `data/` (db + media + the 2.4GB model cache —
   or mount a host dir so models persist across redeploys). Ports bound to
   localhost (e.g. 3000/3333) so only the reverse proxy is public.
-- **HTTPS + coexistence**: a `Caddy` (or reuse whatever proxy Hermes uses)
-  reverse-proxy on the VM terminates TLS for `lyra.<yourdomain>` (or a subpath)
-  → localhost:3000 (web) and proxies `/api` + `/ws` + `/mcp` → localhost:3333.
-  Caddy auto-provisions Let's Encrypt certs. WebSocket upgrade passed through.
-  Must NOT collide with Hermes/OpenClaw ports — pick free ones + a distinct
-  hostname. If no domain, Cloudflare Tunnel gives an HTTPS hostname without
-  opening VM firewall ports.
+- **HTTPS**: a Caddy reverse-proxy on the VM terminates TLS for `lyra.<yourdomain>`
+  (or a subpath) → localhost:3000 (web) and proxies `/api` + `/ws` + `/mcp` →
+  localhost:3333. Caddy auto-provisions Let's Encrypt certs. WebSocket upgrade
+  passed through. If 3000 or 3333 is already taken, pick free loopback ports
+  and a distinct hostname. If no domain, Cloudflare Tunnel gives an HTTPS
+  hostname without opening VM firewall ports.
 - Resource note: transcription/CLIP/diarization + Chrome renders are heavy;
   ensure the VM has ≥4 vCPU / ≥8GB (else cap concurrency envs already present).
 - `DEPLOY.md`: exact steps — clone, set `.env`, `docker compose -f
