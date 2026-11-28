@@ -48,11 +48,17 @@ and pixel-exact MP4 export via Remotion.
 Requirements: Node ≥ 20 (tested on 24). Windows, macOS, Linux all fine.
 
 ```bash
+git clone <repo-url>
+cd lyra
 npm install
 npm run dev        # web on http://localhost:3000, engine on http://localhost:3333
 ```
 
 Open http://localhost:3000 → New project → drop media in → edit.
+
+A local editor does not need a `.env`. A multi-user cloud deploy does: copy
+`.env.example` to `.env` and replace every `CHANGE_ME_*` placeholder. See
+[Environment](#environment).
 
 First AI use downloads models (~150 MB Whisper) into `data/models/`.
 First export downloads Remotion's headless browser (one-time).
@@ -131,8 +137,82 @@ Runs anywhere Node runs. For access from other machines / friends:
 Note: Vercel/serverless won't work — rendering, ffmpeg, and local models need a
 persistent process.
 
+## Environment
+
+Secrets stay in `.env`, which is gitignored. `.env.example` lists the cloud
+variables with placeholders only.
+
+Required for `LYRA_CLOUD=1` (generate each with `openssl rand -hex 32`):
+
+| Variable | Role |
+| --- | --- |
+| `SESSION_SECRET` | Signs the session cookie |
+| `DATA_KEY` | Encrypts per-user API keys at rest. The engine refuses to boot in cloud mode if this is unset |
+| `LYRA_ADMIN_TOKEN` | Admin header for `scripts/lyra-adduser.mjs` and `scripts/lyra-invite.mjs` |
+
+Also set for the cloud image: `LYRA_CLOUD=1`, `NEXT_PUBLIC_LYRA_CLOUD=1`,
+`LYRA_COOKIE_SECURE=1`. Leave `NEXT_PUBLIC_ENGINE_URL` empty when Caddy serves
+the web app and the engine on one origin.
+
+Optional, and empty unless you want a shared server key. Each user can store
+their own instead:
+
+| Variable | Role |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | Chat copilot, only if `LYRA_SHARED_AI=1` |
+| `OPENAI_API_KEY` | Image generation provider |
+| `REPLICATE_API_TOKEN` | Image generation provider |
+| `PEXELS_API_KEY` | Stock video and photos |
+| `FREESOUND_API_KEY` | Stock sound effects |
+
+`scripts/fetch-sfx.mjs` can also read `FREESOUND_API_KEY`. With no key it
+synthesizes the short WAV files in `data/sfx/`. Those committed files are the
+synthesized ones.
+
+## Contributing
+
+Issues and pull requests: `<repo-url>`
+
+```bash
+npm install
+npm test              # @lyra/timeline
+npm test -w engine    # engine
+npm run verify:fast
+```
+
+Node ≥ 20. Do not commit `.env`, key files, database dumps, or user media.
+
+## License
+
+Lyra's own source is [MIT](LICENSE). Copyright (c) 2026 Jaison Jayaraj.
+
+Not every dependency is MIT:
+
+- `ffmpeg-static` (5.3.0 in the lockfile) is GPL-3.0-or-later. Lyra runs that
+  ffmpeg binary as a separate process. The binary stays under GPL-3.0.
+- Remotion (`remotion`, `@remotion/player`, `@remotion/bundler`,
+  `@remotion/renderer`, `@remotion/google-fonts`, all 4.0.286) is under the
+  [Remotion License](https://remotion.dev/license). Individuals, non-profits,
+  and for-profit organizations with up to 3 employees may use it for free to
+  create videos. Larger for-profit organizations need a company license. The
+  license does not allow selling a separate derivative of Remotion itself.
+- Transitive `sharp` packages ship libvips binaries under LGPL-3.0-or-later.
+
+No font files, model weights, or sample videos are stored in this repo.
+Caption and title faces (Anton, Baloo 2, Nunito, Poppins, Playfair Display)
+load through `@remotion/google-fonts`.
+
+## Built by Jaison Jayaraj
+
+Lyra is built by [Jaison Jayaraj](https://www.linkedin.com/in/jaison-jayaraj).
+Follow him on [X](https://x.com/udonwallet) and
+[LinkedIn](https://www.linkedin.com/in/jaison-jayaraj) for updates, and star
+the repo if you want to keep up with it.
+
+[jaisonj.xyz](https://jaisonj.xyz)
+
 ## Credits
 
 Built as a personal-use recreation inspired by Vyra's product design
-(usevyra.com). Not affiliated. Powered by Remotion (free for personal use,
-see remotion.dev/license), transformers.js, Hono, Next.js.
+(usevyra.com). Not affiliated. Powered by Remotion (see the license section
+above), transformers.js, Hono, Next.js.
