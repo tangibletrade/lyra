@@ -48,7 +48,7 @@ and pixel-exact MP4 export via Remotion.
 Requirements: Node ≥ 20 (tested on 24). Windows, macOS, Linux all fine.
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/jai-son-j/lyra.git
 cd lyra
 npm install
 npm run dev        # web on http://localhost:3000, engine on http://localhost:3333
@@ -171,7 +171,7 @@ synthesized ones.
 
 ## Contributing
 
-Issues and pull requests: `<repo-url>`
+Issues and pull requests: https://github.com/jai-son-j/lyra
 
 ```bash
 npm install
@@ -206,8 +206,8 @@ load through `@remotion/google-fonts`.
 
 Lyra is built by [Jaison Jayaraj](https://www.linkedin.com/in/jaison-jayaraj).
 Follow him on [X](https://x.com/udonwallet) and
-[LinkedIn](https://www.linkedin.com/in/jaison-jayaraj) for updates, and star
-the repo if you want to keep up with it.
+[LinkedIn](https://www.linkedin.com/in/jaison-jayaraj) for updates, and
+[star the repo](https://github.com/jai-son-j/lyra) if you want to keep up with it.
 
 [jaisonj.xyz](https://jaisonj.xyz)
 
